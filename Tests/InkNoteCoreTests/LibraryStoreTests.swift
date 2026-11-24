@@ -51,20 +51,20 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertEqual(try store.load(id2).pages[0].background, .paper(.grid))
     }
 
-    func testRename() throws {
+    func testRename() async throws {
         let store = makeStore()
         let id = try store.createNotebook(title: "A", style: .lined, size: .a4Portrait, paperColor: .white)
-        store.rename(id, to: "  B  ")
+        await store.rename(id, to: "  B  ")
         XCTAssertEqual(store.notebooks.first?.title, "B")
         XCTAssertEqual(try store.load(id).title, "B")
-        store.rename(id, to: "   ")   // rỗng → bỏ qua
+        await store.rename(id, to: "   ")   // rỗng → bỏ qua
         XCTAssertEqual(store.notebooks.first?.title, "B")
     }
 
-    func testDuplicate() throws {
+    func testDuplicate() async throws {
         let store = makeStore()
         let id = try store.createWhiteboard(title: "Gốc")
-        store.duplicate(id)
+        await store.duplicate(id)
         XCTAssertEqual(store.notebooks.count, 2)
         let copy = try XCTUnwrap(store.notebooks.first { $0.id != id })
         XCTAssertEqual(copy.title, "Gốc (bản sao)")

@@ -27,8 +27,19 @@ final class AppState: ObservableObject {
     @Published private(set) var editorBusy = false
     private var busyCancellable: AnyCancellable?
     private var terminateObserver: NSObjectProtocol?
+    private var windowCloseObserver: NSObjectProtocol?
 
     init() {
+        // Đóng cửa sổ (⌘W, nút đỏ): SwiftUI thu hồi các view canvas (bỏ nhập chữ dở, camera chưa ghi) trước willTerminate.
+        // willClose được gửi khi các host còn sống → chốt mọi thứ ở đây.
+        windowCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let w = note.object as? NSWindow, w.canBecomeMain, !(w is NSPanel) else { return }   // bỏ qua panel/sheet
+                if self?.editor?.flushAll() == false { NSLog("InkNote: lưu sổ khi đóng cửa sổ thất bại") }
+            }
+        }
         terminateObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -39,16 +50,32 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Mở sổ: đóng editor đang mở (kết thúc nhập chữ + lưu đồng bộ), rồi đọc/giải mã sổ ở nền với lớp phủ bận.
     func open(_ id: UUID, library: LibraryStore) {
-        // Mọi đường mở sổ (thư viện, nhập tài liệu xong…) đều đóng editor đang mở trước: kết thúc nhập chữ + lưu đồng bộ.
+        Task { await openAsync(id, library: library) }
+    }
+
+    func openAsync(_ id: UUID, library: LibraryStore) async {
         if editor != nil { closeEditor(library: library) }
+        libraryBusyMessage = "Đang mở sổ tay…"
+        defer { libraryBusyMessage = nil }
         do {
-            let e = try NotebookEditor(id: id, library: library)
+            let e = try await NotebookEditor.open(id: id, library: library)
             editor = e
             busyCancellable = e.$busyMessage.map { $0 != nil }.removeDuplicates()
                 .sink { [weak self] in self?.editorBusy = $0 }
         } catch {
             errorMessage = "Không mở được sổ tay: \(error.localizedDescription)"
+        }
+    }
+
+    /// Chạy một tác vụ thư viện nền (đổi tên, nhân bản…) với lớp phủ bận.
+    func runLibraryTask(_ message: String, _ work: @escaping @MainActor () async -> Void) {
+        guard libraryBusyMessage == nil else { return }
+        libraryBusyMessage = message
+        Task {
+            await work()
+            libraryBusyMessage = nil
         }
     }
 
@@ -74,7 +101,7 @@ final class AppState: ObservableObject {
             defer { libraryBusyMessage = nil }
             do {
                 let id = try await library.createNotebook(fromDocument: url)
-                open(id, library: library)
+                await openAsync(id, library: library)
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -86,7 +113,9 @@ final class AppState: ObservableObject {
 
     func closeEditor(library: LibraryStore) {
         guard let e = editor else { return }
-        e.close()
+        if !e.close() {
+            errorMessage = "Không lưu được “\(e.notebook.title)”. Kiểm tra dung lượng đĩa hoặc quyền ghi, các thay đổi gần nhất có thể bị mất."
+        }
         busyCancellable = nil
         editorBusy = false
         editor = nil

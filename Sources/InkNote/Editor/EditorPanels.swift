@@ -54,10 +54,15 @@ extension NotebookEditor {
         panel.allowedContentTypes = [.png]
         panel.nameFieldStringValue = notebook.isWhiteboard ? "\(notebook.title).png" : "\(notebook.title) - trang \(index + 1).png"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard let data = pagePNGData(at: index, scale: 3) else {
-            errorMessage = "Không render được trang."
-            return
+        Task {
+            do {
+                let out = try await exportPNG(at: index, to: url, scale: 3)
+                if out.scaledDown {
+                    errorMessage = "Trang quá lớn nên ảnh được thu nhỏ còn \(Int(out.pixelSize.width)) × \(Int(out.pixelSize.height)) px (giới hạn \(Int(PageRenderer.maxExportSide)) px mỗi cạnh, ~\(Int(PageRenderer.maxExportPixels / 1_000_000)) megapixel)."
+                }
+            } catch {
+                errorMessage = "Xuất PNG thất bại: \(error.localizedDescription)"
+            }
         }
-        do { try data.write(to: url) } catch { errorMessage = error.localizedDescription }
     }
 }

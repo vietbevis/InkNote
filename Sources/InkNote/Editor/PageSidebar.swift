@@ -121,6 +121,11 @@ struct PageThumb: View {
         // Render nền, không bao giờ trong body; id đổi khi nội dung trang đổi (revision) → tải lại.
         .onReceive(editor.revisionChanges.filter { $0 == pageID }) { _ in revision = editor.revision(of: pageID) }
         .task(id: "\(pageID)-\(revision)") {
+            // Làm mới thumbnail: gộp các thay đổi dồn dập (kéo tẩy → mỗi mẫu một revision) — chỉ render khi yên ~0,25 s.
+            if image != nil {
+                try? await Task.sleep(for: .milliseconds(250))
+                if Task.isCancelled { return }
+            }
             guard let page = editor.page(pageID) else { return }
             let rev = editor.revision(of: pageID)
             let img = await ThumbnailService.shared.thumbnail(for: page, revision: rev, assets: editor.assets, width: 124)

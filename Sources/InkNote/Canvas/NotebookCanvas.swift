@@ -130,6 +130,7 @@ final class CanvasCoordinator: NSObject {
     }
 
     func detach() {
+        if !editor.isClosed { editor.endAllTextEditing() }   // chốt chữ đang nhập trước khi thu hồi view
         NotificationCenter.default.removeObserver(self)
         cancellable = nil
         for (id, v) in pageViews { editor.unregister(pageID: id); v.recycleForPool(); v.removeFromSuperview() }

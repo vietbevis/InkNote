@@ -115,7 +115,10 @@ struct LibraryView: View {
                                               set: { if !$0 { renaming = nil } })) {
             TextField("Tên", text: $renameText)
             Button("Lưu") {
-                if let r = renaming { library.rename(r.id, to: renameText) }
+                if let r = renaming {
+                    let text = renameText
+                    state.runLibraryTask("Đang đổi tên…") { await library.rename(r.id, to: text) }
+                }
                 renaming = nil
             }
             Button("Huỷ", role: .cancel) { renaming = nil }
@@ -133,7 +136,7 @@ struct LibraryView: View {
     private func actions(for nb: NotebookMeta) -> CardActions {
         CardActions(open: { state.open(nb.id, library: library) },
                     rename: { renameText = nb.title; renaming = nb },
-                    duplicate: { library.duplicate(nb.id) },
+                    duplicate: { state.runLibraryTask("Đang nhân bản…") { await library.duplicate(nb.id) } },
                     delete: { pendingDelete = nb })
     }
 

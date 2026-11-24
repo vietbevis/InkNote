@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import os
 
 /// Thumbnail trang render ngoài main thread, cache theo (id trang, revision, độ rộng).
 /// Nền PDF dùng bitmap của `PDFRenderService` (không render PDF đồng bộ).
@@ -11,34 +12,33 @@ public final class ThumbnailService: @unchecked Sendable {
         c.totalCostLimit = 96 << 20
         return c
     }()
-    private let lock = NSLock()
-    private var inflight: [String: Task<CGImage?, Never>] = [:]
-    private var rendered = 0
+    private struct State {
+        var inflight: [String: Task<CGImage?, Never>] = [:]
+        var rendered = 0
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
     private let pdf: PDFRenderService
 
     public init(pdf: PDFRenderService = .shared) { self.pdf = pdf }
 
     /// Số lần render thật (test hook).
-    public var renderCount: Int { lock.lock(); defer { lock.unlock() }; return rendered }
+    public var renderCount: Int { state.withLock { $0.rendered } }
 
     /// Ảnh rộng `width * 2` pixel (retina). `revision` đổi → render lại.
     public func thumbnail(for page: Page, revision: Int, assets: AssetStore, width: CGFloat) async -> CGImage? {
         let key = "\(page.id)-\(revision)-\(Int(width))"
         if let hit = cache.object(forKey: key as NSString) { return hit.image }
-        lock.lock()
-        let task: Task<CGImage?, Never>
-        if let t = inflight[key] {
-            task = t
-        } else {
-            task = Task.detached(priority: .utility) { [self] in
+        let task: Task<CGImage?, Never> = state.withLock { st in
+            if let t = st.inflight[key] { return t }
+            let t = Task.detached(priority: .utility) { [self] in
                 let img = await render(page, assets: assets, width: width)
                 if let img { cache.setObject(CGImageBox(img), forKey: key as NSString, cost: img.bytesPerRow * img.height) }
-                lock.lock(); inflight[key] = nil; lock.unlock()
+                state.withLock { $0.inflight[key] = nil }
                 return img
             }
-            inflight[key] = task
+            st.inflight[key] = t
+            return t
         }
-        lock.unlock()
         return await task.value
     }
 
@@ -53,7 +53,7 @@ public final class ThumbnailService: @unchecked Sendable {
                 }
             }
         }
-        lock.lock(); rendered += 1; lock.unlock()
+        state.withLock { $0.rendered += 1 }
         return PageRenderer.renderImage(page, assets: assets, scale: scale, allowSynchronousPDF: false, pdfBitmap: bitmap)
     }
 }

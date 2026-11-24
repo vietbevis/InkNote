@@ -105,26 +105,52 @@ public final class NotebookEditor: ObservableObject {
     /// Độ trễ gộp lần ghi camera (ns); đổi được trong test.
     var cameraSaveDelay: UInt64 = 800_000_000
 
-    public init(id: UUID, library: LibraryStore) throws {
-        self.id = id
-        self.folder = library.folder(for: id)
-        var nb = try library.load(id)
+    /// Dữ liệu đã đọc/giải mã từ đĩa (làm được ngoài main thread).
+    struct LoadedNotebook: Sendable {
+        var notebook: Notebook
+        var camera: Camera?
+    }
+
+    /// Đọc + giải mã sổ và camera từ `folder` (nặng với bảng 50k nét → gọi nền qua `open`). Có di chuyển camera cũ.
+    nonisolated static func loadFromDisk(folder: URL) throws -> LoadedNotebook {
+        var nb = try NotebookIO.read(from: folder)
         if nb.pages.isEmpty {
             nb.pages = nb.isWhiteboard
                 ? [Page(size: Page.whiteboardNominalSize, background: .paper(.dotted))]
                 : [Page(size: PageSizePreset.a4Portrait.size, background: .paper(.lined))]
         }
-        if let cam = CameraFile.read(from: self.folder) {
-            boardCamera = cam
+        var camera: Camera?
+        if let cam = CameraFile.read(from: folder) {
+            camera = cam
         } else if let legacy = nb.boardCamera?.sanitized {
             // Trường `boardCamera` cũ trong notebook.json: chuyển sang camera.json (lần lưu sổ sau sẽ bỏ trường này).
-            boardCamera = legacy
-            try? CameraFile.write(legacy, to: self.folder)
+            camera = legacy
+            try? CameraFile.write(legacy, to: folder)
         }
         nb.boardCamera = nil
-        self.notebook = nb
-        self.assets = AssetStore(notebookFolder: library.folder(for: id))
-        self.ioQueue = Self.ioQueue(for: self.folder)
+        return LoadedNotebook(notebook: nb, camera: camera)
+    }
+
+    /// Mở đồng bộ (đọc đĩa trên main) — dùng cho test/công cụ; UI dùng `open(id:library:)`.
+    public convenience init(id: UUID, library: LibraryStore) throws {
+        let folder = library.folder(for: id)
+        self.init(id: id, folder: folder, loaded: try Self.loadFromDisk(folder: folder))
+    }
+
+    /// Mở sổ: đọc + giải mã trên luồng nền, chỉ dựng editor trên main.
+    public static func open(id: UUID, library: LibraryStore) async throws -> NotebookEditor {
+        let folder = library.folder(for: id)
+        let loaded = try await Task.detached(priority: .userInitiated) { try loadFromDisk(folder: folder) }.value
+        return NotebookEditor(id: id, folder: folder, loaded: loaded)
+    }
+
+    init(id: UUID, folder: URL, loaded: LoadedNotebook) {
+        self.id = id
+        self.folder = folder
+        self.boardCamera = loaded.camera
+        self.notebook = loaded.notebook
+        self.assets = AssetStore(notebookFolder: folder)
+        self.ioQueue = Self.ioQueue(for: folder)
     }
 
     private nonisolated(unsafe) static var ioQueues: [String: DispatchQueue] = [:]
@@ -569,12 +595,27 @@ public final class NotebookEditor: ObservableObject {
                 failures.append("• \(url.lastPathComponent): \(error.localizedDescription)")
             }
         }
-        guard !isClosed else { return }   // editor đã đóng trong lúc nhập: không sửa/lưu sổ này nữa
+        guard !isClosed else {   // editor đã đóng trong lúc nhập: không sửa/lưu sổ này nữa, dọn tệp vừa chép vào assets/
+            for name in Self.backgroundAssets(of: newPages) { assets.remove(name) }
+            return
+        }
         if !failures.isEmpty { errorMessage = "Không nhập được:\n" + failures.joined(separator: "\n") }
         guard !newPages.isEmpty else { return }
         let at = anchorID.flatMap(pageIndex).map { $0 + 1 } ?? notebook.pages.count
         mutatePages { $0.insert(contentsOf: newPages, at: at) }
         goToPage(at)
+    }
+
+    /// Tên asset được dùng làm nền (PDF/ảnh) của các trang.
+    nonisolated static func backgroundAssets(of pages: [Page]) -> Set<String> {
+        var names = Set<String>()
+        for pg in pages {
+            switch pg.background {
+            case .pdf(let a, _), .image(let a): names.insert(a)
+            case .paper: break
+            }
+        }
+        return names
     }
 
     public func addImageElement(from url: URL, to pageID: UUID, at point: CGPoint?) {
@@ -682,18 +723,19 @@ public final class NotebookEditor: ObservableObject {
                 // Render từng trang thành PNG 2x ngoài main thread; tài liệu trung gian (PDF) bị xoá sau đó.
                 let rendered: [(name: String, size: CGSize)] = try await Task.detached(priority: .userInitiated) {
                     var out: [(name: String, size: CGSize)] = []
-                    for pg in pages {
-                        guard let img = PageRenderer.renderImage(pg, assets: assets, scale: 2),
-                              let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
-                        else { throw ImportError.unreadable }
-                        out.append((try assets.add(data: png, ext: "png"), pg.size))
-                    }
-                    var sources = Set<String>()
-                    for pg in pages {
-                        switch pg.background {
-                        case .pdf(let a, _), .image(let a): sources.insert(a)
-                        case .paper: break
+                    let sources = Self.backgroundAssets(of: pages)
+                    do {
+                        for pg in pages {
+                            guard let img = PageRenderer.renderImage(pg, assets: assets, scale: 2),
+                                  let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
+                            else { throw ImportError.unreadable }
+                            out.append((try assets.add(data: png, ext: "png"), pg.size))
                         }
+                    } catch {
+                        // Lỗi giữa chừng: không để lại PNG đã ghi lẫn tài liệu nguồn trong assets/.
+                        for r in out { assets.remove(r.name) }
+                        for a in sources { assets.remove(a) }
+                        throw error
                     }
                     for a in sources { assets.remove(a) }
                     return out
@@ -707,7 +749,10 @@ public final class NotebookEditor: ObservableObject {
                 failures.append("• \(url.lastPathComponent): \(error.localizedDescription)")
             }
         }
-        guard !isClosed else { return }
+        guard !isClosed else {
+            for e in elements { if case .image(let name) = e.content { assets.remove(name) } }
+            return
+        }
         if !failures.isEmpty { errorMessage = "Không nhập được:\n" + failures.joined(separator: "\n") }
         guard !elements.isEmpty, page(pageID) != nil else { return }
         mutatePage(pageID) { $0.elements.append(contentsOf: elements) }
@@ -733,16 +778,41 @@ public final class NotebookEditor: ObservableObject {
         }.value
     }
 
-    /// PNG của một trang (độ phân giải `scale` × point); nil nếu không render được.
+    /// PNG của một trang (đồng bộ, dùng cho trang nhỏ/test; UI dùng `exportPNG` chạy nền).
     public func pagePNGData(at index: Int, scale: CGFloat = 3) -> Data? {
         if !isClosed { endAllTextEditing() }
         guard notebook.pages.indices.contains(index) else { return nil }
-        if notebook.isWhiteboard {
-            return PageRenderer.boardPNGData(notebook.pages[index], assets: assets, scale: scale)
+        return PageRenderer.pngExport(page: notebook.pages[index], isBoard: notebook.isWhiteboard,
+                                      assets: assets, scale: scale)?.data
+    }
+
+    /// Xuất PNG một trang ra `url`: snapshot trang rồi render/mã hoá/ghi (nguyên tử) trên luồng nền,
+    /// `busyMessage` được đặt trong lúc chạy. Vượt giới hạn kích thước → tự hạ độ phân giải (`scaledDown`).
+    @discardableResult
+    public func exportPNG(at index: Int, to url: URL, scale: CGFloat = 3) async throws -> PageRenderer.PNGExport {
+        guard !isClosed, notebook.pages.indices.contains(index) else { throw ExportError.pageUnavailable }
+        endAllTextEditing()
+        beginBusy("Đang xuất PNG…")
+        defer { endBusy() }
+        let page = notebook.pages[index]
+        let board = notebook.isWhiteboard
+        let assets = self.assets
+        return try await Task.detached(priority: .userInitiated) {
+            guard let out = PageRenderer.pngExport(page: page, isBoard: board, assets: assets, scale: scale)
+            else { throw ExportError.renderFailed }
+            try out.data.write(to: url, options: .atomic)
+            return out
+        }.value
+    }
+
+    public enum ExportError: LocalizedError {
+        case pageUnavailable, renderFailed
+        public var errorDescription: String? {
+            switch self {
+            case .pageUnavailable: return "Không có trang để xuất."
+            case .renderFailed: return "Không render được trang."
+            }
         }
-        guard let cg = PageRenderer.renderImage(notebook.pages[index], assets: assets, scale: scale, fullResolutionImages: true)
-        else { return nil }
-        return NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])
     }
 
     // MARK: - Saving
@@ -794,14 +864,26 @@ public final class NotebookEditor: ObservableObject {
         if sync { ioQueue.sync(execute: work) } else { ioQueue.async(execute: work) }
     }
 
-    /// Đóng editor: kết thúc nhập chữ, lưu đồng bộ (chờ cả lần lưu nền đang chạy) rồi không nhận
-    /// thay đổi/nhập-xuất nào nữa. Nếu lần ghi lỗi, sổ vẫn dirty để lần mở/đóng sau thử lại.
-    public func close() {
-        guard !isClosed else { return }
+    /// Chốt mọi thứ đang dở mà không đóng editor: kết thúc nhập chữ, ghi camera.json và lưu sổ (đồng bộ).
+    /// Gọi trước khi cửa sổ đóng/thu hồi view canvas (khi các host còn sống). Trả về `false` nếu lưu lỗi.
+    @discardableResult
+    public func flushAll() -> Bool {
+        guard !isClosed else { return !isDirty }
         endAllTextEditing()
         flushBoardCamera(sync: true)
         saveNow(sync: true)
+        if isDirty { NSLog("InkNote: sổ \(id) chưa lưu được (còn thay đổi chưa ghi).") }
+        return !isDirty
+    }
+
+    /// Đóng editor: chốt mọi thứ như `flushAll` rồi không nhận thay đổi/nhập-xuất nào nữa. Trả về `false` nếu lần ghi lỗi
+    /// (sổ vẫn dirty; người gọi nên báo lỗi cho người dùng).
+    @discardableResult
+    public func close() -> Bool {
+        guard !isClosed else { return !isDirty }
+        let ok = flushAll()
         isClosed = true
+        return ok
     }
 
     /// Đánh dấu có thay đổi và lên lịch lưu sau 1,2 giây (gộp nhiều thay đổi).

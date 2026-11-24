@@ -93,10 +93,6 @@ enum SnapshotDriver {
     private static func capture(_ name: String, dir: URL, window explicit: NSWindow? = nil) {
         guard let window = explicit ?? Self.window ?? mainWindow() else { NSLog("Snapshot: không tìm thấy cửa sổ"); return }
         window.displayIfNeeded()
-        logHitTest(window)
-        let lights = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { window.standardWindowButton($0) }
-        NSLog("Snapshot window: \(type(of: window)) #\(window.windowNumber) '\(window.title)' \(window.frame) styleMask=\(window.styleMask.rawValue) all=\(NSApp.windows.map { "\(type(of: $0))#\($0.windowNumber)" })")
-        NSLog("Snapshot lights: \(lights.map { "\($0.frame.origin) in \($0.superview?.frame ?? .zero)" }) container \(lights.first?.superview?.superview?.frame ?? .zero)")
         let url = dir.appendingPathComponent(name)
         var image = WindowImage.capture(windowNumber: window.windowNumber)
         if let img = image, WindowImage.isBlank(img) { image = nil; NSLog("Snapshot: CGWindowListCreateImage trả ảnh trống") }
@@ -129,16 +125,6 @@ enum SnapshotDriver {
         }
         walk(root)
         return out
-    }
-
-    /// Kiểm tra nhanh: điểm giữa thanh trên cùng có tới được nội dung SwiftUI không (không bị thanh tiêu đề chặn).
-    private static func logHitTest(_ window: NSWindow) {
-        guard let frameView = window.contentView?.superview else { return }
-        for x in [200.0, 640.0, 1200.0] {
-            let p = NSPoint(x: x, y: window.frame.height - 24)
-            let hit = frameView.hitTest(p)
-            NSLog("Snapshot hitTest (\(Int(x)), top bar): \(hit.map { String(describing: type(of: $0)) } ?? "nil")")
-        }
     }
 }
 

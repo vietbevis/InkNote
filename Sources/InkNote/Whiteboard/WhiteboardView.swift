@@ -87,6 +87,12 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
     /// Gỡ khỏi editor: huỷ tile đang render. (Camera đã được chốt khi editor đóng: `close()` →
     /// `endAllTextEditing()` → `commitTextEditing()` của view này, trước lần lưu đồng bộ.)
     func detach() {
+        // Cửa sổ đóng/view bị thu hồi mà editor chưa đóng: chốt chữ đang nhập và camera trước khi bỏ view.
+        if let editor, !editor.isClosed {
+            commitTextEditing()
+            editor.flushBoardCamera(sync: true)
+        }
+        NSEvent.isMouseCoalescingEnabled = true
         cancellable = nil
         editor?.unregister(pageID: pageID)
         store.removeAll()

@@ -121,24 +121,25 @@ public final class LibraryStore: ObservableObject {
         return id
     }
 
-    public func rename(_ id: UUID, to title: String) {
+    /// Đổi tên (giải mã/ghi lại JSON chạy nền, rồi nạp lại danh sách). Tên rỗng bị bỏ qua.
+    public func rename(_ id: UUID, to title: String) async {
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, var nb = try? load(id) else { return }
-        nb.title = t
-        try? NotebookIO.write(nb, to: folder(for: id), thumbnail: nil)
+        guard !t.isEmpty else { return }
+        let dir = folder(for: id)
+        do {
+            try await Task.detached(priority: .userInitiated) { try NotebookIO.rename(folder: dir, to: t) }.value
+        } catch {
+            NSLog("InkNote: rename failed: \(error)")
+        }
         reload()
     }
 
-    public func duplicate(_ id: UUID) {
+    /// Nhân bản sổ (chép thư mục + ghi lại JSON chạy nền).
+    public func duplicate(_ id: UUID) async {
         let newID = UUID()
+        let src = folder(for: id), dst = folder(for: newID)
         do {
-            try FileManager.default.copyItem(at: folder(for: id), to: folder(for: newID))
-            var nb = try NotebookIO.read(from: folder(for: newID))
-            nb.id = newID
-            nb.title += " (bản sao)"
-            nb.created = Date()
-            nb.modified = Date()
-            try NotebookIO.write(nb, to: folder(for: newID), thumbnail: nil)
+            try await Task.detached(priority: .userInitiated) { try NotebookIO.duplicate(from: src, to: dst, newID: newID) }.value
         } catch {
             NSLog("InkNote: duplicate failed: \(error)")
         }

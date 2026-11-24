@@ -161,13 +161,6 @@ public enum PageRenderer {
         ctx.restoreGState()
     }
 
-    public static func withAppKit(_ ctx: CGContext, _ body: () -> Void) {
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        body()
-        NSGraphicsContext.restoreGraphicsState()
-    }
-
     public static func drawImageFlipped(_ img: CGImage, in rect: CGRect, _ ctx: CGContext) {
         ctx.saveGState()
         ctx.translateBy(x: rect.minX, y: rect.maxY)
@@ -330,14 +323,42 @@ public enum PageRenderer {
         contentBounds(of: page)?.insetBy(dx: -40, dy: -40) ?? CGRect(origin: .zero, size: Page.whiteboardNominalSize)
     }
 
-    /// PNG của vùng nội dung bảng trắng; cạnh dài nhất tối đa `maxPixels` pixel.
-    public static func boardPNGData(_ page: Page, assets: AssetStore?, scale: CGFloat, maxPixels: CGFloat = 16_384) -> Data? {
-        let region = boardExportRegion(page)
-        let s = min(scale, maxPixels / max(region.width, region.height, 1))
-        guard let img = renderImage(page, assets: assets, scale: s, region: region, clipToPage: false,
-                                    fullResolutionImages: true)
+    /// Kết quả xuất PNG: dữ liệu, kích thước pixel thật và có bị hạ độ phân giải do vượt giới hạn không.
+    public struct PNGExport: Sendable {
+        public let data: Data
+        public let pixelSize: CGSize
+        public let scaledDown: Bool
+    }
+
+    public static let maxExportSide: CGFloat = 16_384
+    public static let maxExportPixels: CGFloat = 200_000_000
+
+    /// Tỉ lệ xuất thực tế: `requested`, hạ xuống nếu cạnh dài > `maxSide` hoặc tổng pixel > `maxPixels`.
+    public static func cappedExportScale(for size: CGSize, requested: CGFloat,
+                                         maxSide: CGFloat = maxExportSide,
+                                         maxPixels: CGFloat = maxExportPixels) -> (scale: CGFloat, scaledDown: Bool) {
+        let w = max(size.width, 1), h = max(size.height, 1)
+        let bySide = maxSide / max(w, h)
+        let byArea = (maxPixels / (w * h)).squareRoot()
+        let s = min(requested, bySide, byArea)
+        return (s, s < requested)
+    }
+
+    /// PNG của một trang (bảng trắng: vùng nội dung). Chạy được ngoài main: chỉ dùng snapshot `page` + `assets`.
+    public static func pngExport(page: Page, isBoard: Bool, assets: AssetStore?, scale: CGFloat) -> PNGExport? {
+        let region: CGRect? = isBoard ? boardExportRegion(page) : nil
+        let size = region?.size ?? page.size
+        let capped = cappedExportScale(for: size, requested: scale)
+        guard let img = renderImage(page, assets: assets, scale: capped.scale, region: region, clipToPage: !isBoard,
+                                    fullResolutionImages: true),
+              let data = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
         else { return nil }
-        return NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
+        return PNGExport(data: data, pixelSize: CGSize(width: img.width, height: img.height), scaledDown: capped.scaledDown)
+    }
+
+    /// PNG của vùng nội dung bảng trắng (giới hạn cạnh dài và tổng pixel — xem `cappedExportScale`).
+    public static func boardPNGData(_ page: Page, assets: AssetStore?, scale: CGFloat) -> Data? {
+        pngExport(page: page, isBoard: true, assets: assets, scale: scale)?.data
     }
 
     /// PDF một trang (vector) bao vùng nội dung bảng trắng.

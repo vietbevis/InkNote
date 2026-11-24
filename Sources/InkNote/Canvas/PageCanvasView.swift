@@ -258,12 +258,6 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         needsDisplay = true
     }
 
-    func purgeCaches() {
-        cancelRenders()
-        bgPendingBucket = nil
-        bgImageDecoding = false
-    }
-
     /// Thu hồi: huỷ yêu cầu render của view rồi xoá mọi trạng thái tạm.
     func recycleForPool() { prepareForReuse(pageID: pageID) }
 
