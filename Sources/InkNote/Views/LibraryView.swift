@@ -1,4 +1,5 @@
 import AppKit
+import InkNoteCore
 import SwiftUI
 
 struct RootView: View {
@@ -150,11 +151,13 @@ struct LibraryView: View {
         panel.allowsMultipleSelection = false
         panel.message = "Chọn file PDF, Word (.docx/.doc), RTF, TXT/MD hoặc ảnh"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let id = try library.createNotebook(fromDocument: url)
-            state.open(id, library: library)
-        } catch {
-            state.errorMessage = error.localizedDescription
+        Task {
+            do {
+                let id = try await library.createNotebook(fromDocument: url)
+                state.open(id, library: library)
+            } catch {
+                state.errorMessage = error.localizedDescription
+            }
         }
     }
 }

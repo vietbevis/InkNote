@@ -1,0 +1,131 @@
+import AppKit
+import Combine
+import Foundation
+
+/// Thư viện sổ tay: ~/Library/Application Support/InkNote/Notebooks/<uuid>/
+@MainActor
+public final class LibraryStore: ObservableObject {
+    @Published public private(set) var notebooks: [NotebookMeta] = []
+    @Published public private(set) var thumbnailVersion = 0
+    public let root: URL
+    private let moveToTrash: Bool
+
+    /// - Parameters:
+    ///   - root: thư mục chứa các sổ (nil = Application Support như mặc định).
+    ///   - moveToTrash: xoá vào Thùng rác (mặc định); test truyền `false` để xoá hẳn.
+    public init(root: URL? = nil, moveToTrash: Bool = true) {
+        if let root {
+            self.root = root
+        } else {
+            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            self.root = base.appendingPathComponent("InkNote/Notebooks", isDirectory: true)
+        }
+        self.moveToTrash = moveToTrash
+        try? FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true)
+        reload()
+    }
+
+    public func folder(for id: UUID) -> URL { root.appendingPathComponent(id.uuidString, isDirectory: true) }
+    public func thumbnailURL(for id: UUID) -> URL { folder(for: id).appendingPathComponent("thumb.png") }
+
+    public func reload() {
+        let dirs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        var list: [NotebookMeta] = []
+        for d in dirs where UUID(uuidString: d.lastPathComponent) != nil {
+            if let m = try? NotebookIO.readMeta(from: d) {
+                list.append(m)
+            } else if let nb = try? NotebookIO.read(from: d) {
+                list.append(NotebookMeta(id: nb.id, title: nb.title, modified: nb.modified,
+                                         pageCount: nb.pages.count, kind: nb.kind))
+            }
+        }
+        notebooks = list.sorted { $0.modified > $1.modified }
+        thumbnailVersion += 1
+    }
+
+    public func load(_ id: UUID) throws -> Notebook { try NotebookIO.read(from: folder(for: id)) }
+
+    @discardableResult
+    public func createNotebook(title: String, style: PaperStyle, size: PageSizePreset, paperColor: RGBA) throws -> UUID {
+        let id = UUID()
+        let dir = folder(for: id)
+        let page = Page(size: size.size, background: .paper(style), paperColor: paperColor)
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nb = Notebook(id: id, title: trimmed.isEmpty ? "Sổ tay mới" : trimmed,
+                          created: Date(), modified: Date(), pages: [page])
+        let assets = AssetStore(notebookFolder: dir)
+        try NotebookIO.write(nb, to: dir, thumbnail: PageRenderer.thumbnailPNG(for: nb, assets: assets, width: 320))
+        reload()
+        return id
+    }
+
+    /// Tạo bảng trắng: một "trang" duy nhất, kích thước danh nghĩa chỉ dùng cho thumbnail dự phòng.
+    @discardableResult
+    public func createWhiteboard(title: String, style: PaperStyle = .dotted, paperColor: RGBA = .white) throws -> UUID {
+        let id = UUID()
+        let dir = folder(for: id)
+        let page = Page(size: Page.whiteboardNominalSize, background: .paper(style), paperColor: paperColor)
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nb = Notebook(id: id, title: trimmed.isEmpty ? "Bảng trắng mới" : trimmed,
+                          created: Date(), modified: Date(), pages: [page], kind: .whiteboard)
+        let assets = AssetStore(notebookFolder: dir)
+        try NotebookIO.write(nb, to: dir, thumbnail: PageRenderer.thumbnailPNG(for: nb, assets: assets, width: 320))
+        reload()
+        return id
+    }
+
+    /// Tạo sổ tay mới từ một file PDF / Word / ảnh / văn bản. Nhập, dựng thumbnail và ghi đĩa chạy nền.
+    public func createNotebook(fromDocument url: URL) async throws -> UUID {
+        let id = UUID()
+        let dir = folder(for: id)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        do {
+            let assets = AssetStore(notebookFolder: dir)
+            let pages = try await DocumentImporter.makePages(from: url, assets: assets)
+            let nb = Notebook(id: id, title: url.deletingPathExtension().lastPathComponent,
+                              created: Date(), modified: Date(), pages: pages)
+            try await Task.detached(priority: .userInitiated) {
+                try NotebookIO.write(nb, to: dir, thumbnail: PageRenderer.thumbnailPNG(for: nb, assets: assets, width: 320))
+            }.value
+        } catch {
+            try? FileManager.default.removeItem(at: dir)
+            throw error
+        }
+        reload()
+        return id
+    }
+
+    public func rename(_ id: UUID, to title: String) {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, var nb = try? load(id) else { return }
+        nb.title = t
+        try? NotebookIO.write(nb, to: folder(for: id), thumbnail: nil)
+        reload()
+    }
+
+    public func duplicate(_ id: UUID) {
+        let newID = UUID()
+        do {
+            try FileManager.default.copyItem(at: folder(for: id), to: folder(for: newID))
+            var nb = try NotebookIO.read(from: folder(for: newID))
+            nb.id = newID
+            nb.title += " (bản sao)"
+            nb.created = Date()
+            nb.modified = Date()
+            try NotebookIO.write(nb, to: folder(for: newID), thumbnail: nil)
+        } catch {
+            NSLog("InkNote: duplicate failed: \(error)")
+        }
+        reload()
+    }
+
+    /// Chuyển vào Thùng rác (có thể khôi phục).
+    public func delete(_ id: UUID) {
+        if moveToTrash {
+            try? FileManager.default.trashItem(at: folder(for: id), resultingItemURL: nil)
+        } else {
+            try? FileManager.default.removeItem(at: folder(for: id))
+        }
+        reload()
+    }
+}

@@ -1,9 +1,10 @@
 import AppKit
+import InkNoteCore
 
 /// Một trang trên canvas. Nhận sự kiện chuột/bút (kể cả lực nhấn từ bảng vẽ như XP-Pen Deco 640),
 /// vẽ trang bằng PageRenderer. Hệ toạ độ của view = hệ toạ độ trang (point, gốc trên-trái);
 /// phóng to/thu nhỏ do NSScrollView.magnification lo.
-final class PageCanvasView: NSView, NSTextViewDelegate {
+final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     let pageID: UUID
     weak var editor: NotebookEditor?
 
@@ -91,6 +92,14 @@ final class PageCanvasView: NSView, NSTextViewDelegate {
         if let r = resizeOverride { opts.overrideFrames[r.id] = r.frame }
         if let editingID { opts.hiddenIDs.insert(editingID) }
 
+        // Chỉ vẽ các nét gần vùng cần vẽ (lưới không gian); nét đang được kéo di chuyển thì mở rộng vùng truy vấn.
+        var query = dirtyRect
+        if opts.movingIDs.isEmpty == false {
+            query = query.union(dirtyRect.offsetBy(dx: -moveOffset.width, dy: -moveOffset.height))
+        }
+        opts.visibleStrokeIndices = editor.strokeIndices(on: pageID, in: query)
+        opts.scale = max(1, magnification) * (window?.backingScaleFactor ?? 2)
+
         PageRenderer.drawPage(page, in: ctx, assets: editor.assets, options: opts)
 
         // Nét đang vẽ
@@ -160,11 +169,14 @@ final class PageCanvasView: NSView, NSTextViewDelegate {
         let cap = sqrt(maxPixels / max(1, page.size.width * page.size.height))
         let target = min(wanted, cap)
         if bgKey == page.background, bgImage != nil, bgScale >= target * 0.9, bgScale <= target * 1.8 { return }
-        guard let pdfPage = editor?.assets.pdf(asset)?.page(at: index + 1) else {
+        guard let rendered = editor?.assets.withPDF(asset, { doc -> CGImage? in
+            guard let pdfPage = doc.page(at: index + 1) else { return nil }
+            return PDFUtil.bitmap(pdfPage, size: page.size, scale: target)
+        }), let image = rendered else {
             bgImage = nil
             return
         }
-        bgImage = PDFUtil.bitmap(pdfPage, size: page.size, scale: target)
+        bgImage = image
         bgScale = target
         bgKey = page.background
     }
@@ -409,7 +421,9 @@ final class PageCanvasView: NSView, NSTextViewDelegate {
         let box = path.boundingBox
         var strokes = Set<UUID>()
         var elements = Set<UUID>()
-        for s in page.strokes where s.bounds.intersects(box) {
+        for idx in editor.strokeIndices(on: pageID, in: box) {
+            let s = page.strokes[idx]
+            guard s.bounds.intersects(box) else { continue }
             var inside = 0
             for pt in s.points where path.contains(pt.cg) { inside += 1 }
             if CGFloat(inside) >= CGFloat(s.points.count) * 0.5 { strokes.insert(s.id) }
@@ -485,6 +499,10 @@ final class PageCanvasView: NSView, NSTextViewDelegate {
 
     override func resetCursorRects() {
         addCursorRect(visibleRect, cursor: currentCursor())
+    }
+
+    func setNeedsRedraw(_ rect: CGRect?) {
+        if let rect { setNeedsDisplay(rect) } else { needsDisplay = true }
     }
 
     func toolChanged() {

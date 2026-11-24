@@ -1,4 +1,5 @@
 import AppKit
+import InkNoteCore
 import Combine
 import SwiftUI
 
@@ -135,6 +136,7 @@ final class CanvasCoordinator: NSObject {
         for (id, v) in pageViews where newFrames[id] == nil {
             v.removeFromSuperview()
             pageViews[id] = nil
+            editor.unregister(pageID: id)
         }
         frames = newFrames
         order = pages.map(\.id)

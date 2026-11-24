@@ -1,0 +1,235 @@
+import AppKit
+import XCTest
+@testable import InkNoteCore
+
+@MainActor
+final class MockHost: PageCanvasHost {
+    let pageID: UUID
+    var redraws = 0
+    var commits = 0
+    var toolChanges = 0
+    init(_ id: UUID) { pageID = id }
+    func setNeedsRedraw(_ rect: CGRect?) { redraws += 1 }
+    func commitTextEditing() { commits += 1 }
+    func toolChanged() { toolChanges += 1 }
+}
+
+@MainActor
+final class EditorTests: XCTestCase {
+    private var lib: LibraryStore!
+
+    override func setUp() async throws {
+        lib = LibraryStore(root: tempDir("lib"), moveToTrash: false)
+    }
+
+    private func makeEditor() throws -> NotebookEditor {
+        let id = try lib.createNotebook(title: "t", style: .lined, size: .a4Portrait, paperColor: .white)
+        return try NotebookEditor(id: id, library: lib)
+    }
+
+    func testAddStrokeUndoRedo() throws {
+        let ed = try makeEditor()
+        let pid = ed.notebook.pages[0].id
+        XCTAssertFalse(ed.canUndo)
+        let s = Fixtures.line(from: 0, to: 50, y: 10)
+        ed.addStroke(s, to: pid)
+        XCTAssertEqual(ed.notebook.pages[0].strokes.count, 1)
+        XCTAssertTrue(ed.canUndo)
+        ed.undo()
+        XCTAssertEqual(ed.notebook.pages[0].strokes.count, 0)
+        XCTAssertTrue(ed.canRedo)
+        ed.redo()
+        XCTAssertEqual(ed.notebook.pages[0].strokes.map(\.id), [s.id])
+        XCTAssertFalse(ed.canRedo)
+    }
+
+    func testEraseGestureIsOneUndoStep() throws {
+        let ed = try makeEditor()
+        let pid = ed.notebook.pages[0].id
+        for i in 0..<5 { ed.addStroke(Fixtures.line(from: 0, to: 100, y: CGFloat(20 * i + 10)), to: pid) }
+        let before = Fixtures.canonical(ed.notebook.pages[0])
+        ed.eraserMode = .partial
+        ed.beginGesture(on: pid)
+        for i in 0..<5 {
+            XCTAssertNotNil(ed.erase(on: pid, samples: [CGPoint(x: 50, y: CGFloat(20 * i + 10))], radius: 5))
+        }
+        ed.endGesture()
+        XCTAssertEqual(ed.notebook.pages[0].strokes.count, 10)
+        ed.undo()
+        XCTAssertEqual(Fixtures.canonical(ed.notebook.pages[0]), before)
+        ed.redo()
+        XCTAssertEqual(ed.notebook.pages[0].strokes.count, 10)
+    }
+
+    func testEraseWholeStrokeAndNoHit() throws {
+        let ed = try makeEditor()
+        let pid = ed.notebook.pages[0].id
+        ed.addStroke(Fixtures.line(from: 0, to: 100, y: 10), to: pid)
+        ed.eraserMode = .stroke
+        XCTAssertNil(ed.erase(on: pid, samples: [CGPoint(x: 50, y: 300)], radius: 5))
+        ed.beginGesture(on: pid)
+        XCTAssertNotNil(ed.erase(on: pid, samples: [CGPoint(x: 50, y: 10)], radius: 5))
+        ed.endGesture()
+        XCTAssertTrue(ed.notebook.pages[0].strokes.isEmpty)
+        ed.undo()
+        XCTAssertEqual(ed.notebook.pages[0].strokes.count, 1)
+    }
+
+    func testTranslateSelection() throws {
+        let ed = try makeEditor()
+        let pid = ed.notebook.pages[0].id
+        let s = Fixtures.line(from: 0, to: 10, y: 0)
+        ed.addStroke(s, to: pid)
+        ed.select(on: pid, strokes: [s.id], elements: [])
+        ed.translateSelection(by: CGSize(width: 5, height: 7))
+        let moved = ed.notebook.pages[0].strokes[0]
+        XCTAssertEqual(moved.points[0].x, 5, accuracy: 1e-4)
+        XCTAssertEqual(moved.points[0].y, 7, accuracy: 1e-4)
+        XCTAssertEqual(ed.selection?.strokeIDs, [moved.id])
+        ed.undo()
+        XCTAssertEqual(ed.notebook.pages[0].strokes[0].id, s.id)
+        XCTAssertEqual(ed.notebook.pages[0].strokes[0].points[0].x, 0, accuracy: 1e-4)
+    }
+
+    func testDuplicateAndDeleteSelectionAndRecolor() throws {
+        let ed = try makeEditor()
+        let pid = ed.notebook.pages[0].id
+        let s = Fixtures.line(from: 0, to: 10, y: 0)
+        ed.addStroke(s, to: pid)
+        ed.select(on: pid, strokes: [s.id], elements: [])
+        ed.duplicateSelection()
+        XCTAssertEqual(ed.notebook.pages[0].strokes.count, 2)
+        XCTAssertEqual(ed.selection?.strokeIDs.count, 1)
+        ed.recolorSelection(RGBA.penPalette[2])
+        XCTAssertEqual(ed.notebook.pages[0].strokes[1].color, RGBA.penPalette[2])
+        XCTAssertEqual(ed.notebook.pages[0].strokes[0].color, .ink)
+        ed.deleteSelection()
+        XCTAssertEqual(ed.notebook.pages[0].strokes.count, 1)
+        ed.undo(); ed.undo(); ed.undo()
+        XCTAssertEqual(ed.notebook.pages[0].strokes.count, 1)
+        XCTAssertFalse(ed.canUndo == false && ed.notebook.pages[0].strokes.count != 1)
+    }
+
+    func testDeletePageKeepsAtLeastOne() throws {
+        let ed = try makeEditor()
+        ed.deletePage(at: 0)
+        XCTAssertEqual(ed.notebook.pages.count, 1)
+        XCTAssertNotNil(ed.errorMessage)
+        ed.addPage()
+        XCTAssertEqual(ed.notebook.pages.count, 2)
+        ed.deletePage(at: 1)
+        XCTAssertEqual(ed.notebook.pages.count, 1)
+        ed.undo()
+        XCTAssertEqual(ed.notebook.pages.count, 2)
+        ed.undo()
+        XCTAssertEqual(ed.notebook.pages.count, 1)
+    }
+
+    func testDuplicateAndMovePage() throws {
+        let ed = try makeEditor()
+        let first = ed.notebook.pages[0].id
+        ed.duplicatePage(at: 0)
+        XCTAssertEqual(ed.notebook.pages.count, 2)
+        XCTAssertNotEqual(ed.notebook.pages[1].id, first)
+        ed.movePage(from: 1, by: -1)
+        XCTAssertNotEqual(ed.notebook.pages[0].id, first)
+    }
+
+    func testWhiteboardOpensWithOnePage() throws {
+        let id = try lib.createWhiteboard(title: "b")
+        let ed = try NotebookEditor(id: id, library: lib)
+        XCTAssertEqual(ed.notebook.pages.count, 1)
+        XCTAssertTrue(ed.notebook.isWhiteboard)
+    }
+
+    func testCommitTextCreatesEditsAndRemoves() throws {
+        let ed = try makeEditor()
+        let pid = ed.notebook.pages[0].id
+        let eid = UUID()
+        let frame = CGRect(x: 10, y: 10, width: 100, height: 20)
+        ed.commitText(on: pid, id: eid, content: TextContent(string: "  ", fontSize: 16, color: .ink), frame: frame)
+        XCTAssertTrue(ed.notebook.pages[0].elements.isEmpty)
+        ed.commitText(on: pid, id: eid, content: TextContent(string: "a", fontSize: 16, color: .ink), frame: frame)
+        ed.commitText(on: pid, id: eid, content: TextContent(string: "b", fontSize: 16, color: .ink), frame: frame)
+        XCTAssertEqual(ed.notebook.pages[0].elements.count, 1)
+        ed.commitText(on: pid, id: eid, content: TextContent(string: "", fontSize: 16, color: .ink), frame: frame)
+        XCTAssertTrue(ed.notebook.pages[0].elements.isEmpty)
+        ed.undo()
+        XCTAssertEqual(ed.notebook.pages[0].elements.count, 1)
+    }
+
+    func testStrokeIndicesTrackEditsIncludingAppendAndErase() throws {
+        let ed = try makeEditor()
+        let pid = ed.notebook.pages[0].id
+        let everywhere = CGRect(x: -10, y: -10, width: 1000, height: 1000)
+        XCTAssertEqual(ed.strokeIndices(on: pid, in: everywhere), [])
+        ed.addStroke(Fixtures.line(from: 0, to: 50, y: 10), to: pid)
+        ed.addStroke(Fixtures.line(from: 600, to: 650, y: 700), to: pid)
+        XCTAssertEqual(ed.strokeIndices(on: pid, in: CGRect(x: 0, y: 0, width: 60, height: 30)), [0])
+        XCTAssertEqual(ed.strokeIndices(on: pid, in: everywhere), [0, 1])
+        ed.eraserMode = .stroke
+        ed.beginGesture(on: pid)
+        _ = ed.erase(on: pid, samples: [CGPoint(x: 25, y: 10)], radius: 4)
+        ed.endGesture()
+        XCTAssertEqual(ed.strokeIndices(on: pid, in: everywhere), [0])
+        ed.undo()
+        XCTAssertEqual(ed.strokeIndices(on: pid, in: everywhere), [0, 1])
+    }
+
+    func testHostRegistry() throws {
+        let ed = try makeEditor()
+        let pid = ed.notebook.pages[0].id
+        let host = MockHost(pid)
+        ed.register(host)
+        ed.refresh(pid)
+        XCTAssertEqual(host.redraws, 1)
+        ed.endAllTextEditing()
+        XCTAssertEqual(host.commits, 1)
+        ed.tool = .eraser
+        XCTAssertEqual(host.toolChanges, 1)
+        ed.unregister(pageID: pid)
+        ed.refresh(pid)
+        XCTAssertEqual(host.redraws, 1)
+    }
+
+    func testSaveOnlyWhenDirtyAndWritesToDisk() throws {
+        let ed = try makeEditor()
+        let pid = ed.notebook.pages[0].id
+        let file = ed.folder.appendingPathComponent("notebook.json")
+        try FileManager.default.removeItem(at: file)
+        ed.saveNow(sync: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "không dirty → không ghi")
+        ed.addStroke(Fixtures.line(from: 0, to: 10, y: 5), to: pid)
+        XCTAssertTrue(ed.isDirty)
+        ed.saveNow(sync: true)
+        XCTAssertFalse(ed.isDirty)
+        let back = try NotebookIO.read(from: ed.folder)
+        XCTAssertEqual(back.pages[0].strokes.count, 1)
+    }
+
+    func testInsertDocumentsAsync() async throws {
+        let ed = try makeEditor()
+        let src = tempDir("src").appendingPathComponent("p.pdf")
+        try Fixtures.pdf(pages: 3).write(to: src)
+        await ed.insertDocuments([src], after: 0)
+        XCTAssertEqual(ed.notebook.pages.count, 4)
+        XCTAssertNil(ed.busyMessage)
+        let bad = tempDir("src").appendingPathComponent("bad.pdf")
+        try Data("x".utf8).write(to: bad)
+        await ed.insertDocuments([bad], after: 0)
+        XCTAssertNotNil(ed.errorMessage)
+        XCTAssertEqual(ed.notebook.pages.count, 4)
+    }
+
+    func testExportPDFAsync() async throws {
+        let ed = try makeEditor()
+        ed.addPage()
+        let out = tempDir("out").appendingPathComponent("o.pdf")
+        try await ed.exportPDF(to: out)
+        XCTAssertNil(ed.busyMessage)
+        let doc = try XCTUnwrap(CGPDFDocument(out as CFURL))
+        XCTAssertEqual(doc.numberOfPages, 2)
+        XCTAssertNotNil(ed.pagePNGData(at: 0, scale: 1))
+        XCTAssertNil(ed.pagePNGData(at: 9))
+    }
+}

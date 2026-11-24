@@ -6,17 +6,18 @@ import Foundation
 // đường cong lực nhấn và nội suy Catmull-Rom hướng tâm.
 
 /// Lực nhấn của bút (0…1) → hệ số độ dày nét. Lưu trực tiếp hệ số này vào `InkPoint.pressure`.
-struct PressureCurve {
+public struct PressureCurve {
+    public init() {}
     /// 0 = lực nhấn không ảnh hưởng, 1 = ảnh hưởng mạnh nhất.
-    var sensitivity: Double = 0.5
-    var maxSwing: Double = 0.7
-    var thinSwing: Double = 0.7
+    public var sensitivity: Double = 0.5
+    public var maxSwing: Double = 0.7
+    public var thinSwing: Double = 0.7
     /// < 1: nhấn nhẹ vẫn ra nét đủ đậm.
-    var exponent: Double = 0.8
+    public var exponent: Double = 0.8
     /// Viết tay hiếm khi nhấn tới mức tối đa của bút → coi 0.55 là "nhấn chắc".
-    static let firmForce = 0.55
+    public static let firmForce = 0.55
 
-    func widthFactor(forPressure force: Double) -> CGFloat {
+    public func widthFactor(forPressure force: Double) -> CGFloat {
         let p = min(max(force / Self.firmForce, 0), 1)
         let curved = pow(p, exponent)
         let s = min(max(sensitivity, 0), 1)
@@ -25,10 +26,10 @@ struct PressureCurve {
     }
 }
 
-enum InkMath {
+public enum InkMath {
     /// Làm mượt vị trí: mỗi điểm = trung bình có trọng số Gaussian của các điểm lân cận theo
     /// độ dài cung → viết nhanh/chậm được làm mượt như nhau; hai đầu nét giữ nguyên vị trí.
-    static func smooth(_ points: [InkPoint], radius: CGFloat) -> [InkPoint] {
+    public static func smooth(_ points: [InkPoint], radius: CGFloat) -> [InkPoint] {
         let n = points.count
         guard n > 2, radius > 0 else { return points }
         let reach: CGFloat = 2.5
@@ -64,7 +65,7 @@ enum InkMath {
     }
 
     /// Chèn thêm điểm dọc spline Catmull-Rom hướng tâm để nét viết nhanh vẫn cong mượt.
-    static func interpolate(_ points: [InkPoint], maxSegment: CGFloat = 1.5, maxSubdivisions: Int = 24) -> [InkPoint] {
+    public static func interpolate(_ points: [InkPoint], maxSegment: CGFloat = 1.5, maxSubdivisions: Int = 24) -> [InkPoint] {
         guard points.count > 2 else { return points }
         var result: [InkPoint] = [points[0]]
         result.reserveCapacity(points.count * 2)

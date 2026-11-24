@@ -2,77 +2,82 @@ import AppKit
 import Combine
 import UniformTypeIdentifiers
 
-enum CanvasCommand {
+public enum CanvasCommand {
     case scrollToPage(Int)
     case zoomIn, zoomOut, fitWidth, actualSize
-}
-
-final class WeakCanvas {
-    weak var view: PageCanvasView?
-    init(_ v: PageCanvasView) { view = v }
 }
 
 /// Trạng thái + mọi thao tác chỉnh sửa của một sổ tay đang mở.
 /// Mọi thay đổi đi qua `mutatePage` / `mutatePages` để có undo/redo và tự lưu.
 @MainActor
-final class NotebookEditor: ObservableObject {
+public final class NotebookEditor: ObservableObject {
     // Dữ liệu
-    @Published var notebook: Notebook
+    @Published public var notebook: Notebook
 
     // Công cụ
-    @Published var tool: Tool = .pen {
+    @Published public var tool: Tool = .pen {
         didSet { if oldValue != tool { toolDidChange(from: oldValue) } }
     }
-    @Published var penColor: RGBA = .ink
-    @Published var penWidth: CGFloat = 2.0
-    @Published var highlighterColor: RGBA = RGBA.highlighterPalette[0]
-    @Published var highlighterWidth: CGFloat = 14
-    @Published var straightHighlighter = true
-    @Published var eraserMode: EraserMode = .stroke
-    @Published var eraserSize: CGFloat = 14
-    @Published var textSize: CGFloat = 16
-    @Published var usePressure = true
+    @Published public var penColor: RGBA = .ink
+    @Published public var penWidth: CGFloat = 2.0
+    @Published public var highlighterColor: RGBA = RGBA.highlighterPalette[0]
+    @Published public var highlighterWidth: CGFloat = 14
+    @Published public var straightHighlighter = true
+    @Published public var eraserMode: EraserMode = .stroke
+    @Published public var eraserSize: CGFloat = 14
+    @Published public var textSize: CGFloat = 16
+    @Published public var usePressure = true
 
     // Hiển thị
-    @Published var currentPageIndex = 0
-    @Published var zoom: CGFloat = 1
-    @Published var selection: InkSelection? = nil {
+    @Published public var currentPageIndex = 0
+    @Published public var zoom: CGFloat = 1
+    @Published public var selection: InkSelection? = nil {
         didSet {
             guard oldValue != selection else { return }
             if let o = oldValue { refresh(o.pageID) }
             if let n = selection { refresh(n.pageID) }
         }
     }
-    @Published private(set) var canUndo = false
-    @Published private(set) var canRedo = false
-    @Published var errorMessage: String? = nil
+    @Published public private(set) var canUndo = false
+    @Published public private(set) var canRedo = false
+    @Published public var errorMessage: String? = nil
 
-    let id: UUID
-    let folder: URL
-    let assets: AssetStore
-    let commands = PassthroughSubject<CanvasCommand, Never>()
+    /// Thông báo đang nhập/xuất tài liệu (nil khi rảnh) — UI có thể hiển thị tiến trình.
+    @Published public var busyMessage: String? = nil
+
+    public let id: UUID
+    public let folder: URL
+    public let assets: AssetStore
+    public let commands = PassthroughSubject<CanvasCommand, Never>()
     /// Tăng mỗi khi danh sách trang thay đổi (thêm/xoá/sắp xếp) — canvas dựa vào đây để dàn lại.
-    private(set) var structureVersion = 0
+    public private(set) var structureVersion = 0
+    /// Có thay đổi chưa lưu xuống đĩa.
+    public private(set) var isDirty = false
 
+    /// Bước undo: diff theo từng trang, hoặc snapshot khi cấu trúc danh sách trang đổi.
     private enum UndoEntry {
-        case page(Page)
+        case page(PageDiff)
         case pages([Page])
     }
+    static let undoLimit = 300
     private var undoStack: [UndoEntry] = []
     private var redoStack: [UndoEntry] = []
-    private var canvases: [UUID: WeakCanvas] = [:]
+    private var hosts: [UUID: WeakHost] = [:]
     private var revisions: [UUID: Int] = [:]
+    private var gridCache: [UUID: (grid: SpatialGrid, rev: Int)] = [:]
     private var thumbCache: [UUID: (rev: Int, image: NSImage)] = [:]
     private var gesture: (pageID: UUID, snapshot: Page, changed: Bool)?
     private var saveTask: Task<Void, Never>?
     private let ioQueue = DispatchQueue(label: "inknote.save", qos: .utility)
 
-    init(id: UUID, library: LibraryStore) throws {
+    public init(id: UUID, library: LibraryStore) throws {
         self.id = id
         self.folder = library.folder(for: id)
         var nb = try library.load(id)
         if nb.pages.isEmpty {
-            nb.pages = [Page(size: PageSizePreset.a4Portrait.size, background: .paper(.lined))]
+            nb.pages = nb.isWhiteboard
+                ? [Page(size: Page.whiteboardNominalSize, background: .paper(.dotted))]
+                : [Page(size: PageSizePreset.a4Portrait.size, background: .paper(.lined))]
         }
         self.notebook = nb
         self.assets = AssetStore(notebookFolder: library.folder(for: id))
@@ -80,37 +85,38 @@ final class NotebookEditor: ObservableObject {
 
     // MARK: - Lookup
 
-    func pageIndex(_ id: UUID) -> Int? { notebook.pages.firstIndex { $0.id == id } }
-    func page(_ id: UUID) -> Page? { pageIndex(id).map { notebook.pages[$0] } }
-    var currentPage: Page? {
+    public func pageIndex(_ id: UUID) -> Int? { notebook.pages.firstIndex { $0.id == id } }
+    public func page(_ id: UUID) -> Page? { pageIndex(id).map { notebook.pages[$0] } }
+    public var currentPage: Page? {
         notebook.pages.indices.contains(currentPageIndex) ? notebook.pages[currentPageIndex] : notebook.pages.first
     }
 
     // MARK: - Canvas registry
 
-    func register(_ v: PageCanvasView) { canvases[v.pageID] = WeakCanvas(v) }
-    func refresh(_ pageID: UUID) { canvases[pageID]?.view?.needsDisplay = true }
-    func refreshAll() { for c in canvases.values { c.view?.needsDisplay = true } }
+    public func register(_ host: PageCanvasHost) { hosts[host.pageID] = WeakHost(host) }
+    public func unregister(pageID: UUID) { hosts[pageID] = nil }
+    public func refresh(_ pageID: UUID) { hosts[pageID]?.host?.setNeedsRedraw(nil) }
+    public func refreshAll() { for h in hosts.values { h.host?.setNeedsRedraw(nil) } }
 
-    func setCurrentPage(_ pageID: UUID) {
+    public func setCurrentPage(_ pageID: UUID) {
         if let i = pageIndex(pageID), i != currentPageIndex { currentPageIndex = i }
     }
 
-    func endAllTextEditing() {
-        for c in canvases.values { c.view?.commitTextEditing() }
+    public func endAllTextEditing() {
+        for h in hosts.values { h.host?.commitTextEditing() }
     }
 
     private func toolDidChange(from old: Tool) {
         endAllTextEditing()
         if old == .lasso { selection = nil }
-        for c in canvases.values { c.view?.toolChanged() }
+        for h in hosts.values { h.host?.toolChanged() }
     }
 
     // MARK: - Mutation core + undo
 
     private func pushUndo(_ e: UndoEntry) {
         undoStack.append(e)
-        if undoStack.count > 300 { undoStack.removeFirst() }
+        if undoStack.count > Self.undoLimit { undoStack.removeFirst(undoStack.count - Self.undoLimit) }
         redoStack.removeAll()
         updateUndoFlags()
     }
@@ -134,15 +140,18 @@ final class NotebookEditor: ObservableObject {
         scheduleSave()
     }
 
-    func mutatePage(_ id: UUID, _ body: (inout Page) -> Void) {
+    /// Chỉnh sửa một trang; undo lưu `PageDiff` (không có thay đổi thì không tạo bước undo).
+    public func mutatePage(_ id: UUID, _ body: (inout Page) -> Void) {
         guard let i = pageIndex(id) else { return }
         let old = notebook.pages[i]
         body(&notebook.pages[i])
-        pushUndo(.page(old))
+        guard let diff = PageDiff.make(old: old, new: notebook.pages[i]) else { return }
+        pushUndo(.page(diff))
         pageDidChange(id)
     }
 
-    func mutatePages(_ body: (inout [Page]) -> Void) {
+    /// Thay đổi cấu trúc danh sách trang — undo bằng snapshot cả danh sách (Page là CoW nên rẻ).
+    public func mutatePages(_ body: (inout [Page]) -> Void) {
         let old = notebook.pages
         var pages = notebook.pages
         body(&pages)
@@ -153,29 +162,29 @@ final class NotebookEditor: ObservableObject {
         structureDidChange()
     }
 
-    func undo() {
+    public func undo() {
         endAllTextEditing()
         guard let e = undoStack.popLast() else { return }
-        redoStack.append(apply(e))
+        redoStack.append(perform(e, forward: false))
         updateUndoFlags()
     }
 
-    func redo() {
+    public func redo() {
         endAllTextEditing()
         guard let e = redoStack.popLast() else { return }
-        undoStack.append(apply(e))
+        undoStack.append(perform(e, forward: true))
         updateUndoFlags()
     }
 
-    private func apply(_ e: UndoEntry) -> UndoEntry {
+    /// Thực hiện một bước và trả về bước ngược lại để đẩy vào stack đối diện.
+    private func perform(_ e: UndoEntry, forward: Bool) -> UndoEntry {
         selection = nil
         switch e {
-        case .page(let p):
-            guard let i = pageIndex(p.id) else { return e }
-            let cur = notebook.pages[i]
-            notebook.pages[i] = p
-            pageDidChange(p.id)
-            return .page(cur)
+        case .page(let d):
+            guard let i = pageIndex(d.pageID) else { return e }
+            if forward { d.apply(&notebook.pages[i]) } else { d.revert(&notebook.pages[i]) }
+            pageDidChange(d.pageID)
+            return e   // diff đối xứng: dùng lại chính nó cho chiều ngược lại
         case .pages(let ps):
             let cur = notebook.pages
             notebook.pages = ps
@@ -185,64 +194,95 @@ final class NotebookEditor: ObservableObject {
     }
 
     /// Thao tác liên tục (tẩy) — chỉ ghi một bước undo khi kết thúc.
-    func beginGesture(on pageID: UUID) {
+    /// Snapshot đầu cử chỉ giữ tham chiếu (CoW); khi kết thúc tính `PageDiff` và bỏ snapshot.
+    public func beginGesture(on pageID: UUID) {
         guard let p = page(pageID) else { return }
         gesture = (pageID, p, false)
     }
 
-    func endGesture() {
+    public func endGesture() {
         guard let g = gesture else { return }
         gesture = nil
-        if g.changed {
-            pushUndo(.page(g.snapshot))
-            pageDidChange(g.pageID)
+        guard g.changed, let i = pageIndex(g.pageID) else { return }
+        if let diff = PageDiff.make(old: g.snapshot, new: notebook.pages[i]) {
+            pushUndo(.page(diff))
         }
+        pageDidChange(g.pageID)
+    }
+
+    // MARK: - Spatial index
+
+    /// Chỉ số các nét (tăng dần) có thể giao với `rect` — dùng cho vẽ, tẩy và lasso.
+    /// Lưới được cache theo revision của trang; thêm nét cập nhật tăng dần, mọi thay đổi khác → dựng lại khi cần.
+    public func strokeIndices(on pageID: UUID, in rect: CGRect) -> [Int] {
+        guard let i = pageIndex(pageID) else { return [] }
+        let strokes = notebook.pages[i].strokes
+        let rev = revisions[pageID] ?? 0
+        if let c = gridCache[pageID], c.rev == rev, c.grid.count == strokes.count {
+            return c.grid.query(rect)
+        }
+        let g = SpatialGrid()
+        g.build(from: strokes)
+        gridCache[pageID] = (g, rev)
+        return g.query(rect)
     }
 
     // MARK: - Ink
 
-    func addStroke(_ s: Stroke, to pageID: UUID) {
-        mutatePage(pageID) { $0.strokes.append(s) }
+    public func addStroke(_ s: Stroke, to pageID: UUID) {
+        guard let i = pageIndex(pageID) else { return }
+        let before = revisions[pageID] ?? 0
+        let index = notebook.pages[i].strokes.count
+        notebook.pages[i].strokes.append(s)
+        pushUndo(.page(PageDiff.appendStroke(s, at: index, pageID: pageID)))
+        pageDidChange(pageID)
+        if let c = gridCache[pageID], c.rev == before, c.grid.count == index {
+            c.grid.append(index: index, bounds: s.bounds)
+            gridCache[pageID] = (c.grid, before + 1)
+        }
     }
 
     /// Trả về vùng cần vẽ lại (nil nếu không có gì bị tẩy).
-    func erase(on pageID: UUID, samples: [CGPoint], radius: CGFloat) -> CGRect? {
+    public func erase(on pageID: UUID, samples: [CGPoint], radius: CGFloat) -> CGRect? {
         guard let i = pageIndex(pageID), !samples.isEmpty else { return nil }
         var hit = CGRect.null
         for s in samples { hit = hit.union(CGRect(x: s.x - radius, y: s.y - radius, width: radius * 2, height: radius * 2)) }
 
         let strokes = notebook.pages[i].strokes
-        var result: [Stroke] = []
-        result.reserveCapacity(strokes.count)
+        var replacements: [Int: [Stroke]] = [:]
         var dirty = CGRect.null
-        for s in strokes {
-            guard s.bounds.intersects(hit) else { result.append(s); continue }
+        for idx in strokeIndices(on: pageID, in: hit) {
+            let s = strokes[idx]
+            guard s.bounds.intersects(hit) else { continue }
             let r = radius + s.width / 2
             switch eraserMode {
             case .stroke:
                 if StrokeOps.hits(s, samples: samples, radius: r) {
                     dirty = dirty.union(s.bounds)
-                } else {
-                    result.append(s)
+                    replacements[idx] = []
                 }
             case .partial:
                 if let pieces = StrokeOps.erase(s, samples: samples, radius: r) {
                     dirty = dirty.union(s.bounds)
-                    result.append(contentsOf: pieces)
-                } else {
-                    result.append(s)
+                    replacements[idx] = pieces
                 }
             }
         }
         guard !dirty.isNull else { return nil }
+        var result: [Stroke] = []
+        result.reserveCapacity(strokes.count)
+        for (idx, s) in strokes.enumerated() {
+            if let pieces = replacements[idx] { result.append(contentsOf: pieces) } else { result.append(s) }
+        }
         notebook.pages[i].strokes = result
+        gridCache[pageID] = nil
         if gesture?.pageID == pageID { gesture?.changed = true }
         return dirty
     }
 
     // MARK: - Selection
 
-    func select(on pageID: UUID, strokes: Set<UUID>, elements: Set<UUID>) {
+    public func select(on pageID: UUID, strokes: Set<UUID>, elements: Set<UUID>) {
         if strokes.isEmpty && elements.isEmpty {
             selection = nil
         } else {
@@ -250,9 +290,9 @@ final class NotebookEditor: ObservableObject {
         }
     }
 
-    func clearSelection() { if selection != nil { selection = nil } }
+    public func clearSelection() { if selection != nil { selection = nil } }
 
-    func selectionBounds() -> CGRect? {
+    public func selectionBounds() -> CGRect? {
         guard let sel = selection, let p = page(sel.pageID) else { return nil }
         var r = CGRect.null
         for s in p.strokes where sel.strokeIDs.contains(s.id) { r = r.union(s.bounds) }
@@ -260,7 +300,7 @@ final class NotebookEditor: ObservableObject {
         return r.isNull ? nil : r
     }
 
-    func deleteSelection() {
+    public func deleteSelection() {
         guard let sel = selection else { return }
         mutatePage(sel.pageID) { p in
             p.strokes.removeAll { sel.strokeIDs.contains($0.id) }
@@ -269,7 +309,7 @@ final class NotebookEditor: ObservableObject {
         selection = nil
     }
 
-    func translateSelection(by d: CGSize) {
+    public func translateSelection(by d: CGSize) {
         guard let sel = selection else { return }
         var newIDs = Set<UUID>()
         mutatePage(sel.pageID) { p in
@@ -285,7 +325,7 @@ final class NotebookEditor: ObservableObject {
         selection = InkSelection(pageID: sel.pageID, strokeIDs: newIDs, elementIDs: sel.elementIDs)
     }
 
-    func recolorSelection(_ c: RGBA) {
+    public func recolorSelection(_ c: RGBA) {
         guard let sel = selection else { return }
         mutatePage(sel.pageID) { p in
             for k in p.strokes.indices where sel.strokeIDs.contains(p.strokes[k].id) {
@@ -300,7 +340,7 @@ final class NotebookEditor: ObservableObject {
         }
     }
 
-    func duplicateSelection() {
+    public func duplicateSelection() {
         guard let sel = selection, let p = page(sel.pageID) else { return }
         let d = CGSize(width: 16, height: 16)
         let newStrokes = p.strokes.filter { sel.strokeIDs.contains($0.id) }.map { $0.translated(by: d) }
@@ -320,7 +360,7 @@ final class NotebookEditor: ObservableObject {
                                  elementIDs: Set(newEls.map(\.id)))
     }
 
-    func setElementFrame(_ elementID: UUID, on pageID: UUID, frame: CGRect) {
+    public func setElementFrame(_ elementID: UUID, on pageID: UUID, frame: CGRect) {
         mutatePage(pageID) { p in
             if let k = p.elements.firstIndex(where: { $0.id == elementID }) { p.elements[k].frame = frame }
         }
@@ -328,7 +368,7 @@ final class NotebookEditor: ObservableObject {
 
     // MARK: - Text
 
-    func commitText(on pageID: UUID, id elementID: UUID, content: TextContent, frame: CGRect) {
+    public func commitText(on pageID: UUID, id elementID: UUID, content: TextContent, frame: CGRect) {
         guard let p = page(pageID) else { return }
         let existing = p.elements.first { $0.id == elementID }
         let isEmpty = content.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -358,7 +398,7 @@ final class NotebookEditor: ObservableObject {
         return Page(size: PageSizePreset.a4Portrait.size, background: .paper(.lined))
     }
 
-    func addPage(after index: Int? = nil, style: PaperStyle? = nil) {
+    public func addPage(after index: Int? = nil, style: PaperStyle? = nil) {
         let idx = index ?? currentPageIndex
         var p = template(basedOn: notebook.pages.indices.contains(idx) ? notebook.pages[idx] : nil)
         if let style { p.background = .paper(style) }
@@ -367,7 +407,7 @@ final class NotebookEditor: ObservableObject {
         goToPage(insertAt)
     }
 
-    func duplicatePage(at idx: Int) {
+    public func duplicatePage(at idx: Int) {
         guard notebook.pages.indices.contains(idx) else { return }
         var p = notebook.pages[idx]
         p.id = UUID()
@@ -375,7 +415,7 @@ final class NotebookEditor: ObservableObject {
         goToPage(idx + 1)
     }
 
-    func deletePage(at idx: Int) {
+    public func deletePage(at idx: Int) {
         guard notebook.pages.indices.contains(idx) else { return }
         guard notebook.pages.count > 1 else {
             errorMessage = "Sổ tay cần ít nhất một trang."
@@ -384,19 +424,19 @@ final class NotebookEditor: ObservableObject {
         mutatePages { $0.remove(at: idx) }
     }
 
-    func movePage(from idx: Int, by delta: Int) {
+    public func movePage(from idx: Int, by delta: Int) {
         let target = idx + delta
         guard notebook.pages.indices.contains(idx), notebook.pages.indices.contains(target) else { return }
         mutatePages { $0.swapAt(idx, target) }
         goToPage(target)
     }
 
-    func setPaper(_ style: PaperStyle, at idx: Int) {
+    public func setPaper(_ style: PaperStyle, at idx: Int) {
         guard notebook.pages.indices.contains(idx) else { return }
         mutatePage(notebook.pages[idx].id) { $0.background = .paper(style) }
     }
 
-    func goToPage(_ idx: Int) {
+    public func goToPage(_ idx: Int) {
         guard notebook.pages.indices.contains(idx) else { return }
         endAllTextEditing()
         currentPageIndex = idx
@@ -405,42 +445,27 @@ final class NotebookEditor: ObservableObject {
 
     // MARK: - Import / insert
 
-    func insertDocuments(_ urls: [URL], after idx: Int) {
+    /// Nhập các file thành trang mới sau trang `idx`. Việc đọc/dàn trang chạy nền; `busyMessage` được đặt trong lúc chạy.
+    public func insertDocuments(_ urls: [URL], after idx: Int) async {
+        busyMessage = "Đang nhập tài liệu…"
+        defer { busyMessage = nil }
         var newPages: [Page] = []
         var failures: [String] = []
         for url in urls {
             do {
-                newPages += try DocumentImporter.makePages(from: url, assets: assets)
+                newPages += try await DocumentImporter.makePages(from: url, assets: assets)
             } catch {
                 failures.append("• \(url.lastPathComponent): \(error.localizedDescription)")
             }
         }
         if !failures.isEmpty { errorMessage = "Không nhập được:\n" + failures.joined(separator: "\n") }
         guard !newPages.isEmpty else { return }
-        let at = min(idx + 1, notebook.pages.count)
+        let at = max(0, min(idx + 1, notebook.pages.count))
         mutatePages { $0.insert(contentsOf: newPages, at: at) }
         goToPage(at)
     }
 
-    func importDocumentsWithPanel() {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = DocumentImporter.allowedTypes
-        panel.message = "Chọn PDF, Word, RTF, TXT/MD hoặc ảnh để chèn thành trang mới"
-        guard panel.runModal() == .OK else { return }
-        insertDocuments(panel.urls, after: currentPageIndex)
-    }
-
-    func insertImagesWithPanel() {
-        guard let pid = currentPage?.id else { return }
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = [.image]
-        guard panel.runModal() == .OK else { return }
-        for url in panel.urls { addImageElement(from: url, to: pid, at: nil) }
-    }
-
-    func addImageElement(from url: URL, to pageID: UUID, at point: CGPoint?) {
+    public func addImageElement(from url: URL, to pageID: UUID, at point: CGPoint?) {
         guard let img = NSImage(contentsOf: url), let name = try? assets.importFile(url) else {
             errorMessage = "Không đọc được ảnh \(url.lastPathComponent)."
             return
@@ -449,7 +474,7 @@ final class NotebookEditor: ObservableObject {
     }
 
     @discardableResult
-    func addImage(_ img: NSImage, to pageID: UUID, at point: CGPoint?) -> Bool {
+    public func addImage(_ img: NSImage, to pageID: UUID, at point: CGPoint?) -> Bool {
         guard let tiff = img.tiffRepresentation,
               let rep = NSBitmapImageRep(data: tiff),
               let png = rep.representation(using: .png, properties: [:]),
@@ -462,7 +487,7 @@ final class NotebookEditor: ObservableObject {
         return true
     }
 
-    func addImageElement(named name: String, size: CGSize, to pageID: UUID, at point: CGPoint?) {
+    public func addImageElement(named name: String, size: CGSize, to pageID: UUID, at point: CGPoint?) {
         guard let p = page(pageID) else { return }
         let maxW = p.size.width * 0.6, maxH = p.size.height * 0.5
         let s = min(1, maxW / max(size.width, 1), maxH / max(size.height, 1))
@@ -477,7 +502,7 @@ final class NotebookEditor: ObservableObject {
         selection = InkSelection(pageID: pageID, strokeIDs: [], elementIDs: [el.id])
     }
 
-    func handleDrop(_ urls: [URL], on pageID: UUID, at point: CGPoint?) {
+    public func handleDrop(_ urls: [URL], on pageID: UUID, at point: CGPoint?) {
         var docs: [URL] = []
         for url in urls {
             if let t = UTType(filenameExtension: url.pathExtension.lowercased()), t.conforms(to: .image) {
@@ -486,12 +511,14 @@ final class NotebookEditor: ObservableObject {
                 docs.append(url)
             }
         }
-        if !docs.isEmpty, let idx = pageIndex(pageID) { insertDocuments(docs, after: idx) }
+        if !docs.isEmpty, let idx = pageIndex(pageID) {
+            Task { await insertDocuments(docs, after: idx) }
+        }
     }
 
     /// Dán từ clipboard: file → như kéo thả, ảnh → phần tử ảnh, chữ → khung chữ.
     @discardableResult
-    func pasteFromClipboard(onto pageID: UUID?) -> Bool {
+    public func pasteFromClipboard(onto pageID: UUID?) -> Bool {
         guard let pid = pageID ?? currentPage?.id, let p = page(pid) else { return false }
         let pb = NSPasteboard.general
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
@@ -515,39 +542,30 @@ final class NotebookEditor: ObservableObject {
 
     // MARK: - Export
 
-    func exportPDFWithPanel() {
+    /// Xuất cả sổ thành PDF. Render từ snapshot trên luồng nền; `busyMessage` được đặt trong lúc chạy.
+    public func exportPDF(to url: URL) async throws {
         endAllTextEditing()
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = notebook.title + ".pdf"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try PageRenderer.exportPDF(pages: notebook.pages, assets: assets, to: url)
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        } catch {
-            errorMessage = "Xuất PDF thất bại: \(error.localizedDescription)"
-        }
+        busyMessage = "Đang xuất PDF…"
+        defer { busyMessage = nil }
+        let pages = notebook.pages
+        let assets = self.assets
+        try await Task.detached(priority: .userInitiated) {
+            try PageRenderer.exportPDF(pages: pages, assets: assets, to: url)
+        }.value
     }
 
-    func exportCurrentPagePNG() {
+    /// PNG của một trang (độ phân giải `scale` × point); nil nếu không render được.
+    public func pagePNGData(at index: Int, scale: CGFloat = 3) -> Data? {
         endAllTextEditing()
-        guard let page = currentPage else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "\(notebook.title) - trang \(currentPageIndex + 1).png"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard let cg = PageRenderer.renderImage(page, assets: assets, scale: 3),
-              let data = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])
-        else {
-            errorMessage = "Không render được trang."
-            return
-        }
-        do { try data.write(to: url) } catch { errorMessage = error.localizedDescription }
+        guard notebook.pages.indices.contains(index),
+              let cg = PageRenderer.renderImage(notebook.pages[index], assets: assets, scale: scale)
+        else { return nil }
+        return NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])
     }
 
     // MARK: - Thumbnails
 
-    func thumbnail(for page: Page, width: CGFloat = 128) -> NSImage {
+    public func thumbnail(for page: Page, width: CGFloat = 128) -> NSImage {
         let rev = revisions[page.id] ?? 0
         if let c = thumbCache[page.id], c.rev == rev { return c.image }
         let size = NSSize(width: width, height: width * page.size.height / max(page.size.width, 1))
@@ -563,7 +581,9 @@ final class NotebookEditor: ObservableObject {
 
     // MARK: - Saving
 
-    func scheduleSave() {
+    /// Đánh dấu có thay đổi và lên lịch lưu sau 1,2 giây (gộp nhiều thay đổi).
+    public func scheduleSave() {
+        isDirty = true
         saveTask?.cancel()
         saveTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_200_000_000)
@@ -572,15 +592,20 @@ final class NotebookEditor: ObservableObject {
         }
     }
 
-    func saveNow(sync: Bool = false) {
+    /// Chụp snapshot rồi dựng thumbnail + mã hoá JSON + ghi đĩa trên hàng đợi I/O (không chặn main).
+    /// `sync: true` chờ ghi xong (dùng khi thoát app). Chỉ lưu khi có thay đổi (`isDirty`).
+    public func saveNow(sync: Bool = false) {
         saveTask?.cancel()
         saveTask = nil
+        guard isDirty else { return }
+        isDirty = false
         notebook.modified = Date()
         let nb = notebook
         let dir = folder
-        let thumb = PageRenderer.pngData(page: nb.pages.first, assets: assets, width: 320)
-        let work = {
+        let assets = self.assets
+        let work: @Sendable () -> Void = {
             do {
+                let thumb = PageRenderer.thumbnailPNG(for: nb, assets: assets, width: 320)
                 try NotebookIO.write(nb, to: dir, thumbnail: thumb)
             } catch {
                 NSLog("InkNote: save failed: \(error)")

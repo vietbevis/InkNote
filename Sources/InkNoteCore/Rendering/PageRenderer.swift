@@ -1,0 +1,331 @@
+import AppKit
+
+public struct RenderOptions {
+    public var clip: CGRect? = nil
+    public var pdfBitmap: CGImage? = nil
+    public var hiddenIDs: Set<UUID> = []
+    public var movingIDs: Set<UUID> = []
+    public var moveOffset: CGSize = .zero
+    public var overrideFrames: [UUID: CGRect] = [:]
+    /// Nếu có: chỉ vẽ các nét có chỉ số này (đã sắp tăng dần), ví dụ kết quả của `SpatialGrid.query`.
+    public var visibleStrokeIndices: [Int]? = nil
+    /// Hệ số phóng khi hiển thị (điểm → pixel) — dùng để chọn độ phân giải ảnh cần giải mã.
+    public var scale: CGFloat = 2
+    /// false cho bảng trắng: không cắt theo khung trang.
+    public var clipToPage: Bool = true
+    /// Vùng tô nền khi `clipToPage == false` (mặc định: khung trang).
+    public var backgroundRect: CGRect? = nil
+    public init() {}
+}
+
+/// Vẽ một trang vào CGContext có gốc toạ độ trên-trái (y hướng xuống), đơn vị = point của trang.
+/// Dùng chung cho màn hình, thumbnail và xuất PDF/PNG. Có thể gọi ngoài main thread.
+public enum PageRenderer {
+    public static func drawPage(_ page: Page, in ctx: CGContext, assets: AssetStore?, options o: RenderOptions = RenderOptions()) {
+        ctx.saveGState()
+        if o.clipToPage { ctx.clip(to: CGRect(origin: .zero, size: page.size)) }
+        drawBackground(page, in: ctx, assets: assets, options: o)
+
+        let strokes: [Stroke]
+        if let idx = o.visibleStrokeIndices {
+            strokes = idx.compactMap { page.strokes.indices.contains($0) ? page.strokes[$0] : nil }
+        } else {
+            strokes = page.strokes
+        }
+
+        // Thứ tự lớp: nền → ảnh → dạ quang → chữ → mực
+        for el in page.elements where !o.hiddenIDs.contains(el.id) {
+            if case .image = el.content { drawElement(el, frame: frame(of: el, o), in: ctx, assets: assets, clip: o.clip, scale: o.scale) }
+        }
+        drawStrokes(strokes, kind: .highlighter, in: ctx, options: o)
+        for el in page.elements where !o.hiddenIDs.contains(el.id) {
+            if case .text = el.content { drawElement(el, frame: frame(of: el, o), in: ctx, assets: assets, clip: o.clip, scale: o.scale) }
+        }
+        drawStrokes(strokes, kind: .pen, in: ctx, options: o)
+        ctx.restoreGState()
+    }
+
+    public static func frame(of el: PageElement, _ o: RenderOptions) -> CGRect {
+        if let f = o.overrideFrames[el.id] { return f }
+        if o.movingIDs.contains(el.id) { return el.frame.offsetBy(dx: o.moveOffset.width, dy: o.moveOffset.height) }
+        return el.frame
+    }
+
+    /// Độ mờ chung của lớp dạ quang. Các nét dạ quang được vẽ đặc vào một transparency layer
+    /// rồi mới phủ lên trang ở độ mờ này → chỗ chồng nhau vẫn đều màu (ý tưởng từ Scarlability).
+    public static let highlighterOpacity: CGFloat = 0.5
+
+    public static func drawStrokes(_ strokes: [Stroke], kind: StrokeKind, in ctx: CGContext, options o: RenderOptions) {
+        if kind == .highlighter {
+            let visible = strokes.filter { s in
+                guard s.kind == .highlighter, !o.hiddenIDs.contains(s.id) else { return false }
+                guard let clip = o.clip else { return true }
+                let b = o.movingIDs.contains(s.id) ? s.bounds.offsetBy(dx: o.moveOffset.width, dy: o.moveOffset.height) : s.bounds
+                return b.intersects(clip)
+            }
+            guard !visible.isEmpty else { return }
+            beginHighlighterLayer(ctx, clip: o.clip ?? ctx.boundingBoxOfClipPath)
+            drawStrokeList(visible, in: ctx, options: o)
+            endHighlighterLayer(ctx)
+            return
+        }
+        drawStrokeList(strokes.filter { $0.kind == kind }, in: ctx, options: o)
+    }
+
+    public static func beginHighlighterLayer(_ ctx: CGContext, clip: CGRect) {
+        ctx.saveGState()
+        ctx.setAlpha(highlighterOpacity)
+        ctx.setBlendMode(.multiply)
+        ctx.beginTransparencyLayer(in: clip, auxiliaryInfo: nil)
+    }
+
+    public static func endHighlighterLayer(_ ctx: CGContext) {
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
+    }
+
+    private static func drawStrokeList(_ strokes: [Stroke], in ctx: CGContext, options o: RenderOptions) {
+        for s in strokes where !o.hiddenIDs.contains(s.id) {
+            let moving = o.movingIDs.contains(s.id)
+            let b = moving ? s.bounds.offsetBy(dx: o.moveOffset.width, dy: o.moveOffset.height) : s.bounds
+            if let clip = o.clip, !b.intersects(clip) { continue }
+            if moving {
+                ctx.saveGState()
+                ctx.translateBy(x: o.moveOffset.width, y: o.moveOffset.height)
+            }
+            draw(StrokeGeometry.geometry(for: s), kind: s.kind, color: s.color, in: ctx)
+            if moving { ctx.restoreGState() }
+        }
+    }
+
+    public static func draw(_ g: StrokeGeometry, kind: StrokeKind, color: RGBA, in ctx: CGContext) {
+        ctx.saveGState()
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        switch kind {
+        case .pen:
+            ctx.setStrokeColor(color.withAlpha(1).cgColor)
+        case .highlighter:
+            // Vẽ đặc — độ mờ và blend được áp ở cấp transparency layer.
+            ctx.setStrokeColor(color.withAlpha(1).cgColor)
+            ctx.setLineCap(.square)
+        }
+        for b in g.buckets {
+            ctx.setLineWidth(b.width)
+            ctx.addPath(b.path)
+            ctx.strokePath()
+        }
+        ctx.restoreGState()
+    }
+
+    public static func withAppKit(_ ctx: CGContext, _ body: () -> Void) {
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        body()
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    public static func drawImageFlipped(_ img: CGImage, in rect: CGRect, _ ctx: CGContext) {
+        ctx.saveGState()
+        ctx.translateBy(x: rect.minX, y: rect.maxY)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.interpolationQuality = .high
+        ctx.draw(img, in: CGRect(origin: .zero, size: rect.size))
+        ctx.restoreGState()
+    }
+
+    static func maxPixel(for size: CGSize, scale: CGFloat) -> CGFloat {
+        ceil(max(size.width, size.height) * max(scale, 0.1))
+    }
+
+    public static func drawBackground(_ page: Page, in ctx: CGContext, assets: AssetStore?, options o: RenderOptions) {
+        let rect = CGRect(origin: .zero, size: page.size)
+        switch page.background {
+        case .paper(let style):
+            drawPaper(style, size: page.size, color: page.paperColor, in: ctx,
+                      area: o.clipToPage ? nil : (o.backgroundRect ?? rect))
+        case .pdf(let asset, let index):
+            ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+            ctx.fill(rect)
+            if let img = o.pdfBitmap {
+                drawImageFlipped(img, in: rect, ctx)
+            } else {
+                _ = assets?.withPDF(asset) { doc in
+                    if let p = doc.page(at: index + 1) { PDFUtil.draw(p, size: page.size, in: ctx) }
+                }
+            }
+        case .image(let asset):
+            ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+            ctx.fill(rect)
+            if let img = assets?.image(asset, maxPixel: maxPixel(for: page.size, scale: o.scale)) {
+                drawImageFlipped(img, in: rect, ctx)
+            }
+        }
+    }
+
+    public static func drawElement(_ el: PageElement, frame: CGRect, in ctx: CGContext, assets: AssetStore?,
+                                   clip: CGRect?, scale: CGFloat = 2) {
+        if let clip, !frame.insetBy(dx: -2, dy: -2).intersects(clip) { return }
+        switch el.content {
+        case .image(let asset):
+            if let img = assets?.image(asset, maxPixel: maxPixel(for: frame.size, scale: scale)) {
+                drawImageFlipped(img, in: frame, ctx)
+            } else {
+                ctx.setFillColor(CGColor(gray: 0.85, alpha: 1))
+                ctx.fill(frame)
+            }
+        case .text(let tc):
+            withAppKit(ctx) {
+                let rect = CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: max(frame.height, 10_000))
+                NSAttributedString(string: tc.string, attributes: TextMetrics.attributes(tc))
+                    .draw(with: rect, options: [.usesLineFragmentOrigin, .usesFontLeading])
+            }
+        }
+    }
+
+    /// Vẽ giấy. `area` (nếu có) là vùng tô nền + hoạ tiết chấm/ô cho bảng trắng không giới hạn.
+    public static func drawPaper(_ style: PaperStyle, size: CGSize, color: RGBA, in ctx: CGContext, area: CGRect? = nil) {
+        let page = CGRect(origin: .zero, size: size)
+        let fillArea = area ?? page
+        ctx.setFillColor(color.cgColor)
+        ctx.fill(fillArea)
+        ctx.saveGState()
+        ctx.setLineWidth(0.6)
+        switch style {
+        case .blank:
+            break
+        case .lined, .cornell:
+            let top: CGFloat = 72, spacing: CGFloat = 24
+            let bottom = style == .cornell ? size.height - 160 : size.height - 40
+            ctx.setStrokeColor(CGColor(srgbRed: 0.55, green: 0.70, blue: 0.88, alpha: 0.6))
+            var y = top
+            while y <= bottom {
+                ctx.move(to: CGPoint(x: 0, y: y))
+                ctx.addLine(to: CGPoint(x: size.width, y: y))
+                y += spacing
+            }
+            ctx.strokePath()
+            if style == .lined {
+                ctx.setStrokeColor(CGColor(srgbRed: 0.90, green: 0.40, blue: 0.40, alpha: 0.5))
+                ctx.move(to: CGPoint(x: 60, y: 0))
+                ctx.addLine(to: CGPoint(x: 60, y: size.height))
+                ctx.strokePath()
+            } else {
+                ctx.setStrokeColor(CGColor(srgbRed: 0.35, green: 0.50, blue: 0.70, alpha: 0.7))
+                ctx.setLineWidth(1)
+                let cue = (size.width * 0.28).rounded()
+                ctx.move(to: CGPoint(x: cue, y: top - spacing))
+                ctx.addLine(to: CGPoint(x: cue, y: bottom))
+                ctx.move(to: CGPoint(x: 0, y: bottom + 12))
+                ctx.addLine(to: CGPoint(x: size.width, y: bottom + 12))
+                ctx.strokePath()
+            }
+        case .grid:
+            let s: CGFloat = 18
+            ctx.setStrokeColor(CGColor(srgbRed: 0.55, green: 0.70, blue: 0.88, alpha: 0.4))
+            var x = (floor(fillArea.minX / s) + 1) * s
+            while x < fillArea.maxX {
+                ctx.move(to: CGPoint(x: x, y: fillArea.minY)); ctx.addLine(to: CGPoint(x: x, y: fillArea.maxY)); x += s
+            }
+            var y = (floor(fillArea.minY / s) + 1) * s
+            while y < fillArea.maxY {
+                ctx.move(to: CGPoint(x: fillArea.minX, y: y)); ctx.addLine(to: CGPoint(x: fillArea.maxX, y: y)); y += s
+            }
+            ctx.strokePath()
+        case .dotted:
+            let s: CGFloat = 18, r: CGFloat = 0.9
+            ctx.setFillColor(CGColor(gray: 0.55, alpha: 0.7))
+            var y = (floor(fillArea.minY / s) + 1) * s
+            while y < fillArea.maxY {
+                var x = (floor(fillArea.minX / s) + 1) * s
+                while x < fillArea.maxX {
+                    ctx.addEllipse(in: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2))
+                    x += s
+                }
+                y += s
+            }
+            ctx.fillPath()
+        }
+        ctx.restoreGState()
+    }
+
+    // MARK: Content bounds (bảng trắng)
+
+    /// Hợp của bounds mọi nét + khung mọi phần tử; nil nếu trang trống.
+    public static func contentBounds(of page: Page) -> CGRect? {
+        var r = CGRect.null
+        for s in page.strokes where !s.bounds.isNull { r = r.union(s.bounds) }
+        for e in page.elements { r = r.union(e.frame) }
+        return r.isNull ? nil : r
+    }
+
+    // MARK: Raster / export
+
+    /// Render một trang (hoặc một vùng `region` của trang) thành bitmap. `region` mặc định = cả trang.
+    public static func renderImage(_ page: Page, assets: AssetStore?, scale: CGFloat,
+                                   region: CGRect? = nil, clipToPage: Bool = true) -> CGImage? {
+        let area = region ?? CGRect(origin: .zero, size: page.size)
+        let w = max(1, Int((area.width * scale).rounded()))
+        let h = max(1, Int((area.height * scale).rounded()))
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        ctx.translateBy(x: 0, y: CGFloat(h))
+        ctx.scaleBy(x: scale, y: -scale)
+        ctx.translateBy(x: -area.minX, y: -area.minY)
+        var o = RenderOptions()
+        o.scale = scale
+        o.clipToPage = clipToPage
+        o.backgroundRect = area
+        if region != nil { o.clip = area }
+        drawPage(page, in: ctx, assets: assets, options: o)
+        return ctx.makeImage()
+    }
+
+    public static func pngData(page: Page?, assets: AssetStore?, width: CGFloat) -> Data? {
+        guard let page, page.size.width > 0,
+              let img = renderImage(page, assets: assets, scale: width / page.size.width)
+        else { return nil }
+        return NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
+    }
+
+    /// Thumbnail đại diện cho cả sổ: trang đầu (sổ tay) hoặc vùng nội dung (bảng trắng), rộng `width` pixel.
+    public static func thumbnailPNG(for nb: Notebook, assets: AssetStore?, width: CGFloat) -> Data? {
+        guard let page = nb.pages.first else { return nil }
+        guard nb.isWhiteboard else { return pngData(page: page, assets: assets, width: width) }
+        var region = contentBounds(of: page)?.insetBy(dx: -40, dy: -40)
+            ?? CGRect(origin: .zero, size: Page.whiteboardNominalSize)
+        region.size.width = max(region.width, 200)
+        region.size.height = max(region.height, 120)
+        guard let img = renderImage(page, assets: assets, scale: width / region.width,
+                                    region: region, clipToPage: false)
+        else { return nil }
+        return NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
+    }
+
+    /// Xuất PDF: nền PDF giữ nguyên dạng vector, nét mực cũng là vector. Có thể gọi ngoài main thread
+    /// từ bản snapshot (`[Page]` + `AssetStore`).
+    public static func exportPDF(pages: [Page], assets: AssetStore, to url: URL) throws {
+        guard let first = pages.first else { return }
+        var box = CGRect(origin: .zero, size: first.size)
+        guard let ctx = CGContext(url as CFURL, mediaBox: &box, nil) else {
+            throw NSError(domain: "InkNote", code: 1, userInfo: [NSLocalizedDescriptionKey: "Không tạo được file PDF."])
+        }
+        var o = RenderOptions()
+        o.scale = 3
+        for page in pages {
+            var mb = CGRect(origin: .zero, size: page.size)
+            let boxData = Data(bytes: &mb, count: MemoryLayout<CGRect>.size)
+            let info = [kCGPDFContextMediaBox as String: boxData] as CFDictionary
+            ctx.beginPDFPage(info)
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: page.size.height)
+            ctx.scaleBy(x: 1, y: -1)
+            drawPage(page, in: ctx, assets: assets, options: o)
+            ctx.restoreGState()
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+    }
+}

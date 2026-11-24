@@ -1,0 +1,117 @@
+import AppKit
+import ImageIO
+import Foundation
+
+/// Bọc CGImage để đưa vào NSCache.
+final class CGImageBox {
+    let image: CGImage
+    init(_ image: CGImage) { self.image = image }
+}
+
+/// Tệp đính kèm của một sổ tay (PDF, ảnh…) nằm trong thư mục `assets/`.
+/// An toàn khi dùng từ nhiều luồng: dictionary được bảo vệ bằng `NSLock`, mỗi tài liệu PDF có khoá riêng
+/// (CGPDFDocument không an toàn khi vẽ đồng thời), ảnh được cache trong NSCache có giới hạn dung lượng.
+public final class AssetStore: @unchecked Sendable {
+    public let folder: URL
+
+    private final class PDFEntry {
+        let doc: CGPDFDocument
+        let lock = NSLock()
+        init(_ doc: CGPDFDocument) { self.doc = doc }
+    }
+
+    private let lock = NSLock()
+    private var pdfs: [String: PDFEntry] = [:]
+    private let imageCache: NSCache<NSString, CGImageBox> = {
+        let c = NSCache<NSString, CGImageBox>()
+        c.totalCostLimit = 256 * 1024 * 1024
+        return c
+    }()
+
+    public init(notebookFolder: URL) {
+        folder = notebookFolder.appendingPathComponent("assets", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    public func url(for name: String) -> URL { folder.appendingPathComponent(name) }
+
+    @discardableResult
+    public func importFile(_ src: URL) throws -> String {
+        let ext = src.pathExtension.lowercased()
+        let name = UUID().uuidString + (ext.isEmpty ? "" : "." + ext)
+        try FileManager.default.copyItem(at: src, to: url(for: name))
+        return name
+    }
+
+    public func add(data: Data, ext: String) throws -> String {
+        let name = UUID().uuidString + "." + ext
+        try data.write(to: url(for: name), options: .atomic)
+        return name
+    }
+
+    // MARK: PDF
+
+    private func pdfEntry(_ name: String) -> PDFEntry? {
+        lock.lock(); defer { lock.unlock() }
+        if let e = pdfs[name] { return e }
+        guard let d = CGPDFDocument(url(for: name) as CFURL) else { return nil }
+        if d.isEncrypted && !d.isUnlocked { _ = d.unlockWithPassword("") }
+        let e = PDFEntry(d)
+        pdfs[name] = e
+        return e
+    }
+
+    /// Chạy `body` với tài liệu PDF, tuần tự hoá theo từng tài liệu. nil nếu không mở được file.
+    public func withPDF<T>(_ name: String, _ body: (CGPDFDocument) -> T) -> T? {
+        guard let e = pdfEntry(name) else { return nil }
+        e.lock.lock(); defer { e.lock.unlock() }
+        return body(e.doc)
+    }
+
+    // MARK: Images
+
+    /// Kích thước điểm ảnh (đã tính hướng EXIF) đọc từ metadata, không giải mã ảnh.
+    public func imagePixelSize(_ name: String) -> CGSize? {
+        Self.pixelSize(of: url(for: name))
+    }
+
+    public static func pixelSize(of url: URL) -> CGSize? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue
+        else { return nil }
+        let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        return (5...8).contains(orientation) ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
+    }
+
+    static func bucket(for maxPixel: CGFloat) -> Int {
+        var b = 64
+        let target = Int(min(max(maxPixel, 1), 16384).rounded(.up))
+        while b < target { b <<= 1 }
+        return b
+    }
+
+    /// Ảnh đã thu nhỏ (cạnh dài ≤ luỹ thừa 2 gần nhất không nhỏ hơn `maxPixel`, và không bao giờ phóng to
+    /// quá ảnh gốc), có áp dụng hướng EXIF. Cache theo (tên, bucket).
+    public func image(_ name: String, maxPixel: CGFloat) -> CGImage? {
+        let bucket = Self.bucket(for: maxPixel)
+        let key = "\(name)#\(bucket)" as NSString
+        if let hit = imageCache.object(forKey: key) { return hit.image }
+        guard let src = CGImageSourceCreateWithURL(url(for: name) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+        else { return nil }
+        var target = bucket
+        if let size = Self.pixelSize(of: url(for: name)) {
+            target = min(bucket, max(1, Int(max(size.width, size.height).rounded(.up))))
+        }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: target,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let img = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        imageCache.setObject(CGImageBox(img), forKey: key, cost: img.bytesPerRow * img.height)
+        return img
+    }
+}

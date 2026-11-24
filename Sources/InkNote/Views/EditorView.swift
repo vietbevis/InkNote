@@ -1,4 +1,5 @@
 import AppKit
+import InkNoteCore
 import SwiftUI
 
 struct EditorView: View {

@@ -1,0 +1,56 @@
+import AppKit
+import InkNoteCore
+import UniformTypeIdentifiers
+
+/// Các hộp thoại mở/lưu file (NSOpenPanel/NSSavePanel) — thuộc về app, gọi các API thuần của InkNoteCore.
+extension NotebookEditor {
+    func importDocumentsWithPanel() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = DocumentImporter.allowedTypes
+        panel.message = "Chọn PDF, Word, RTF, TXT/MD hoặc ảnh để chèn thành trang mới"
+        guard panel.runModal() == .OK else { return }
+        let urls = panel.urls
+        let at = currentPageIndex
+        Task { await insertDocuments(urls, after: at) }
+    }
+
+    func insertImagesWithPanel() {
+        guard let pid = currentPage?.id else { return }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.image]
+        guard panel.runModal() == .OK else { return }
+        for url in panel.urls { addImageElement(from: url, to: pid, at: nil) }
+    }
+
+    func exportPDFWithPanel() {
+        endAllTextEditing()
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.nameFieldStringValue = notebook.title + ".pdf"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            do {
+                try await exportPDF(to: url)
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            } catch {
+                errorMessage = "Xuất PDF thất bại: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func exportCurrentPagePNG() {
+        endAllTextEditing()
+        let index = currentPageIndex
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "\(notebook.title) - trang \(index + 1).png"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let data = pagePNGData(at: index, scale: 3) else {
+            errorMessage = "Không render được trang."
+            return
+        }
+        do { try data.write(to: url) } catch { errorMessage = error.localizedDescription }
+    }
+}
