@@ -115,6 +115,8 @@ public final class NotebookEditor: ObservableObject {
 
     // MARK: - Canvas registry
 
+    /// Số thứ tự thay đổi của trang (tăng mỗi lần nội dung đổi, kể cả undo/redo) — khoá cache thumbnail/tile.
+    public func revision(of pageID: UUID) -> Int { revisions[pageID] ?? 0 }
     public func register(_ host: PageCanvasHost) { hosts[host.pageID] = WeakHost(host) }
     public func unregister(pageID: UUID) { hosts[pageID] = nil }
     public func refresh(_ pageID: UUID) { hosts[pageID]?.host?.setNeedsRedraw(nil) }

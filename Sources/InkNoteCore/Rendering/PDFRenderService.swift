@@ -61,10 +61,16 @@ public final class PDFRenderService: @unchecked Sendable {
         needed > displayed * 1.25 || needed < displayed * 0.5
     }
 
-    /// Cache: chính xác → bucket cao hơn gần nhất → thấp hơn gần nhất → xem trước. Không bao giờ render.
-    public func bestAvailable(_ key: PDFPageKey) -> (image: CGImage, scale: CGFloat)? {
-        let order = Self.buckets.filter { $0 > 0.25 }
-        for b in order { if let i = cache.object(forKey: KeyBox(key, b)) { return (i.image, b) } }
+    /// Cache: bucket đúng → cao hơn gần nhất → thấp hơn gần nhất (cao nhất có sẵn) → xem trước. Không bao giờ render.
+    /// Không truyền `density` → trả bản chi tiết nhất đang có.
+    public func bestAvailable(_ key: PDFPageKey, density: CGFloat? = nil) -> (image: CGImage, scale: CGFloat)? {
+        let full = Self.buckets.filter { $0 > 0.25 }
+        let target = density.flatMap { d in full.first(where: { $0 >= d }) } ?? full.last!
+        let higher = full.filter { $0 >= target }
+        let lower = full.filter { $0 < target }.reversed()
+        for b in (density == nil ? full.reversed() : higher + lower) {
+            if let i = cache.object(forKey: KeyBox(key, b)) { return (i.image, b) }
+        }
         if let i = previews.object(forKey: KeyBox(key, 0.25)) { return (i.image, 0.25) }
         return nil
     }

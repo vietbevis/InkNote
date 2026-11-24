@@ -5,7 +5,7 @@ import InkNoteCore
 /// vẽ trang bằng PageRenderer. Hệ toạ độ của view = hệ toạ độ trang (point, gốc trên-trái);
 /// phóng to/thu nhỏ do NSScrollView.magnification lo.
 final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
-    let pageID: UUID
+    private(set) var pageID: UUID
     weak var editor: NotebookEditor?
 
     private enum DragState {
@@ -41,10 +41,10 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     private var spaceHeld = false
     private var trackingArea: NSTrackingArea?
 
-    // Cache bitmap nền PDF
-    private var bgImage: CGImage?
-    private var bgScale: CGFloat = 0
-    private var bgKey: PageBackground?
+    // Nền PDF: bitmap lấy từ PDFRenderService (placeholder → rõ nét), không bao giờ render đồng bộ.
+    private var bgPendingBucket: CGFloat?
+    private var lastMagnificationChange = Date.distantPast
+    private var bgRetryScheduled = false
 
     // Soạn chữ
     private(set) var textView: NSTextView?
@@ -81,9 +81,10 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
 
         var opts = RenderOptions()
         opts.clip = dirtyRect
+        opts.allowSynchronousPDF = false
         if case .pdf(let asset, let index) = page.background {
-            ensureBackgroundCache(asset: asset, index: index, page: page)
-            opts.pdfBitmap = bgImage
+            let key = PDFPageKey(folder: editor.assets.folder, asset: asset, index: index)
+            opts.pdfBitmap = backgroundImage(for: key, page: page, assets: editor.assets)
         }
         if let sel = editor.selection, sel.pageID == pageID, case .move = dragState {
             opts.movingIDs = sel.allIDs
@@ -163,28 +164,83 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         return CGRect(x: b.maxX - s / 2, y: b.maxY - s / 2, width: s, height: s)
     }
 
-    private func ensureBackgroundCache(asset: String, index: Int, page: Page) {
-        let wanted = magnification * (window?.backingScaleFactor ?? 2)
-        let maxPixels: CGFloat = 24_000_000
-        let cap = sqrt(maxPixels / max(1, page.size.width * page.size.height))
-        let target = min(wanted, cap)
-        if bgKey == page.background, bgImage != nil, bgScale >= target * 0.9, bgScale <= target * 1.8 { return }
-        guard let rendered = editor?.assets.withPDF(asset, { doc -> CGImage? in
-            guard let pdfPage = doc.page(at: index + 1) else { return nil }
-            return PDFUtil.bitmap(pdfPage, size: page.size, scale: target)
-        }), let image = rendered else {
-            bgImage = nil
-            return
+    /// Trả về bitmap tốt nhất đang có (kéo giãn nếu chưa đủ nét) và yêu cầu bản nét hơn khi cần.
+    /// Chỉ tra cache + đặt yêu cầu; việc render chạy trên queue nền của PDFRenderService.
+    private func backgroundImage(for key: PDFPageKey, page: Page, assets: AssetStore) -> CGImage? {
+        let service = PDFRenderService.shared
+        let needed = magnification * (window?.backingScaleFactor ?? 2)
+        let best = service.bestAvailable(key, density: needed)
+        let wantsBetter = best.map { PDFRenderService.shouldRerender(displayed: $0.scale, needed: needed) } ?? true
+        guard wantsBetter, bgPendingBucket == nil else { return best?.image }
+        if best == nil {
+            // Chưa có gì: xin ngay bản xem trước nhỏ để hiện sớm, rồi bản đúng độ phân giải.
+            service.request(key, pageSize: page.size, assets: assets, density: 0.25, priority: .visible) { [weak self] _, _ in
+                self?.needsDisplay = true
+            }
+        } else {
+            // Đang phóng to/thu nhỏ: chỉ giãn bitmap sẵn có, đợi yên ≥ 250 ms mới xin bucket mới.
+            let idle = Date().timeIntervalSince(lastMagnificationChange)
+            if idle < 0.25 {
+                if !bgRetryScheduled {
+                    bgRetryScheduled = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + (0.25 - idle) + 0.02) { [weak self] in
+                        self?.bgRetryScheduled = false
+                        self?.needsDisplay = true
+                    }
+                }
+                return best?.image
+            }
         }
-        bgImage = image
-        bgScale = target
-        bgKey = page.background
+        let bucket = PDFRenderService.bucket(forDensity: needed, pageSize: page.size, maxPixels: 16_000_000)
+        if best?.scale == bucket { return best?.image }
+        bgPendingBucket = bucket
+        let forPage = pageID
+        service.request(key, pageSize: page.size, assets: assets, density: needed, priority: .visible) { [weak self] _, _ in
+            guard let self, self.pageID == forPage else { return }
+            self.bgPendingBucket = nil
+            self.needsDisplay = true
+        }
+        return best?.image
+    }
+
+    /// Gọi khi độ phóng thay đổi (đặt mốc để debounce việc xin bitmap mới).
+    func noteMagnificationChange() {
+        lastMagnificationChange = Date()
+        needsDisplay = true
+    }
+
+    /// Đang soạn chữ hoặc đang kéo (vẽ, tẩy, di chuyển…): không được thu hồi view này.
+    var isBusy: Bool {
+        if textView != nil { return true }
+        if case .none = dragState { return false }
+        return true
+    }
+
+    /// Tái sử dụng view cho trang khác: xoá mọi trạng thái tạm. Gọi khi view không busy.
+    func prepareForReuse(pageID newID: UUID) {
+        if let editor, case .pdf(let a, let i)? = page?.background {
+            PDFRenderService.shared.cancel(PDFPageKey(folder: editor.assets.folder, asset: a, index: i))
+        }
+        pageID = newID
+        dragState = .none
+        live = nil
+        lassoPoints = []
+        moveOffset = .zero
+        resizeOverride = nil
+        lastErasePoint = nil
+        hoverPoint = nil
+        penIsEraser = false
+        spaceHeld = false
+        bgPendingBucket = nil
+        bgRetryScheduled = false
+        editingID = nil
+        textView?.removeFromSuperview()
+        textView = nil
+        needsDisplay = true
     }
 
     func purgeCaches() {
-        bgImage = nil
-        bgScale = 0
-        bgKey = nil
+        bgPendingBucket = nil
     }
 
     // MARK: - Mouse / pen

@@ -61,3 +61,23 @@ final class PDFRenderServiceTests: XCTestCase {
         XCTAssertFalse(PDFRenderService.shouldRerender(displayed: 2, needed: 1.1))
     }
 }
+
+final class PDFRenderServiceLookupTests: XCTestCase {
+    func testBestAvailablePrefersExactThenHigherThenLower() async throws {
+        let dir = tempDir()
+        let assets = AssetStore(notebookFolder: dir)
+        let name = try assets.add(data: Fixtures.pdf(pages: 1, size: CGSize(width: 595, height: 842)), ext: "pdf")
+        let svc = PDFRenderService()
+        let key = PDFPageKey(folder: dir, asset: name, index: 0)
+        for d: CGFloat in [0.5, 2] {
+            _ = await withCheckedContinuation { (c: CheckedContinuation<CGFloat, Never>) in
+                svc.request(key, pageSize: CGSize(width: 595, height: 842), assets: assets, density: d, priority: .visible) { _, s in c.resume(returning: s) }
+            }
+        }
+        XCTAssertEqual(svc.bestAvailable(key, density: 2)?.scale, 2)
+        XCTAssertEqual(svc.bestAvailable(key, density: 1)?.scale, 2, "ưu tiên bucket cao hơn gần nhất")
+        XCTAssertEqual(svc.bestAvailable(key, density: 4)?.scale, 2, "không có cao hơn → thấp hơn tốt nhất")
+        XCTAssertEqual(svc.bestAvailable(key, density: 0.5)?.scale, 0.5)
+        XCTAssertEqual(svc.bestAvailable(key)?.scale, 2)
+    }
+}

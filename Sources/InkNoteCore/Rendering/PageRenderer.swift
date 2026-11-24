@@ -13,6 +13,8 @@ public struct RenderOptions {
     public var scale: CGFloat = 2
     /// false cho bảng trắng: không cắt theo khung trang.
     public var clipToPage: Bool = true
+    /// false cho view trên main thread: nền PDF chưa có bitmap thì chỉ tô trắng (không render PDF đồng bộ).
+    public var allowSynchronousPDF: Bool = true
     /// Vùng tô nền khi `clipToPage == false` (mặc định: khung trang).
     public var backgroundRect: CGRect? = nil
     public init() {}
@@ -149,7 +151,7 @@ public enum PageRenderer {
             ctx.fill(rect)
             if let img = o.pdfBitmap {
                 drawImageFlipped(img, in: rect, ctx)
-            } else {
+            } else if o.allowSynchronousPDF {
                 _ = assets?.withPDF(asset) { doc in
                     if let p = doc.page(at: index + 1) { PDFUtil.draw(p, size: page.size, in: ctx) }
                 }

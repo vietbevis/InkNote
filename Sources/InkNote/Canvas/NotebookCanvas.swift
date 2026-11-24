@@ -70,14 +70,17 @@ final class CanvasCoordinator: NSObject {
     let editor: NotebookEditor
     private weak var scrollView: NSScrollView?
     private weak var container: PagesContainerView?
+    /// Chỉ các trang đang thấy (± một khung nhìn) + trang bận mới có view.
     private var pageViews: [UUID: PageCanvasView] = [:]
-    private var frames: [UUID: CGRect] = [:]
+    private var pool: [PageCanvasView] = []
+    private static let poolLimit = 6
+    private var layout = PageLayout(sizes: [])
     private var order: [UUID] = []
+    private var indexByID: [UUID: Int] = [:]
     private var laidOutVersion = -1
     private var cancellable: AnyCancellable?
     private var didInitialFit = false
-    private let margin: CGFloat = 40
-    private let gap: CGFloat = 28
+    private var updateScheduled = false
 
     init(editor: NotebookEditor) {
         self.editor = editor
@@ -98,51 +101,31 @@ final class CanvasCoordinator: NSObject {
     func detach() {
         NotificationCenter.default.removeObserver(self)
         cancellable = nil
+        for (id, v) in pageViews { editor.unregister(pageID: id); v.removeFromSuperview() }
+        pageViews.removeAll()
+        pool.removeAll()
     }
 
     // MARK: Layout
 
     func sync() {
-        guard editor.structureVersion != laidOutVersion || pageViews.isEmpty else { return }
+        guard editor.structureVersion != laidOutVersion || order.isEmpty else { return }
         laidOutVersion = editor.structureVersion
         layoutPages(editor.notebook.pages)
     }
 
     private func layoutPages(_ pages: [Page]) {
         guard let container else { return }
-        let maxW = pages.map(\.size.width).max() ?? 595
-        let docW = maxW + margin * 2
-        var y = margin
-        var newFrames: [UUID: CGRect] = [:]
-        var list: [CGRect] = []
-        for page in pages {
-            let f = CGRect(x: ((docW - page.size.width) / 2).rounded(), y: y,
-                           width: page.size.width, height: page.size.height)
-            let v: PageCanvasView
-            if let existing = pageViews[page.id] {
-                v = existing
-            } else {
-                v = PageCanvasView(pageID: page.id, editor: editor)
-                container.addSubview(v)
-                pageViews[page.id] = v
-                editor.register(v)
-            }
-            v.frame = f
-            v.needsDisplay = true
-            newFrames[page.id] = f
-            list.append(f)
-            y += page.size.height + gap
-        }
-        for (id, v) in pageViews where newFrames[id] == nil {
-            v.removeFromSuperview()
-            pageViews[id] = nil
-            editor.unregister(pageID: id)
-        }
-        frames = newFrames
+        layout = PageLayout(sizes: pages.map(\.size))
         order = pages.map(\.id)
-        container.pageFrames = list
-        container.setFrameSize(NSSize(width: docW, height: y - gap + margin))
+        indexByID = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
+        // View của trang đã bị xoá → thu hồi (kể cả đang bận: trang không còn nữa).
+        for (id, v) in pageViews where indexByID[id] == nil { recycle(v, id: id) }
+        for (id, v) in pageViews { if let i = indexByID[id] { v.frame = layout.frames[i]; v.needsDisplay = true } }
+        container.pageFrames = layout.frames
+        container.setFrameSize(layout.documentSize)
         container.needsDisplay = true
+        updateVisibleViews()
 
         if !didInitialFit {
             didInitialFit = true
@@ -150,6 +133,58 @@ final class CanvasCoordinator: NSObject {
                 try? await Task.sleep(nanoseconds: 80_000_000)
                 self?.fitWidth()
                 self?.scroll(toPage: 0)
+            }
+        }
+    }
+
+    /// Dựng/thu hồi view cho đúng các trang cần: giao với vùng nhìn mở rộng một khung nhìn mỗi phía, cộng trang bận.
+    private func updateVisibleViews() {
+        guard let sv = scrollView, let container, !order.isEmpty else { return }
+        let visible = sv.contentView.bounds
+        let expanded = visible.insetBy(dx: 0, dy: -visible.height)
+        let range = layout.indices(intersecting: expanded)
+        var busy = Set<Int>()
+        for (id, v) in pageViews where v.isBusy { if let i = indexByID[id] { busy.insert(i) } }
+        let keep = layout.viewsToKeep(visible: range, busy: busy)
+
+        for (id, v) in pageViews {
+            if let i = indexByID[id], keep.contains(i) { continue }
+            recycle(v, id: id)
+        }
+        for i in keep.sorted() {
+            let id = order[i]
+            guard pageViews[id] == nil else { continue }
+            let v: PageCanvasView
+            if let reused = pool.popLast() {
+                reused.prepareForReuse(pageID: id)
+                v = reused
+            } else {
+                v = PageCanvasView(pageID: id, editor: editor)
+            }
+            v.frame = layout.frames[i]
+            container.addSubview(v)
+            pageViews[id] = v
+            editor.register(v)
+        }
+    }
+
+    private func recycle(_ v: PageCanvasView, id: UUID) {
+        editor.unregister(pageID: id)
+        pageViews[id] = nil
+        v.removeFromSuperview()
+        v.prepareForReuse(pageID: v.pageID)   // huỷ yêu cầu render và xoá trạng thái tạm
+        if pool.count < Self.poolLimit { pool.append(v) }
+    }
+
+    /// Gộp nhiều thông báo cuộn thành một lần cập nhật mỗi vòng runloop.
+    private func scheduleUpdate() {
+        guard !updateScheduled else { return }
+        updateScheduled = true
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.updateScheduled = false
+                self.updateVisibleViews()
             }
         }
     }
@@ -188,9 +223,10 @@ final class CanvasCoordinator: NSObject {
     private func magnificationChanged() {
         editor.zoom = scrollView?.magnification ?? 1
         for v in pageViews.values {
-            v.needsDisplay = true
+            v.noteMagnificationChange()
             v.window?.invalidateCursorRects(for: v)
         }
+        scheduleUpdate()
     }
 
     @objc private func magnifyEnded(_ n: Notification) {
@@ -198,32 +234,26 @@ final class CanvasCoordinator: NSObject {
     }
 
     private func scroll(toPage i: Int) {
-        guard let sv = scrollView, editor.notebook.pages.indices.contains(i),
-              let f = frames[editor.notebook.pages[i].id] else { return }
+        guard let sv = scrollView, layout.frames.indices.contains(i) else { return }
+        let f = layout.frames[i]
         let clip = sv.contentView
         let target = NSRect(origin: CGPoint(x: clip.bounds.origin.x, y: f.minY - 16), size: clip.bounds.size)
         clip.scroll(to: clip.constrainBoundsRect(target).origin)
         sv.reflectScrolledClipView(clip)
+        updateVisibleViews()
     }
 
-    /// Theo dõi trang hiện tại khi cuộn + giải phóng cache bitmap của trang ở xa.
+    /// Theo dõi trang hiện tại khi cuộn (tìm nhị phân) + cập nhật tập view (gộp một lần mỗi vòng runloop).
     @objc private func boundsChanged(_ n: Notification) {
-        guard let sv = scrollView else { return }
+        guard let sv = scrollView, !order.isEmpty else { return }
         let visible = sv.contentView.bounds
-        let probeY = visible.minY + visible.height * 0.35
-        var best = 0
-        for (i, id) in order.enumerated() {
-            if let f = frames[id], f.minY - gap <= probeY { best = i } else { break }
-        }
+        let best = layout.pageIndex(atY: visible.minY + visible.height * 0.35)
         if best != editor.currentPageIndex {
             Task { @MainActor [weak self] in
                 guard let self, self.editor.currentPageIndex != best else { return }
                 self.editor.currentPageIndex = best
             }
         }
-        let keep = visible.insetBy(dx: -visible.width, dy: -visible.height * 1.5)
-        for (id, v) in pageViews where !(frames[id]?.intersects(keep) ?? false) {
-            v.purgeCaches()
-        }
+        scheduleUpdate()
     }
 }
