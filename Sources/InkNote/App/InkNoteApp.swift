@@ -7,6 +7,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Cần khi chạy trực tiếp bằng `swift run` (chưa đóng gói .app).
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        #if DEBUG
+        SnapshotDriver.applyAppearance()
+        #endif
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -89,6 +92,10 @@ struct InkNoteApp: App {
                 .environmentObject(library)
                 .environmentObject(state)
                 .frame(minWidth: 980, minHeight: 640)
+                .tint(Theme.accent)
+                #if DEBUG
+                .task { SnapshotDriver.runIfRequested(state: state, library: library) }
+                #endif
         }
         .commands { InkNoteCommands(state: state, library: library) }
     }
