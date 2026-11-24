@@ -12,6 +12,13 @@
 
 **Prerequisite (in progress, not part of this plan):** Task A+B (`scratchpad/taskAB.md`) — splits `InkNoteCore`, adds `NotebookKind`, binary stroke encoding, `PageDiff` undo, `SpatialGrid`, thread-safe `AssetStore`, async import/export, `PageCanvasHost`. Its report (`scratchpad/reportAB.md`) is the source of truth for the "Consumes" names below; reconcile before starting Task 1.
 
+**Carried over from the A+B review (`scratchpad/reviewAB.md`, deferred minors):**
+- M8: SpatialGrid is rebuilt on every erase sample. Fix this in Task 2: during an erase gesture, update the grid incrementally or rebuild once per gesture end.
+- M7: the main thread can block on the per-PDF lock. Fix this in Task 3: the main thread must never call `withPDF`; only render queues may.
+- M6: export draws images downsampled. Fix this in Task 4: export draws images at full resolution (maxPixel = nil).
+- M4: menu items stay enabled while busy. Fix this in Task 10: disable import/export and page commands while `busyMessage != nil`.
+- `SpatialGrid` is now a `Sendable` struct with a non-mutating `query`, which Task 6 consumes as a value snapshot. `NotebookEditor.close()` exists and must be used when an editor goes away.
+
 ## Global Constraints
 
 - Deployment floor macOS 14 (`platforms: [.macOS(.v14)]`); newer APIs behind `if #available`.
