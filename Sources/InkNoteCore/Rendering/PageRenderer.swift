@@ -21,7 +21,18 @@ public struct RenderOptions {
     public var fullResolutionImages: Bool = false
     /// Vùng tô nền khi `clipToPage == false` (mặc định: khung trang).
     public var backgroundRect: CGRect? = nil
+    /// false cho tile bảng trắng: nền (giấy/hoạ tiết) do view vẽ, tile trong suốt.
+    public var drawBackground: Bool = true
+    /// LOD: nếu có, bỏ qua các nét có cạnh dài nhất của bounds × `scale` nhỏ hơn giá trị này (pixel).
+    public var minStrokeScreenSize: CGFloat? = nil
     public init() {}
+
+    /// Nét có đủ lớn trên màn hình để vẽ không (theo `minStrokeScreenSize`).
+    @inline(__always)
+    func isLargeEnough(_ b: CGRect) -> Bool {
+        guard let m = minStrokeScreenSize else { return true }
+        return max(b.width, b.height) * scale >= m
+    }
 }
 
 /// Vẽ một trang vào CGContext có gốc toạ độ trên-trái (y hướng xuống), đơn vị = point của trang.
@@ -30,7 +41,7 @@ public enum PageRenderer {
     public static func drawPage(_ page: Page, in ctx: CGContext, assets: AssetStore?, options o: RenderOptions = RenderOptions()) {
         ctx.saveGState()
         if o.clipToPage { ctx.clip(to: CGRect(origin: .zero, size: page.size)) }
-        drawBackground(page, in: ctx, assets: assets, options: o)
+        if o.drawBackground { drawBackground(page, in: ctx, assets: assets, options: o) }
 
         let strokes: [Stroke]
         if let idx = o.visibleStrokeIndices {
@@ -65,9 +76,9 @@ public enum PageRenderer {
         if kind == .highlighter {
             let visible = strokes.filter { s in
                 guard s.kind == .highlighter, !o.hiddenIDs.contains(s.id) else { return false }
-                guard let clip = o.clip else { return true }
+                guard let clip = o.clip else { return o.isLargeEnough(s.bounds) }
                 let b = o.movingIDs.contains(s.id) ? s.bounds.offsetBy(dx: o.moveOffset.width, dy: o.moveOffset.height) : s.bounds
-                return b.intersects(clip)
+                return b.intersects(clip) && o.isLargeEnough(b)
             }
             guard !visible.isEmpty else { return }
             beginHighlighterLayer(ctx, clip: o.clip ?? ctx.boundingBoxOfClipPath)
@@ -95,6 +106,7 @@ public enum PageRenderer {
             let moving = o.movingIDs.contains(s.id)
             let b = moving ? s.bounds.offsetBy(dx: o.moveOffset.width, dy: o.moveOffset.height) : s.bounds
             if let clip = o.clip, !b.intersects(clip) { continue }
+            if !o.isLargeEnough(b) { continue }
             if moving {
                 ctx.saveGState()
                 ctx.translateBy(x: o.moveOffset.width, y: o.moveOffset.height)
