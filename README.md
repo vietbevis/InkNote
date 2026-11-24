@@ -1,81 +1,105 @@
 # InkNote
 
-App ghi chép viết tay kiểu GoodNotes cho **macOS**, viết thuần **Swift + SwiftUI + AppKit**, không có thư viện ngoài.
-Thiết kế để dùng với bảng vẽ không màn hình như **XP-Pen Deco 640** (nhận lực nhấn của bút qua `NSEvent.pressure`).
+Ứng dụng ghi chép viết tay cho **macOS 14+**, viết thuần **Swift + SwiftUI + AppKit**, không dùng thư viện ngoài.
+Có hai loại tài liệu: **sổ tay** (nhiều trang, cuộn dọc) và **bảng trắng** (vô hạn, phóng to/thu nhỏ tự do).
+Hỗ trợ bảng vẽ không màn hình như XP-Pen Deco 640 (lực nhấn qua `NSEvent.pressure`). Dữ liệu nằm hoàn toàn trên máy, không gửi gì ra mạng.
 
 ## Tính năng
 
-| Nhóm | Có gì |
-|---|---|
-| **Bút** | Lực nhấn từ bảng vẽ (bật/tắt), 6 màu + màu tuỳ chọn, 4 cỡ, làm mượt Gaussian + nội suy Catmull‑Rom |
-| **Dạ quang** | Luôn nằm dưới mực, chỗ chồng nhau vẫn đều màu, tự nắn thẳng (giữ ⇧ để luôn thẳng) |
-| **Tẩy** | Cả nét hoặc từng phần, chỉnh cỡ, có vòng tròn xem trước |
-| **Lasso** | Khoanh để chọn nét/ảnh/chữ → kéo di chuyển, đổi màu, nhân bản (⌘D), xoá (Delete); kéo góc để đổi cỡ ảnh/khung chữ |
-| **Chữ** | Bấm vào trang để gõ, chỉnh cỡ/màu; nháy đúp (công cụ Lasso) hoặc bấm (công cụ Chữ) để sửa |
-| **Chèn** | Ảnh (PNG/JPG/HEIC…), **PDF**, **Word (.docx/.doc)**, ODT, RTF, HTML, TXT/MD. Kéo thả vào trang hoặc ⌘V |
-| **Trang** | Giấy trơn/kẻ ngang/ô vuông/chấm/Cornell, màu giấy, A4/A5/Letter; thêm/nhân bản/xoá/sắp xếp; cuộn dọc liên tục |
-| **Xuất** | PDF cả sổ (vector: nền PDF giữ nguyên, nét mực vẫn sắc nét), PNG từng trang |
-| **Khác** | Undo/redo, tự lưu, thư viện có tìm kiếm/đổi tên/nhân bản/xoá (vào Thùng rác), phóng to 25–400% |
+- **Sổ tay**: giấy trơn / kẻ ngang / ô vuông / chấm / Cornell, màu giấy, A4/A5/Letter; thêm, nhân bản, xoá, sắp xếp trang; thanh trang có thumbnail; phóng to 25–400%.
+- **Bảng trắng vô hạn**: kéo/cuộn tự do, zoom 5%–800% quanh con trỏ (⌘ + cuộn hoặc chụm), nhớ vị trí nhìn lần cuối (`camera.json`). Xuất ra vùng chứa nội dung.
+- **Nhập tài liệu**: PDF (giữ nền vector), Word (.docx/.doc), ODT, RTF, HTML, TXT/MD, ảnh. Word/RTF/văn bản được dàn trang A4 bằng TextKit rồi nhập như PDF để viết chú thích lên được. Trong bảng trắng, tài liệu thả vào thành các ảnh (tối đa 10 trang mỗi tài liệu). Kéo thả hoặc ⌘V đều được.
+- **Xuất**: PDF cả sổ (vector, nét mực vẫn sắc nét), PNG từng trang. Xuất chạy nền có lớp phủ "đang bận"; PNG giới hạn 16384 px mỗi cạnh và ~200 megapixel, vượt thì tự thu nhỏ và báo.
+- **Công cụ**: bút (lực nhấn, làm mượt Gaussian + Catmull-Rom), dạ quang (nằm dưới mực, tự nắn thẳng, giữ ⇧ để luôn thẳng), tẩy (cả nét hoặc từng phần), lasso (chọn, kéo, đổi màu, nhân bản, xoá, đổi cỡ ảnh/khung chữ), chữ, cuộn.
+- **Khác**: undo/redo (300 bước, theo diff từng trang), tự lưu sau 1,2 giây và lưu lại khi đóng, thư viện có tìm kiếm/đổi tên/nhân bản/xoá (vào Thùng rác), giao diện sáng/tối. Chuỗi giao diện bằng tiếng Việt.
 
-Cách nhập tài liệu: PDF giữ nguyên từng trang làm nền (vector). Word/RTF/HTML/TXT được dàn trang A4 bằng TextKit
-thành PDF rồi nhập như PDF — nên bạn viết chú thích lên được như GoodNotes.
-
-## Build
-
-Yêu cầu: macOS 14+, Xcode 15+ (hoặc Command Line Tools có Swift 5.9+).
-
-```bash
-cd /Volumes/Data/Documents/InkNote
-./build_app.sh            # → build/InkNote.app
-./build_app.sh install    # build + copy vào ~/Applications
-open build/InkNote.app
-```
-
-Mở bằng Xcode để sửa code: `open Package.swift` rồi bấm Run (▶︎).
-
-Icon được vẽ bằng `scripts/make_icon.py` (Pillow) → `Resources/AppIcon.icns`.
-
-## Phím tắt
+### Phím tắt
 
 | Phím | Việc |
 |---|---|
-| `P` `H` `E` `L` `T` `G` | Bút · Dạ quang · Tẩy · Lasso · Chữ · Cuộn (khi trang đang được chọn) |
-| giữ `Space` | Tạm chuyển sang cuộn trang |
+| `P` `H` `E` `L` `T` `G` | Bút · Dạ quang · Tẩy · Lasso · Chữ · Cuộn |
+| giữ `Space` | Tạm chuyển sang cuộn |
 | `⌘Z` / `⇧⌘Z` | Hoàn tác / làm lại |
-| `Delete` · `Esc` · `⌘D` | Xoá vùng chọn · bỏ chọn · nhân bản vùng chọn |
+| `⌘D` · `⌫` · `Esc` | Nhân bản · xoá · bỏ chọn vùng chọn |
 | `⌘V` | Dán ảnh / file / chữ |
-| `⌘=` `⌘-` `⌘0` `⌘1` | Phóng to · thu nhỏ · vừa chiều rộng · 100% |
-| `⇧⌘N` · `⇧⌘I` · `⇧⌘O` · `⌘E` | Trang mới · chèn ảnh · nhập tài liệu · xuất PDF |
+| `⌘=` `⌘-` `⌘0` `⌘1` | Phóng to · thu nhỏ · vừa chiều rộng (bảng: vừa nội dung) · 100% |
+| `⇧⌘N` · `⇧⌘I` · `⇧⌘O` · `⌘E` | Trang mới · chèn ảnh · nhập PDF/Word · xuất PDF |
+| `⌥⌘N` · `⌘N` · `⇧⌘L` | Bảng trắng mới · sổ mới · về thư viện |
 
-## Mẹo cho XP-Pen Deco 640
+Nút `?` trên thanh trên mở bảng phím tắt đầy đủ.
 
-- Cài driver XP-Pen cho macOS, cấp quyền **Accessibility** và **Input Monitoring** cho driver trong *System Settings → Privacy & Security*.
-- Nếu dùng nhiều màn hình, trong driver hãy map bảng vẽ vào **một** màn hình (hoặc chỉ vùng cửa sổ InkNote) để nét không bị kéo dài.
-- Gán 2 nút trên thân bút thành phím: ví dụ nút 1 = `E` (tẩy), nút 2 = `⌘Z` (hoàn tác) hoặc `Space` (giữ để cuộn).
-- Nét quá mảnh/quá đậm khi nhấn nhẹ → chỉnh *Pressure curve* trong driver, hoặc tắt "Lực nhấn" trên thanh công cụ.
+## Kiến trúc
 
-## Dữ liệu
+Hai target trong `Package.swift`:
 
-Mỗi sổ tay là một thư mục trong `~/Library/Application Support/InkNote/Notebooks/<uuid>/`:
-`notebook.json` (trang, nét, phần tử), `meta.json`, `thumb.png`, `assets/` (PDF, ảnh gốc). Không có gì gửi ra mạng.
+- **`InkNoteCore`** (không có UI chính): mô hình dữ liệu, lưu trữ, dựng hình, nhập tài liệu, `NotebookEditor` (trạng thái + mọi thao tác + undo/redo + tự lưu), hình học camera/ô lát. Phần lớn logic kiểm thử được ở đây.
+- **`InkNote`** (app): SwiftUI cho thư viện, thanh công cụ, thanh trang; AppKit cho canvas nhận bút (`PageCanvasView`, `NotebookCanvas`, `WhiteboardView`).
 
-## Cấu trúc code
+Hiệu năng:
 
+- **Ảo hoá trang lười**: sổ nhiều trăm trang chỉ giữ tối đa 16 view sống; view được tái sử dụng (pool) theo `ViewRecyclingPolicy`, trang đang vẽ/nhập chữ không bị thu hồi.
+- **`PDFRenderService`**: rasterise PDF bất đồng bộ, gom mật độ điểm ảnh vào các bucket luỹ thừa 2 (0,25 · 0,5 · 1 · 2 · 4 · 8), cache theo dung lượng, gộp yêu cầu trùng, có ảnh xem trước nhỏ làm placeholder. Luồng chính không bao giờ gọi `AssetStore.withPDF`.
+- **Bảng trắng theo ô lát**: `BoardTileStore` dựng ô 512 px ở nhiều mức zoom (−6…3) ngoài main thread, huỷ theo epoch khi nội dung đổi; vùng chưa có ô vẽ vector tạm.
+- **Chỉ mục không gian**: `SpatialGrid` (lưới 256 pt) giúp tẩy, chọn, dựng vùng bẩn trên 50.000 nét mà không quét hết.
+- **Ngoài main thread**: dựng thumbnail (`ThumbnailService`), giải mã ảnh, nhập/xuất tài liệu, mở sổ, đổi tên/nhân bản và ghi đĩa (hàng đợi I/O theo từng sổ, ghi nguyên tử). Khi đóng cửa sổ hoặc về thư viện, chữ đang nhập, `camera.json` và sổ được chốt trước khi huỷ view.
+
+Cấu trúc thư mục: `Sources/InkNoteCore/{Models,Geometry,Rendering,Storage,Import,Editor}`, `Sources/InkNote/{App,Canvas,Whiteboard,Editor,Library,Theme,Views}`, `Tests/InkNoteCoreTests`.
+
+## Build, test, chạy
+
+Yêu cầu: macOS 14+, Swift 5.9+ (Xcode 15+ hoặc Command Line Tools).
+
+```bash
+swift build                   # debug
+swift build -c release        # release
+swift test                    # toàn bộ test (InkNoteCoreTests)
+./build_app.sh                # đóng gói build/InkNote.app (release, arm64, ký ad-hoc)
+./build_app.sh install        # build rồi chép vào ~/Applications
+open Package.swift            # mở bằng Xcode
 ```
-Sources/InkNote/
-  App/InkNoteApp.swift          App, menu, AppState
-  Models/Models.swift           Notebook, Page, Stroke, PageElement…
-  Models/Storage.swift          AssetStore, NotebookIO, LibraryStore
-  Rendering/Rendering.swift     PageRenderer (màn hình, thumbnail, xuất PDF/PNG), StrokeGeometry, giấy kẻ
-  Rendering/InkMath.swift       Làm mượt nét, đường cong lực nhấn, Catmull-Rom
-  Import/DocumentImporter.swift PDF / Word / RTF / TXT / ảnh → trang
-  Editor/NotebookEditor.swift   Trạng thái + mọi thao tác, undo/redo, tự lưu
-  Canvas/PageCanvasView.swift   NSView nhận bút: vẽ, tẩy, lasso, chữ, kéo thả
-  Canvas/NotebookCanvas.swift   NSScrollView (zoom, cuộn), xếp trang
-  Views/                        Thư viện, thanh công cụ, danh sách trang
+
+Sinh thư viện mẫu (sổ PDF ~300 trang, sổ kẻ ngang, bảng trắng ~50.000 nét) rồi thoát:
+
+```bash
+.build/debug/InkNote --generate-samples /tmp/samplelib
+INKNOTE_LIBRARY_ROOT=/tmp/samplelib .build/debug/InkNote
 ```
+
+### Biến môi trường (gỡ lỗi)
+
+| Biến | Tác dụng |
+|---|---|
+| `INKNOTE_LIBRARY_ROOT` | Dùng thư mục này làm thư viện thay cho Application Support (có hiệu lực cả ở bản release). Thư mục không dùng được thì cảnh báo và lùi về mặc định. |
+| `INKNOTE_SNAPSHOT_DIR` | Chỉ bản debug: app tự chụp cửa sổ (thư viện, sổ, các công cụ, bảng trắng) vào thư mục này rồi thoát. Bắt buộc kèm `INKNOTE_LIBRARY_ROOT`; từ chối chạy trên thư viện thật. |
+| `INKNOTE_SNAPSHOT_APPEARANCE` | `light` hoặc `dark`: ép giao diện khi chụp. |
+
+## Định dạng lưu trữ
+
+Mỗi sổ là một thư mục `~/Library/Application Support/InkNote/Notebooks/<uuid>/` (hoặc dưới `INKNOTE_LIBRARY_ROOT`):
+
+| Tệp | Nội dung |
+|---|---|
+| `notebook.json` | Toàn bộ sổ: tiêu đề, ngày, `kind` (`notebook`/`whiteboard`), danh sách trang, nét, phần tử (chữ, ảnh). Nguồn chính khi mở. |
+| `meta.json` | Bản tóm tắt (id, tiêu đề, ngày sửa, số trang, loại) để liệt kê thư viện nhanh. |
+| `camera.json` | Camera của bảng trắng (offset, zoom); ghi riêng, gộp sau 0,8 s, không đánh dấu sổ đã sửa. |
+| `thumb.png` | Ảnh bìa 320 px. |
+| `assets/` | PDF và ảnh gốc được tham chiếu bởi trang/phần tử. |
+
+- Mọi tệp ghi **nguyên tử**; lưu chạy trên hàng đợi I/O nối tiếp theo từng sổ.
+- **Điểm nét nhị phân**: mỗi nét có khoá `p` = các bộ ba Float32 little-endian (x, y, lực nhấn), JSON ghi base64 (nhỏ hơn nhiều so với mảng số).
+- **Tương thích cũ**: vẫn đọc khoá `pts` (mảng Float phẳng); sổ chưa có `kind` coi là sổ tay; trường `boardCamera` cũ trong `notebook.json` được chuyển sang `camera.json`; thiếu `meta.json` thì đọc từ `notebook.json`.
+
+## Giới hạn đã biết
+
+- Chỉ macOS 14 trở lên; build mặc định cho Apple Silicon (arm64) và chỉ ký ad-hoc.
+- Bảng trắng có ảnh PNG xuất tối đa 16384 px/cạnh và ~200 MP; tài liệu thả vào bảng trắng bị cắt ở 10 trang và thành ảnh (không còn là PDF vector).
+- PDF có mật khẩu không nhập được (báo lỗi). HTML/webarchive nhập trên main thread vì có thể dùng WebKit.
+- Hoàn tác giữ 300 bước và chỉ trong phiên đang mở; đóng sổ là mất lịch sử.
+- Mở một sổ rất lớn (bảng 50.000 nét ~15 MB JSON) cần đọc và giải mã toàn bộ file; có lớp phủ "đang mở" nhưng chưa tải theo phần.
+- Một sổ chỉ mở được trong một editor tại một thời điểm; không có đồng bộ iCloud.
+- Chưa có nhận dạng chữ viết tay, tìm kiếm trong nét viết, hay xuất PNG hàng loạt.
 
 ## Ghi công
 
-Thuật toán làm mượt nét, đường cong lực nhấn, nội suy Catmull‑Rom và cách vẽ dạ quang trong transparency layer
+Thuật toán làm mượt nét, đường cong lực nhấn, nội suy Catmull-Rom và cách vẽ dạ quang trong transparency layer
 được chuyển thể từ [Scarlability](https://github.com/scarletthejiaqi/scarlability) (MIT License).
