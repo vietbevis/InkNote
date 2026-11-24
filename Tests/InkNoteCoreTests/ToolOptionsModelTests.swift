@@ -27,4 +27,22 @@ final class ToolOptionsModelTests: XCTestCase {
         XCTAssertNotNil(ToolOptionsModel.hint(for: .hand))
         XCTAssertNil(ToolOptionsModel.hint(for: .pen))
     }
+
+    func testInvariantsForEveryToolAndSelection() {
+        let selectionActions: Set<ToolOptionSection> = [.recolor, .duplicate, .delete]
+        for tool in Tool.allCases {
+            for hasSelection in [false, true] {
+                let secs = ToolOptionsModel.sections(for: tool, hasSelection: hasSelection)
+                let ctx = "\(tool) hasSelection=\(hasSelection)"
+                XCTAssertFalse(secs.isEmpty, "không có nhóm nào: \(ctx)")
+                XCTAssertEqual(secs.count, Set(secs).count, "nhóm trùng: \(ctx)")
+                XCTAssertEqual(secs.contains(.widths), !ToolOptionsModel.widths(for: tool).isEmpty, "widths lệch: \(ctx)")
+                if secs.contains(.hint) { XCTAssertFalse((ToolOptionsModel.hint(for: tool) ?? "").isEmpty, "hint rỗng: \(ctx)") }
+                // Hành động trên vùng chọn chỉ xuất hiện với lasso khi đang có vùng chọn.
+                let hasActions = !selectionActions.isDisjoint(with: secs)
+                XCTAssertEqual(hasActions, tool == .lasso && hasSelection, ctx)
+                if tool == .lasso { XCTAssertEqual(secs.contains(.hint), !hasSelection) }
+            }
+        }
+    }
 }

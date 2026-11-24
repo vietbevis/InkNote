@@ -48,15 +48,39 @@ struct LibraryView: View {
     @EnvironmentObject private var state: AppState
     @State private var section: LibrarySection = .all
     @State private var query = ""
+    /// Truy vấn đã debounce (~150 ms) — chỉ giá trị này mới kích hoạt lọc lại.
+    @State private var debouncedQuery = ""
+    @State private var result: Result?
     @AppStorage("librarySort") private var sort: LibrarySort = .modified
     @State private var renaming: NotebookMeta?
     @State private var renameText = ""
     @State private var pendingDelete: NotebookMeta?
 
-    var body: some View {
+    /// Kết quả lọc đã nhớ: chỉ tính lại khi danh sách sổ / mục / truy vấn (debounce) / kiểu sắp xếp đổi, không trong `body`.
+    private struct Result {
+        var index: LibraryIndex
+        var items: [NotebookMeta]
+        var counts: [LibrarySection: Int]
+    }
+
+    private func recompute(rebuildIndex: Bool) {
+        let index = (rebuildIndex || result == nil) ? LibraryIndex(library.notebooks) : result!.index
         let now = Date()
-        let items = LibraryFilter.filter(library.notebooks, section: section, query: query, sort: sort, now: now)
-        let counts = LibraryFilter.counts(library.notebooks, now: now)
+        result = Result(index: index,
+                        items: index.filter(section: section, query: debouncedQuery, sort: sort, now: now),
+                        counts: index.counts(now: now))
+    }
+
+    var body: some View {
+        // Khung hình đầu tiên (trước onAppear) tính trực tiếp để không nháy trạng thái trống.
+        let r = result ?? {
+            let index = LibraryIndex(library.notebooks)
+            let now = Date()
+            return Result(index: index, items: index.filter(section: section, query: debouncedQuery, sort: sort, now: now),
+                          counts: index.counts(now: now))
+        }()
+        let items = r.items
+        let counts = r.counts
         HStack(spacing: 0) {
             LibrarySidebar(section: $section, counts: counts, root: library.root)
             VStack(spacing: 0) {
@@ -64,7 +88,7 @@ struct LibraryView: View {
                               busy: state.libraryBusyMessage != nil,
                               onNewNotebook: newNotebook, onNewWhiteboard: newWhiteboard, onImport: importDocument)
                 if items.isEmpty {
-                    LibraryEmptyState(section: section, query: query,
+                    LibraryEmptyState(section: section, query: debouncedQuery,
                                       onNewNotebook: newNotebook, onNewWhiteboard: newWhiteboard,
                                       onImport: importDocument, onClearSearch: { query = "" })
                 } else {
@@ -73,6 +97,16 @@ struct LibraryView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.canvasBackground)
+        }
+        .onAppear { recompute(rebuildIndex: true) }
+        .onChange(of: library.notebooks) { recompute(rebuildIndex: true) }
+        .onChange(of: section) { recompute(rebuildIndex: false) }
+        .onChange(of: sort) { recompute(rebuildIndex: false) }
+        .onChange(of: debouncedQuery) { recompute(rebuildIndex: false) }
+        .task(id: query) {
+            if query.isEmpty { debouncedQuery = ""; return }   // xoá ô tìm: cập nhật ngay
+            try? await Task.sleep(for: .milliseconds(150))
+            if !Task.isCancelled { debouncedQuery = query }
         }
         .overlay {
             if let message = state.libraryBusyMessage { BusyOverlay(message: message) }

@@ -5,15 +5,15 @@ import SwiftUI
 /// Danh sách trang (180 pt): ảnh thu nhỏ bo góc + số trang; trang hiện tại có vòng accent và nền accent nhạt;
 /// hover hiện nút "…"; ô nét đứt "Thêm trang" ở cuối. Ảnh thu nhỏ render nền (ThumbnailService), không trong body.
 struct PageSidebar: View {
-    @ObservedObject var editor: NotebookEditor
+    @ObservedObject var editor: NotebookEditor   // chỉ đổi khi tiêu đề/danh sách trang đổi, không theo từng nét
+    @ObservedObject var cursor: PageCursor
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 6) {
                     ForEach(Array(editor.notebook.pages.enumerated()), id: \.element.id) { index, page in
-                        PageThumb(editor: editor, page: page, index: index,
-                                  selected: index == editor.currentPageIndex)
+                        PageThumb(editor: editor, pageID: page.id, index: index, selected: index == cursor.index)
                             .id(page.id)
                     }
                     AddPageTile { editor.addPage(after: editor.notebook.pages.count - 1) }
@@ -22,7 +22,7 @@ struct PageSidebar: View {
                 .padding(.vertical, 14)
             }
             .scrollIndicators(.automatic)
-            .onChange(of: editor.currentPageIndex) { _, newValue in
+            .onChange(of: cursor.index) { _, newValue in
                 guard editor.notebook.pages.indices.contains(newValue) else { return }
                 withAnimation(.easeInOut(duration: 0.2)) {
                     proxy.scrollTo(editor.notebook.pages[newValue].id, anchor: .center)
@@ -37,7 +37,7 @@ struct PageSidebar: View {
 
 /// Menu thao tác trên một trang (dùng chung cho chuột phải và nút "…").
 struct PageMenuItems: View {
-    @ObservedObject var editor: NotebookEditor
+    let editor: NotebookEditor
     let page: Page
     let index: Int
 
@@ -60,16 +60,23 @@ struct PageMenuItems: View {
     }
 }
 
+/// Không quan sát editor: chỉ nghe revision của đúng trang này (`revisionChanges`) nên một nét vẽ
+/// chỉ làm lại thumbnail của trang đó, không phải N body.
 struct PageThumb: View {
-    @ObservedObject var editor: NotebookEditor
-    let page: Page
+    let editor: NotebookEditor
+    let pageID: UUID
     let index: Int
     let selected: Bool
 
     @State private var image: CGImage?
     @State private var hovering = false
+    @State private var revision = 0
 
     var body: some View {
+        if let page = editor.page(pageID) { content(page) }
+    }
+
+    private func content(_ page: Page) -> some View {
         VStack(spacing: 6) {
             thumbnail
                 .aspectRatio(page.size, contentMode: .fit)
@@ -92,6 +99,7 @@ struct PageThumb: View {
                         .hairlineBorder(Circle())
                         .padding(8)
                         .help("Thao tác trang")
+                        .accessibilityLabel("Thao tác trang \(index + 1)")
                     }
                 }
             Text("\(index + 1)")
@@ -111,8 +119,10 @@ struct PageThumb: View {
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { editor.goToPage(index) }
         // Render nền, không bao giờ trong body; id đổi khi nội dung trang đổi (revision) → tải lại.
-        .task(id: "\(page.id)-\(editor.revision(of: page.id))") {
-            let rev = editor.revision(of: page.id)
+        .onReceive(editor.revisionChanges.filter { $0 == pageID }) { _ in revision = editor.revision(of: pageID) }
+        .task(id: "\(pageID)-\(revision)") {
+            guard let page = editor.page(pageID) else { return }
+            let rev = editor.revision(of: pageID)
             let img = await ThumbnailService.shared.thumbnail(for: page, revision: rev, assets: editor.assets, width: 124)
             if !Task.isCancelled, let img { image = img }
         }

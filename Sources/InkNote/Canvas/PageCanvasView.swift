@@ -474,7 +474,9 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         tv.wantsLayer = true
         tv.layer?.borderWidth = 1.5
         tv.layer?.cornerRadius = 3
-        tv.layer?.borderColor = Theme.NS.accent.cgColor
+        // Nền mờ theo màu giấy để chữ đọc được trên nét mực dày.
+        tv.layer?.backgroundColor = (editor.page(pageID)?.paperColor.nsColor ?? .white).withAlphaComponent(0.85).cgColor
+        applyTextBorderColor()
 
         addSubview(tv)
         textView = tv
@@ -482,6 +484,19 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
         setNeedsDisplay(frame.insetBy(dx: -4, dy: -4))
     }
+
+    /// `layer.borderColor` là CGColor đã phân giải một lần → phải gán lại khi giao diện sáng/tối đổi.
+    private func applyTextBorderColor() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            textView?.layer?.borderColor = Theme.NS.accent.cgColor
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyTextBorderColor()
+    }
+
 
     func commitTextEditing() {
         guard let tv = textView, let id = editingID else { return }

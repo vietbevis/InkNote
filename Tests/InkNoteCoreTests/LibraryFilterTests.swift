@@ -66,4 +66,40 @@ final class LibraryFilterTests: XCTestCase {
         XCTAssertEqual(c[.whiteboards], 2)
         XCTAssertEqual(c[.recent], 3)
     }
+
+    func testSortByTitleTieBreaksOnModifiedThenId() {
+        let a = meta("Ghi chú", daysAgo: 5)
+        let b = meta("ghi chú", daysAgo: 1)     // cùng tên (không phân biệt hoa/thường) → mới sửa trước
+        let id1 = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+        let id2 = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+        let c = NotebookMeta(id: id2, title: "Ghi chú", modified: now.addingTimeInterval(-9 * day), pageCount: 1, kind: .notebook)
+        let d = NotebookMeta(id: id1, title: "Ghi chú", modified: now.addingTimeInterval(-9 * day), pageCount: 1, kind: .notebook)
+        let sorted = LibraryFilter.filter([a, c, b, d], section: .all, query: "", sort: .title, now: now)
+        XCTAssertEqual(sorted.map(\.id), [b.id, a.id, id1, id2])
+    }
+
+    func testIndexMatchesStaticFunctionsAndPrecomputesTitles() {
+        let index = LibraryIndex(sample)
+        for q in ["", "dai so", "GIAI", "xyz"] {
+            for sort in LibrarySort.allCases {
+                for sec in LibrarySection.allCases {
+                    XCTAssertEqual(index.filter(section: sec, query: q, sort: sort, now: now).map(\.id),
+                                   LibraryFilter.filter(sample, section: sec, query: q, sort: sort, now: now).map(\.id))
+                }
+            }
+        }
+        XCTAssertEqual(index.counts(now: now), LibraryFilter.counts(sample, now: now))
+        XCTAssertEqual(index.normalizedTitle(of: sample[1].id), "dai so tuyen tinh")
+    }
+
+    func testRecentIncludesFutureDates() {
+        // Sửa trong "tương lai" (đồng hồ lệch) vẫn tính là gần đây.
+        let future = [meta("Tương lai", daysAgo: -2)]
+        XCTAssertEqual(LibraryFilter.filter(future, section: .recent, query: "", sort: .modified, now: now).count, 1)
+    }
+
+    func testCapitalDInQuery() {
+        XCTAssertEqual(LibraryFilter.filter(sample, section: .all, query: "ĐẠI", sort: .title, now: now).map(\.title),
+                       ["Đại số tuyến tính"])
+    }
 }

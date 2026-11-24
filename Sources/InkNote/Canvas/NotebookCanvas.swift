@@ -75,6 +75,8 @@ struct NotebookCanvas: NSViewRepresentable {
         sv.minMagnification = 0.25
         sv.maxMagnification = 4
         sv.borderType = .noBorder
+        sv.automaticallyAdjustsContentInsets = false
+        sv.contentInsets = NSEdgeInsets(top: Theme.paletteInset, left: 0, bottom: 0, right: 0)
         sv.drawsBackground = true
         sv.backgroundColor = Theme.NS.canvasBackground
         let doc = PagesContainerView(frame: NSRect(x: 0, y: 0, width: 800, height: 1000))
@@ -278,7 +280,9 @@ final class CanvasCoordinator: NSObject {
         guard let sv = scrollView, layout.frames.indices.contains(i) else { return }
         let f = layout.frames[i]
         let clip = sv.contentView
-        let target = NSRect(origin: CGPoint(x: clip.bounds.origin.x, y: f.minY - 16), size: clip.bounds.size)
+        // Đỉnh trang cách mép trên khung nhìn ~72 pt màn hình (dưới bảng công cụ nổi), tính theo toạ độ tài liệu.
+        let lead = (Theme.paletteInset + 8) / max(sv.magnification, 0.01)
+        let target = NSRect(origin: CGPoint(x: clip.bounds.origin.x, y: f.minY - lead), size: clip.bounds.size)
         clip.scroll(to: clip.constrainBoundsRect(target).origin)
         sv.reflectScrolledClipView(clip)
         updateVisibleViews()

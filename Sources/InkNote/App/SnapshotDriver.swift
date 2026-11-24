@@ -19,6 +19,7 @@ enum SnapshotDriver {
 
     /// Gọi sớm (applicationDidFinishLaunching): ép giao diện sáng/tối nếu được yêu cầu.
     static func applyAppearance() {
+        guard directory != nil else { return }   // không có SNAPSHOT_DIR thì không đụng tới giao diện
         switch ProcessInfo.processInfo.environment["INKNOTE_SNAPSHOT_APPEARANCE"]?.lowercased() {
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         case "light": NSApp.appearance = NSAppearance(named: .aqua)
@@ -28,6 +29,14 @@ enum SnapshotDriver {
 
     static func runIfRequested(state: AppState, library: LibraryStore) {
         guard let dir = directory, !started else { return }
+        // Tuyệt đối không chạy trên thư viện thật (~/Library/Application Support/InkNote): mở/đóng sổ sẽ ghi đè mtime, ảnh bìa.
+        let root = ProcessInfo.processInfo.environment[LibraryStore.libraryRootVariable] ?? ""
+        // (Biến đặt nhưng không dùng được → LibraryStore lùi về thư viện mặc định: cũng từ chối.)
+        let usingRealLibrary = library.root.standardizedFileURL.path.contains("/Library/Application Support/InkNote")
+        guard !root.trimmingCharacters(in: .whitespaces).isEmpty, !usingRealLibrary else {
+            NSLog("snapshot: bỏ qua vì thiếu \(LibraryStore.libraryRootVariable) (không chụp trên thư viện thật)")
+            return
+        }
         started = true
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         Task { @MainActor in

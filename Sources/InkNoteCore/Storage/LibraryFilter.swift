@@ -52,7 +52,7 @@ public enum LibraryFilter {
             .replacingOccurrences(of: "Đ", with: "d")
     }
 
-    private static func searchTokens(_ query: String) -> [String] {
+    static func searchTokens(_ query: String) -> [String] {
         normalize(query).split(whereSeparator: { $0.isWhitespace }).map(String.init)
     }
 
@@ -62,7 +62,7 @@ public enum LibraryFilter {
         return tokens.allSatisfy { t.contains($0) }
     }
 
-    private static func sorted(_ metas: [NotebookMeta], by sort: LibrarySort) -> [NotebookMeta] {
+    static func sorted(_ metas: [NotebookMeta], by sort: LibrarySort) -> [NotebookMeta] {
         metas.sorted { a, b in
             switch sort {
             case .modified:
@@ -75,4 +75,32 @@ public enum LibraryFilter {
             return a.id.uuidString < b.id.uuidString
         }
     }
+}
+
+/// Bản chụp danh sách sổ đã tiền xử lý để lọc/đếm nhanh: tên chuẩn hoá (bỏ dấu) tính một lần khi danh sách đổi,
+/// không tính lại mỗi lần gõ phím hay mỗi lần `body` chạy.
+public struct LibraryIndex: Sendable {
+    public let metas: [NotebookMeta]
+    private let normalized: [UUID: String]
+
+    public init(_ metas: [NotebookMeta]) {
+        self.metas = metas
+        var n: [UUID: String] = [:]
+        n.reserveCapacity(metas.count)
+        for m in metas { n[m.id] = LibraryFilter.normalize(m.title) }
+        normalized = n
+    }
+
+    public func normalizedTitle(of id: UUID) -> String? { normalized[id] }
+
+    public func filter(section: LibrarySection, query: String, sort: LibrarySort, now: Date = Date()) -> [NotebookMeta] {
+        let tokens = LibraryFilter.searchTokens(query)
+        let matched = metas.filter { m in
+            LibraryFilter.belongs(m, to: section, now: now)
+                && (tokens.isEmpty || { let t = normalized[m.id] ?? LibraryFilter.normalize(m.title); return tokens.allSatisfy { t.contains($0) } }())
+        }
+        return LibraryFilter.sorted(matched, by: sort)
+    }
+
+    public func counts(now: Date = Date()) -> [LibrarySection: Int] { LibraryFilter.counts(metas, now: now) }
 }

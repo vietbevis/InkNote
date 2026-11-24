@@ -50,6 +50,9 @@ struct NotebookCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Mở", actions.open)
+        .accessibilityAction(named: "Đổi tên", actions.rename)
+        .accessibilityAction(named: "Nhân bản", actions.duplicate)
+        .accessibilityAction(named: "Xoá", actions.delete)
         .task(id: "\(meta.id)-\(version)") {
             // Đọc thumb.png ngoài main thread, không đọc đĩa trong body.
             let url = thumbnailURL
@@ -194,5 +197,6 @@ private struct CardMoreButton: View {
         .background(Circle().fill(.regularMaterial))
         .hairlineBorder(Circle())
         .help("Thao tác khác")
+        .accessibilityLabel("Thao tác với sổ")
     }
 }

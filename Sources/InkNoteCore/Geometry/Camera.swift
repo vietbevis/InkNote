@@ -80,12 +80,14 @@ public struct Camera: Codable, Equatable, Sendable {
         offset.y -= d.height / zoom
     }
 
-    /// Vừa khít `world` trong view (có lề `padding`), căn giữa.
-    public mutating func fit(_ world: CGRect, viewSize: CGSize, padding: CGFloat = 48) {
+    /// Vừa khít `world` trong view (có lề `padding`), căn giữa. `topInset`: dải phía trên bị bảng công cụ nổi che.
+    public mutating func fit(_ world: CGRect, viewSize: CGSize, padding: CGFloat = 48, topInset: CGFloat = 0) {
         guard !world.isNull, !world.isInfinite, viewSize.width > 0, viewSize.height > 0 else { return }
-        let aw = max(viewSize.width - padding * 2, 1), ah = max(viewSize.height - padding * 2, 1)
+        let inset = min(max(topInset, 0), viewSize.height / 2)
+        let aw = max(viewSize.width - padding * 2, 1), ah = max(viewSize.height - inset - padding * 2, 1)
         zoom = min(aw / max(world.width, 1), ah / max(world.height, 1))
-        offset = CGPoint(x: world.midX - viewSize.width / 2 / zoom, y: world.midY - viewSize.height / 2 / zoom)
+        let centerY = inset + (viewSize.height - inset) / 2
+        offset = CGPoint(x: world.midX - viewSize.width / 2 / zoom, y: world.midY - centerY / zoom)
     }
 
     /// Biến đổi thế giới → view.

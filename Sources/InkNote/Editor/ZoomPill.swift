@@ -2,10 +2,13 @@ import InkNoteCore
 import SwiftUI
 
 /// Viên thu phóng nổi ở góc phải dưới: − │ 100% (menu vừa khung / 100%) │ +.
+/// Chỉ quan sát `ViewportState` (đổi theo từng bước pinch), không quan sát cả editor.
 struct ZoomPill: View {
-    @ObservedObject var editor: NotebookEditor
+    let editor: NotebookEditor
+    @ObservedObject var viewport: ViewportState
+    let board: Bool
 
-    private var board: Bool { editor.notebook.isWhiteboard }
+    private var percent: Int { Int((viewport.zoom * 100).rounded()) }
 
     var body: some View {
         FloatingPanel(padding: EdgeInsets(top: 3, leading: 3, bottom: 3, trailing: 3)) {
@@ -18,7 +21,7 @@ struct ZoomPill: View {
                     Button("Phóng to") { editor.commands.send(.zoomIn) }
                     Button("Thu nhỏ") { editor.commands.send(.zoomOut) }
                 } label: {
-                    Text("\(Int((editor.zoom * 100).rounded()))%")
+                    Text("\(percent)%")
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
@@ -26,6 +29,7 @@ struct ZoomPill: View {
                 .tint(Theme.textPrimary)
                 .font(Theme.Fonts.number)
                 .frame(width: 52)
+                .accessibilityLabel("Thu phóng, hiện tại \(percent)%")
                 .help(board ? "Thu phóng · ⌘0 vừa nội dung · ⌘1 100%" : "Thu phóng · ⌘0 vừa chiều rộng · ⌘1 100%")
                 IconButton(symbol: "plus", size: 28, help: "Phóng to (⌘=)") { editor.commands.send(.zoomIn) }
                 if board {
@@ -40,12 +44,14 @@ struct ZoomPill: View {
 }
 
 /// Viên số trang nổi ở giữa dưới (sổ tay): ‹ 3 / 12 ›.
+/// Quan sát `PageCursor`; số trang do cha truyền vào (đổi khi thêm/xoá trang).
 struct PagePill: View {
-    @ObservedObject var editor: NotebookEditor
+    let editor: NotebookEditor
+    @ObservedObject var cursor: PageCursor
+    let count: Int
 
     var body: some View {
-        let count = editor.notebook.pages.count
-        let index = editor.currentPageIndex
+        let index = cursor.index
         FloatingPanel(padding: EdgeInsets(top: 3, leading: 3, bottom: 3, trailing: 3)) {
             HStack(spacing: 0) {
                 IconButton(symbol: "chevron.up", size: 28, help: "Trang trước") { editor.goToPage(index - 1) }

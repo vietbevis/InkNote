@@ -9,6 +9,7 @@ struct EditorTopBar: View {
     @Binding var showSidebar: Bool
     let onClose: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isFullScreen = false
 
     private var board: Bool { editor.notebook.isWhiteboard }
     private var busy: Bool { editor.busyMessage != nil }
@@ -36,7 +37,10 @@ struct EditorTopBar: View {
             exportMenu
             ShortcutHelpButton(board: board)
         }
-        .padding(.leading, Theme.Chrome.trafficLightInset)
+        .padding(.leading, isFullScreen ? 12 : Theme.Chrome.trafficLightInset)   // toàn màn hình: không còn nút đèn giao thông
+        .onAppear { isFullScreen = NSApp.keyWindow?.styleMask.contains(.fullScreen) ?? false }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { _ in isFullScreen = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in isFullScreen = false }
         .padding(.trailing, 12)
         .frame(height: Theme.Chrome.topBarHeight)
         .background { WindowDragArea() }

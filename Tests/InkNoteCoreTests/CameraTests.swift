@@ -72,6 +72,19 @@ final class CameraTests: XCTestCase {
         XCTAssertLessThanOrEqual(cam.zoom, Camera.maxZoom)
     }
 
+    func testFitWithTopInsetKeepsContentBelowFloatingPalette() {
+        var cam = Camera()
+        let world = CGRect(x: 0, y: 0, width: 2000, height: 1000)
+        let view = CGSize(width: 1000, height: 800)
+        cam.fit(world, viewSize: view, padding: 50, topInset: 64)
+        // Vùng khả dụng cao 800 − 64 − 100 = 636 → zoom = min(900/2000, 636/1000)
+        XCTAssertEqual(cam.zoom, 0.45, accuracy: 1e-9)
+        let top = cam.worldToView(CGPoint(x: 1000, y: 0)).y
+        let bottom = cam.worldToView(CGPoint(x: 1000, y: 1000)).y
+        XCTAssertGreaterThanOrEqual(top, 64)
+        XCTAssertEqual((top + bottom) / 2, 64 + (800 - 64) / 2, accuracy: 1e-6)
+    }
+
     /// Review Focus 4: toạ độ cực lớn và zoom ở hai đầu.
     func testExtremeCoordinates() {
         for ox in [-1_000_000.0, 1_000_000.0] as [CGFloat] {

@@ -48,6 +48,7 @@ struct LibraryHeader: View {
             Label(sort.title, systemImage: "arrow.up.arrow.down")
         }
         .help("Sắp xếp")
+        .accessibilityLabel("Sắp xếp: \(sort.title)")
     }
 
     /// Nút chính: bấm = sổ tay mới; mũi tên = menu (sổ tay / bảng trắng / nhập tài liệu).
@@ -81,6 +82,7 @@ struct LibraryHeader: View {
             .padding(.horizontal, 8)
             .frame(height: 30)
             .help("Tạo mới hoặc nhập tài liệu")
+            .accessibilityLabel("Tạo mới hoặc nhập tài liệu")
         }
         .foregroundStyle(Theme.onAccent)
         .background(Capsule().fill(Theme.accent))

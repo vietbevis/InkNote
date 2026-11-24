@@ -160,13 +160,21 @@ struct ColorSwatch: View {
     var selected = false
     var help: String = "Chọn màu"
     let action: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// Màu gần nền tối (độ sáng thấp) → viền sáng 0.6 alpha, dày 1.5 pt để vẫn thấy ô màu.
+    private var nearDarkBackground: Bool {
+        guard colorScheme == .dark, let c = NSColor(color).usingColorSpace(.sRGB) else { return false }
+        return 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent < 0.3
+    }
 
     var body: some View {
         Button(action: action) {
             Circle()
                 .fill(color)
                 .frame(width: 20, height: 20)
-                .hairlineBorder(Circle(), Theme.swatchBorder)
+                .hairlineBorder(Circle(), nearDarkBackground ? Color.white.opacity(0.6) : Theme.swatchBorder,
+                                width: nearDarkBackground ? 1.5 : 1)
                 .padding(3)
                 .hairlineBorder(Circle(), selected ? Theme.accent : .clear, width: 2)
                 .frame(width: 28, height: 28)

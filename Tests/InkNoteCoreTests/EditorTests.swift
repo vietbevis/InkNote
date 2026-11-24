@@ -415,3 +415,54 @@ final class EditorDirtyRectTests: XCTestCase {
         for r in host.rects { XCTAssertFalse(r?.isNull ?? false) }
     }
 }
+
+@MainActor
+final class EditorObservationTests: XCTestCase {
+    private func makeEditor() throws -> NotebookEditor {
+        let lib = LibraryStore(root: tempDir("lib"), moveToTrash: false)
+        let id = try lib.createNotebook(title: "t", style: .lined, size: .a4Portrait, paperColor: .white)
+        return try NotebookEditor(id: id, library: lib)
+    }
+
+    func testZoomAndPageIndexDoNotNotifyEditorObservers() throws {
+        let ed = try makeEditor()
+        var editorChanges = 0, zoomChanges = 0, pageChanges = 0
+        let c1 = ed.objectWillChange.sink { editorChanges += 1 }
+        let c2 = ed.viewport.objectWillChange.sink { zoomChanges += 1 }
+        let c3 = ed.pageCursor.objectWillChange.sink { pageChanges += 1 }
+        ed.zoom = 1.5
+        ed.zoom = 2
+        ed.currentPageIndex = 0
+        XCTAssertEqual(editorChanges, 0)
+        XCTAssertEqual(zoomChanges, 2)
+        XCTAssertEqual(ed.viewport.zoom, 2)
+        XCTAssertEqual(pageChanges, 0)   // cùng giá trị → không phát
+        _ = (c1, c2, c3)
+    }
+
+    func testStrokeCommitDoesNotNotifyEditorButPublishesRevision() throws {
+        let ed = try makeEditor()
+        let pid = ed.notebook.pages[0].id
+        ed.addStroke(Fixtures.line(from: 0, to: 50, y: 10), to: pid)   // lần đầu: canUndo đổi
+        var editorChanges = 0
+        var revisions: [UUID] = []
+        let c1 = ed.objectWillChange.sink { editorChanges += 1 }
+        let c2 = ed.revisionChanges.sink { revisions.append($0) }
+        ed.addStroke(Fixtures.line(from: 0, to: 80, y: 30), to: pid)
+        XCTAssertEqual(editorChanges, 0)
+        XCTAssertEqual(revisions, [pid])
+        // Cấu trúc đổi (thêm trang) thì chrome phải được báo.
+        ed.addPage(after: 0)
+        XCTAssertGreaterThan(editorChanges, 0)
+        _ = (c1, c2)
+    }
+
+    func testTitleChangeNotifiesEditor() throws {
+        let ed = try makeEditor()
+        var changes = 0
+        let c = ed.objectWillChange.sink { changes += 1 }
+        ed.notebook.title = "Mới"
+        XCTAssertGreaterThan(changes, 0)
+        _ = c
+    }
+}

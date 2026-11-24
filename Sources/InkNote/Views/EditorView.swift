@@ -16,7 +16,7 @@ struct EditorView: View {
             EditorTopBar(editor: editor, showSidebar: $showSidebar, onClose: onClose)
             HStack(spacing: 0) {
                 if !board && showSidebar {
-                    PageSidebar(editor: editor)
+                    PageSidebar(editor: editor, cursor: editor.pageCursor)
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
                 canvas
@@ -43,10 +43,10 @@ struct EditorView: View {
             ToolPalette(editor: editor).padding(.top, 12)
         }
         .overlay(alignment: .bottomTrailing) {
-            ZoomPill(editor: editor).padding(16)
+            ZoomPill(editor: editor, viewport: editor.viewport, board: board).padding(16)
         }
         .overlay(alignment: .bottom) {
-            if !board { PagePill(editor: editor).padding(.bottom, 16) }
+            if !board { PagePill(editor: editor, cursor: editor.pageCursor, count: editor.notebook.pages.count).padding(.bottom, 16) }
         }
     }
 }

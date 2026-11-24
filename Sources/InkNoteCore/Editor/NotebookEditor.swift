@@ -12,7 +12,16 @@ public enum CanvasCommand {
 @MainActor
 public final class NotebookEditor: ObservableObject {
     // Dữ liệu
-    @Published public var notebook: Notebook
+    /// Không `@Published`: mỗi nét vẽ sửa `notebook` và sẽ làm cả chrome vẽ lại. Chỉ báo `objectWillChange`
+    /// khi thứ chrome đọc đổi (tiêu đề, danh sách/thứ tự trang); nội dung từng trang báo qua `revisionChanges`.
+    public var notebook: Notebook {
+        willSet {
+            if newValue.title != notebook.title || newValue.pages.count != notebook.pages.count
+                || !newValue.pages.lazy.map(\.id).elementsEqual(notebook.pages.lazy.map(\.id)) {
+                objectWillChange.send()
+            }
+        }
+    }
 
     // Công cụ
     @Published public var tool: Tool = .pen {
@@ -29,8 +38,19 @@ public final class NotebookEditor: ObservableObject {
     @Published public var usePressure = true
 
     // Hiển thị
-    @Published public var currentPageIndex = 0
-    @Published public var zoom: CGFloat = 1
+    /// Trạng thái đổi nhanh nằm ở hai đối tượng nhỏ riêng (xem `ViewportState`, `PageCursor`).
+    public let viewport = ViewportState()
+    public let pageCursor = PageCursor()
+    public var currentPageIndex: Int {
+        get { pageCursor.index }
+        set { if pageCursor.index != newValue { pageCursor.index = newValue } }
+    }
+    public var zoom: CGFloat {
+        get { viewport.zoom }
+        set { if viewport.zoom != newValue { viewport.zoom = newValue } }
+    }
+    /// Phát id trang mỗi khi nội dung trang đổi (kể cả undo/redo) — thumbnail chỉ nghe trang của mình.
+    public let revisionChanges = PassthroughSubject<UUID, Never>()
     @Published public var selection: InkSelection? = nil {
         didSet {
             guard oldValue != selection else { return }
@@ -169,6 +189,7 @@ public final class NotebookEditor: ObservableObject {
     /// `dirty`: vùng thay đổi (nil = cả trang; `.null` = không có gì cần vẽ lại).
     private func pageDidChange(_ id: UUID, dirty: CGRect? = nil) {
         revisions[id, default: 0] += 1
+        revisionChanges.send(id)
         // Host luôn được báo khi nội dung đổi: `.null`/không rõ → cả nội dung trang (nil).
         let d = (dirty?.isNull ?? false) ? nil : dirty
         hosts[id]?.host?.setNeedsRedraw(d)
@@ -177,7 +198,7 @@ public final class NotebookEditor: ObservableObject {
 
     private func structureDidChange() {
         structureVersion += 1
-        for p in notebook.pages { revisions[p.id, default: 0] += 1 }
+        for p in notebook.pages { revisions[p.id, default: 0] += 1; revisionChanges.send(p.id) }
         currentPageIndex = max(0, min(currentPageIndex, notebook.pages.count - 1))
         refreshAll()
         scheduleSave()
@@ -356,6 +377,7 @@ public final class NotebookEditor: ObservableObject {
         notebook.pages[i].strokes = result
         gridCache[pageID] = nil
         revisions[pageID, default: 0] += 1   // nội dung đổi: tile/thumbnail theo revision phải làm mới
+        revisionChanges.send(pageID)
         if gesture?.pageID == pageID {
             let acc = gesture?.dirty ?? .null
             gesture?.changed = true

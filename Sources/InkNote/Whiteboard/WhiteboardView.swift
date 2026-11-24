@@ -119,7 +119,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         if let saved = savedCamera {
             camera = saved
         } else if let page, let b = PageRenderer.contentBounds(of: page) {
-            camera.fit(b, viewSize: bounds.size)
+            camera.fit(b, viewSize: bounds.size, topInset: Theme.paletteInset)
         } else {
             camera = Camera(offset: CGPoint(x: -40, y: -40), zoom: 1)
         }
@@ -193,7 +193,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
 
     private func fitContent() {
         if let page, let b = PageRenderer.contentBounds(of: page) {
-            camera.fit(b, viewSize: bounds.size)
+            camera.fit(b, viewSize: bounds.size, topInset: Theme.paletteInset)
         } else {
             camera = Camera(offset: CGPoint(x: -40, y: -40), zoom: 1)
         }
@@ -665,13 +665,28 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         tv.wantsLayer = true
         tv.layer?.borderWidth = 1.5
         tv.layer?.cornerRadius = 3
-        tv.layer?.borderColor = Theme.NS.accent.cgColor
+        // Nền mờ theo màu giấy để chữ đọc được trên nét mực dày.
+        tv.layer?.backgroundColor = (page?.paperColor.nsColor ?? .white).withAlphaComponent(0.85).cgColor
+        applyTextBorderColor()
         addSubview(tv)
         textView = tv
         window?.makeFirstResponder(tv)
         tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
         needsDisplay = true
     }
+
+    /// `layer.borderColor` là CGColor đã phân giải một lần → phải gán lại khi giao diện sáng/tối đổi.
+    private func applyTextBorderColor() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            textView?.layer?.borderColor = Theme.NS.accent.cgColor
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyTextBorderColor()
+    }
+
 
     func commitTextEditing() {
         persistCamera()   // editor gọi hàm này trước khi đóng/lưu đồng bộ
