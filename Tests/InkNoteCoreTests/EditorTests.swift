@@ -332,3 +332,32 @@ final class EditorSaveTests: XCTestCase {
         XCTAssertTrue(ed.isDirty)
     }
 }
+
+@MainActor
+final class EraseGridTests: XCTestCase {
+    func testEraseGestureDoesNotRebuildGridPerSample() throws {
+        let lib = LibraryStore(root: tempDir("lib"), moveToTrash: false)
+        let id = try lib.createNotebook(title: "t", style: .blank, size: .a4Portrait, paperColor: .white)
+        let ed = try NotebookEditor(id: id, library: lib)
+        let pid = ed.notebook.pages[0].id
+        for i in 0..<400 {
+            ed.addStroke(Fixtures.line(from: 10, to: 60, y: CGFloat(i) * 2 + 5, n: 4), to: pid)
+        }
+        _ = ed.strokeIndices(on: pid, in: CGRect(x: 0, y: 0, width: 600, height: 800))
+        let builds = ed.gridBuildCount
+        ed.eraserMode = .stroke
+        ed.beginGesture(on: pid)
+        for k in 0..<40 {
+            _ = ed.erase(on: pid, samples: [CGPoint(x: 30, y: CGFloat(k) * 4 + 5)], radius: 3)
+            let got = ed.strokeIndices(on: pid, in: CGRect(x: 0, y: 0, width: 100, height: 200))
+            let want = ed.notebook.pages[0].strokes.indices.filter { ed.notebook.pages[0].strokes[$0].bounds.intersects(CGRect(x: 0, y: 0, width: 100, height: 200)) }
+            XCTAssertTrue(Set(want).isSubset(of: Set(got)))
+        }
+        ed.endGesture()
+        XCTAssertEqual(ed.gridBuildCount, builds, "lưới không được dựng lại trong lúc kéo tẩy")
+        XCTAssertLessThan(ed.notebook.pages[0].strokes.count, 400)
+        let after = ed.strokeIndices(on: pid, in: CGRect(x: 0, y: 0, width: 600, height: 800))
+        XCTAssertEqual(after.count, ed.notebook.pages[0].strokes.count)
+        XCTAssertEqual(ed.gridBuildCount, builds + 1)
+    }
+}

@@ -23,7 +23,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
 
     // Nét đang vẽ
     private var liveKind: StrokeKind = .pen
-    private var livePoints: [InkPoint] = []
+    private var live: LiveStrokeBuilder?
     private var liveColor: RGBA = .ink
     private var liveWidth: CGFloat = 2
 
@@ -98,13 +98,13 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
             query = query.union(dirtyRect.offsetBy(dx: -moveOffset.width, dy: -moveOffset.height))
         }
         opts.visibleStrokeIndices = editor.strokeIndices(on: pageID, in: query)
-        opts.scale = max(1, magnification) * (window?.backingScaleFactor ?? 2)
+        opts.scale = magnification * (window?.backingScaleFactor ?? 2)
 
         PageRenderer.drawPage(page, in: ctx, assets: editor.assets, options: opts)
 
         // Nét đang vẽ
-        if case .ink = dragState, !livePoints.isEmpty {
-            let g = StrokeGeometry.make(kind: liveKind, width: liveWidth, points: livePoints)
+        if case .ink = dragState, let live, !live.points.isEmpty {
+            let g = live.geometry
             if liveKind == .highlighter {
                 PageRenderer.beginHighlighterLayer(ctx, clip: dirtyRect)
                 PageRenderer.draw(g, kind: liveKind, color: liveColor, in: ctx)
@@ -269,6 +269,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         switch state {
         case .ink:
             finishInk(event: event)
+            return   // finishInk chỉ vẽ lại vùng của nét
         case .erase:
             editor.endGesture()
             lastErasePoint = nil
@@ -297,33 +298,25 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         liveKind = activeTool == .highlighter ? .highlighter : .pen
         liveColor = liveKind == .pen ? editor.penColor : editor.highlighterColor
         liveWidth = liveKind == .pen ? editor.penWidth : editor.highlighterWidth
-        livePoints = [InkPoint(x: p.x, y: p.y, pressure: pressure(of: event))]
+        let b = LiveStrokeBuilder(kind: liveKind, width: liveWidth)
+        live = b
         dragState = .ink
-        invalidateLive(lastCount: 1)
+        setNeedsDisplay(b.append(InkPoint(x: p.x, y: p.y, pressure: pressure(of: event))))
     }
 
     private func continueInk(at p: CGPoint, event: NSEvent) {
-        guard let last = livePoints.last else { return }
+        guard let live, let last = live.points.last else { return }
         if hypot(p.x - last.x, p.y - last.y) < 0.35 / magnification { return }
         // Làm mượt lực nhấn theo thời gian để độ dày không giật.
         let raw = pressure(of: event)
         let pr = last.pressure + (raw - last.pressure) * 0.35
-        livePoints.append(InkPoint(x: p.x, y: p.y, pressure: pr))
-        invalidateLive(lastCount: 4)
-    }
-
-    private func invalidateLive(lastCount: Int) {
-        let pts = livePoints.suffix(lastCount)
-        guard let f = pts.first else { return }
-        var r = CGRect(x: f.x, y: f.y, width: 0, height: 0)
-        for p in pts { r = r.union(CGRect(x: p.x, y: p.y, width: 0, height: 0)) }
-        let pad = liveWidth * 2 + 4
-        setNeedsDisplay(r.insetBy(dx: -pad, dy: -pad))
+        setNeedsDisplay(live.append(InkPoint(x: p.x, y: p.y, pressure: pr)))
     }
 
     private func finishInk(event: NSEvent) {
-        guard let editor, !livePoints.isEmpty else { livePoints = []; return }
-        var pts = InkMath.smooth(livePoints, radius: 0.8 / magnification)
+        guard let editor, let builder = live, !builder.points.isEmpty else { live = nil; return }
+        let liveBounds = builder.bounds
+        var pts = InkMath.smooth(builder.points, radius: 0.8 / magnification)
         if liveKind == .highlighter,
            event.modifierFlags.contains(.shift) || editor.straightHighlighter {
             if event.modifierFlags.contains(.shift), let f = pts.first, let l = pts.last, pts.count > 1 {
@@ -332,9 +325,11 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
                 pts = straight
             }
         }
-        livePoints = []
+        live = nil
         let stroke = Stroke(kind: liveKind, color: liveColor, width: liveWidth, points: pts)
         editor.addStroke(stroke, to: pageID)
+        // Chỉ vẽ lại vùng của nét vừa chốt (nét sau làm mượt/làm thẳng có thể lệch khỏi nét tạm).
+        setNeedsDisplay(liveBounds.union(stroke.bounds.insetBy(dx: -(liveWidth * 2 + 2), dy: -(liveWidth * 2 + 2))))
     }
 
     // MARK: Eraser

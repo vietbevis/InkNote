@@ -64,6 +64,8 @@ public final class NotebookEditor: ObservableObject {
     private var redoStack: [UndoEntry] = []
     private var hosts: [UUID: WeakHost] = [:]
     private var revisions: [UUID: Int] = [:]
+    /// Số lần dựng lưới không gian (test hook).
+    public private(set) var gridBuildCount = 0
     private var gridCache: [UUID: (grid: SpatialGrid, rev: Int)] = [:]
     private var thumbCache: [UUID: (rev: Int, image: NSImage)] = [:]
     private var gesture: (pageID: UUID, snapshot: Page, changed: Bool)?
@@ -146,9 +148,9 @@ public final class NotebookEditor: ObservableObject {
         if canRedo != !redoStack.isEmpty { canRedo = !redoStack.isEmpty }
     }
 
-    private func pageDidChange(_ id: UUID) {
+    private func pageDidChange(_ id: UUID, dirty: CGRect? = nil) {
         revisions[id, default: 0] += 1
-        refresh(id)
+        hosts[id]?.host?.setNeedsRedraw(dirty)
         scheduleSave()
     }
 
@@ -261,8 +263,14 @@ public final class NotebookEditor: ObservableObject {
         if let c = gridCache[pageID], c.rev == rev, c.grid.count == strokes.count {
             return c.grid.query(rect)
         }
+        // Đang kéo tẩy trên trang này: nét đổi liên tục, không dựng lại lưới mỗi mẫu —
+        // quét tuyến tính hộp bao (rẻ hơn nhiều), lưới dựng lại một lần sau khi kết thúc cử chỉ.
+        if gesture?.pageID == pageID {
+            return strokes.indices.filter { strokes[$0].bounds.intersects(rect) }
+        }
         var g = SpatialGrid()
         g.build(from: strokes)
+        gridBuildCount += 1
         gridCache[pageID] = (g, rev)
         return g.query(rect)
     }
@@ -275,7 +283,7 @@ public final class NotebookEditor: ObservableObject {
         let index = notebook.pages[i].strokes.count
         notebook.pages[i].strokes.append(s)
         pushUndo(.page(PageDiff.appendStroke(s, at: index, pageID: pageID)))
-        pageDidChange(pageID)
+        pageDidChange(pageID, dirty: s.bounds.insetBy(dx: -(s.width * 2 + 2), dy: -(s.width * 2 + 2)))
         // Lấy hẳn bản cache ra khỏi dictionary để append không phải sao chép lưới (CoW).
         if var c = gridCache.removeValue(forKey: pageID), c.rev == before, c.grid.count == index {
             c.grid.append(index: index, bounds: s.bounds)
