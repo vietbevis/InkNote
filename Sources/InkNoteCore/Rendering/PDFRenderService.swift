@@ -27,7 +27,7 @@ public final class PDFRenderService: @unchecked Sendable {
     }
     private final class ImageBox { let image: CGImage; init(_ i: CGImage) { image = i } }
     private struct Flight: Hashable { let key: PDFPageKey; let bucket: CGFloat }
-    private struct Waiter { let id: Int; let completion: @MainActor (CGImage, CGFloat) -> Void }
+    private struct Waiter { let id: Int; let completion: @MainActor (CGImage?, CGFloat) -> Void }
 
     private let cache = NSCache<KeyBox, ImageBox>()
     private let previews = NSCache<KeyBox, ImageBox>()
@@ -82,6 +82,14 @@ public final class PDFRenderService: @unchecked Sendable {
 
     public func request(_ key: PDFPageKey, pageSize: CGSize, assets: AssetStore, density: CGFloat,
                         priority: RenderPriority, completion: @escaping @MainActor (CGImage, CGFloat) -> Void) {
+        requestResult(key, pageSize: pageSize, assets: assets, density: density, priority: priority) { img, s in
+            if let img { completion(img, s) }
+        }
+    }
+
+    /// Như `request` nhưng báo cả khi render thất bại (ảnh nil) — dùng cho nơi phải chờ kết quả (thumbnail).
+    func requestResult(_ key: PDFPageKey, pageSize: CGSize, assets: AssetStore, density: CGFloat,
+                       priority: RenderPriority, completion: @escaping @MainActor (CGImage?, CGFloat) -> Void) {
         let bucket = Self.bucket(forDensity: density, pageSize: pageSize, maxPixels: maxPixels)
         if let hit = cached(key, bucket: bucket) {
             DispatchQueue.main.async { MainActor.assumeIsolated { completion(hit, bucket) } }
@@ -123,7 +131,12 @@ public final class PDFRenderService: @unchecked Sendable {
         let waiters = op.isCancelled ? [] : (flights[flight]?.waiters ?? [])
         if flights[flight]?.op === op { flights[flight] = nil }
         lock.unlock()
-        guard let image else { return }
+        guard let image else {
+            if !waiters.isEmpty {
+                DispatchQueue.main.async { MainActor.assumeIsolated { for w in waiters { w.completion(nil, flight.bucket) } } }
+            }
+            return
+        }
         let box = ImageBox(image)
         let cost = image.bytesPerRow * image.height
         if flight.bucket <= 0.25 { previews.setObject(box, forKey: KeyBox(flight.key, 0.25), cost: cost) }

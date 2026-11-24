@@ -67,7 +67,6 @@ public final class NotebookEditor: ObservableObject {
     /// Số lần dựng lưới không gian (test hook).
     public private(set) var gridBuildCount = 0
     private var gridCache: [UUID: (grid: SpatialGrid, rev: Int)] = [:]
-    private var thumbCache: [UUID: (rev: Int, image: NSImage)] = [:]
     private var gesture: (pageID: UUID, snapshot: Page, changed: Bool)?
     private var saveTask: Task<Void, Never>?
     /// Hàng đợi I/O dùng chung theo thư mục sổ: editor đã đóng và editor mở lại cùng một sổ được ghi nối tiếp nhau.
@@ -615,25 +614,9 @@ public final class NotebookEditor: ObservableObject {
     public func pagePNGData(at index: Int, scale: CGFloat = 3) -> Data? {
         if !isClosed { endAllTextEditing() }
         guard notebook.pages.indices.contains(index),
-              let cg = PageRenderer.renderImage(notebook.pages[index], assets: assets, scale: scale)
+              let cg = PageRenderer.renderImage(notebook.pages[index], assets: assets, scale: scale, fullResolutionImages: true)
         else { return nil }
         return NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])
-    }
-
-    // MARK: - Thumbnails
-
-    public func thumbnail(for page: Page, width: CGFloat = 128) -> NSImage {
-        let rev = revisions[page.id] ?? 0
-        if let c = thumbCache[page.id], c.rev == rev { return c.image }
-        let size = NSSize(width: width, height: width * page.size.height / max(page.size.width, 1))
-        let img: NSImage
-        if let cg = PageRenderer.renderImage(page, assets: assets, scale: width * 2 / max(page.size.width, 1)) {
-            img = NSImage(cgImage: cg, size: size)
-        } else {
-            img = NSImage(size: size)
-        }
-        thumbCache[page.id] = (rev, img)
-        return img
     }
 
     // MARK: - Saving

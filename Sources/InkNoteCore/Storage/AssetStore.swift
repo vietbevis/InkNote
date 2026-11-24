@@ -85,6 +85,24 @@ public final class AssetStore: @unchecked Sendable {
         return (5...8).contains(orientation) ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
     }
 
+    private func fullImage(_ name: String) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(url(for: name) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let size = Self.pixelSize(of: url(for: name)) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(1, Int(max(size.width, size.height).rounded(.up))),
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+    }
+
+    /// Xoá một tệp đính kèm (dùng để dọn khi nhập thất bại).
+    public func remove(_ name: String) {
+        lock.lock(); pdfs[name] = nil; lock.unlock()
+        try? FileManager.default.removeItem(at: url(for: name))
+    }
+
     static func bucket(for maxPixel: CGFloat) -> Int {
         var b = 64
         let target = Int(min(max(maxPixel, 1), 16384).rounded(.up))
@@ -94,7 +112,9 @@ public final class AssetStore: @unchecked Sendable {
 
     /// Ảnh đã thu nhỏ (cạnh dài ≤ luỹ thừa 2 gần nhất không nhỏ hơn `maxPixel`, và không bao giờ phóng to
     /// quá ảnh gốc), có áp dụng hướng EXIF. Cache theo (tên, bucket).
-    public func image(_ name: String, maxPixel: CGFloat) -> CGImage? {
+    /// `maxPixel == nil`: giải mã nguyên độ phân giải gốc (dùng khi xuất), không đưa vào cache.
+    public func image(_ name: String, maxPixel: CGFloat?) -> CGImage? {
+        guard let maxPixel else { return fullImage(name) }
         let bucket = Self.bucket(for: maxPixel)
         let key = "\(name)#\(bucket)" as NSString
         if let hit = imageCache.object(forKey: key) { return hit.image }

@@ -15,6 +15,8 @@ public struct RenderOptions {
     public var clipToPage: Bool = true
     /// false cho view trên main thread: nền PDF chưa có bitmap thì chỉ tô trắng (không render PDF đồng bộ).
     public var allowSynchronousPDF: Bool = true
+    /// true khi xuất: ảnh được giải mã ở độ phân giải gốc (không thu nhỏ theo kích thước hiển thị).
+    public var fullResolutionImages: Bool = false
     /// Vùng tô nền khi `clipToPage == false` (mặc định: khung trang).
     public var backgroundRect: CGRect? = nil
     public init() {}
@@ -37,7 +39,7 @@ public enum PageRenderer {
 
         // Thứ tự lớp: nền → ảnh → dạ quang → chữ → mực
         for el in page.elements where !o.hiddenIDs.contains(el.id) {
-            if case .image = el.content { drawElement(el, frame: frame(of: el, o), in: ctx, assets: assets, clip: o.clip, scale: o.scale) }
+            if case .image = el.content { drawElement(el, frame: frame(of: el, o), in: ctx, assets: assets, clip: o.clip, scale: o.scale, fullResolution: o.fullResolutionImages) }
         }
         drawStrokes(strokes, kind: .highlighter, in: ctx, options: o)
         for el in page.elements where !o.hiddenIDs.contains(el.id) {
@@ -159,18 +161,18 @@ public enum PageRenderer {
         case .image(let asset):
             ctx.setFillColor(CGColor(gray: 1, alpha: 1))
             ctx.fill(rect)
-            if let img = assets?.image(asset, maxPixel: maxPixel(for: page.size, scale: o.scale)) {
+            if let img = assets?.image(asset, maxPixel: o.fullResolutionImages ? nil : maxPixel(for: page.size, scale: o.scale)) {
                 drawImageFlipped(img, in: rect, ctx)
             }
         }
     }
 
     public static func drawElement(_ el: PageElement, frame: CGRect, in ctx: CGContext, assets: AssetStore?,
-                                   clip: CGRect?, scale: CGFloat = 2) {
+                                   clip: CGRect?, scale: CGFloat = 2, fullResolution: Bool = false) {
         if let clip, !frame.insetBy(dx: -2, dy: -2).intersects(clip) { return }
         switch el.content {
         case .image(let asset):
-            if let img = assets?.image(asset, maxPixel: maxPixel(for: frame.size, scale: scale)) {
+            if let img = assets?.image(asset, maxPixel: fullResolution ? nil : maxPixel(for: frame.size, scale: scale)) {
                 drawImageFlipped(img, in: frame, ctx)
             } else {
                 ctx.setFillColor(CGColor(gray: 0.85, alpha: 1))
@@ -265,7 +267,9 @@ public enum PageRenderer {
 
     /// Render một trang (hoặc một vùng `region` của trang) thành bitmap. `region` mặc định = cả trang.
     public static func renderImage(_ page: Page, assets: AssetStore?, scale: CGFloat,
-                                   region: CGRect? = nil, clipToPage: Bool = true) -> CGImage? {
+                                   region: CGRect? = nil, clipToPage: Bool = true,
+                                   fullResolutionImages: Bool = false, allowSynchronousPDF: Bool = true,
+                                   pdfBitmap: CGImage? = nil) -> CGImage? {
         let area = region ?? CGRect(origin: .zero, size: page.size)
         let w = max(1, Int((area.width * scale).rounded()))
         let h = max(1, Int((area.height * scale).rounded()))
@@ -279,6 +283,9 @@ public enum PageRenderer {
         var o = RenderOptions()
         o.scale = scale
         o.clipToPage = clipToPage
+        o.fullResolutionImages = fullResolutionImages
+        o.allowSynchronousPDF = allowSynchronousPDF
+        o.pdfBitmap = pdfBitmap
         o.backgroundRect = area
         if region != nil { o.clip = area }
         drawPage(page, in: ctx, assets: assets, options: o)
@@ -318,6 +325,7 @@ public enum PageRenderer {
         }
         var o = RenderOptions()
         o.scale = 3
+        o.fullResolutionImages = true
         for page in pages {
             var mb = CGRect(origin: .zero, size: page.size)
             let boxData = Data(bytes: &mb, count: MemoryLayout<CGRect>.size)

@@ -55,21 +55,36 @@ public enum DocumentImporter {
 
     /// Bản đồng bộ (dùng trong test và bên trong các tác vụ nền).
     public static func makePagesSync(from url: URL, assets: AssetStore) throws -> [Page] {
+        // Thất bại ở bước nào cũng không để lại tệp mồ côi trong assets/.
+        var added: [String] = []
+        do {
+            return try makePagesTracking(from: url, assets: assets, added: &added)
+        } catch {
+            for name in added { assets.remove(name) }
+            throw error
+        }
+    }
+
+    private static func makePagesTracking(from url: URL, assets: AssetStore, added: inout [String]) throws -> [Page] {
         let ext = url.pathExtension.lowercased()
         let type = UTType(filenameExtension: ext)
 
         if ext == "pdf" || (type?.conforms(to: .pdf) ?? false) {
             let name = try assets.importFile(url)
+            added.append(name)
             return try pdfPages(asset: name, assets: assets)
         }
         if let type, type.conforms(to: .image) {
-            return [try imagePage(url: url, assets: assets)]
+            let page = try imagePage(url: url, assets: assets)
+            if case .image(let asset) = page.background { added.append(asset) }
+            return [page]
         }
 
         let text = try attributedString(from: url)
         guard text.length > 0 else { throw ImportError.empty }
         let data = TextPaginator.pdfData(from: text, pageSize: PageSizePreset.a4Portrait.size)
         let name = try assets.add(data: data, ext: "pdf")
+        added.append(name)
         return try pdfPages(asset: name, assets: assets)
     }
 

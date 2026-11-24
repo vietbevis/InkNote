@@ -41,6 +41,7 @@ struct LibraryView: View {
     @State private var renaming: NotebookMeta?
     @State private var renameText = ""
     @State private var pendingDelete: NotebookMeta?
+    @State private var busyMessage: String?
 
     private var filtered: [NotebookMeta] {
         search.isEmpty ? library.notebooks
@@ -56,6 +57,9 @@ struct LibraryView: View {
             } else {
                 grid
             }
+        }
+        .overlay {
+            if let busyMessage { BusyOverlay(message: busyMessage) }
         }
         .navigationTitle("InkNote")
         .alert("Đổi tên sổ tay", isPresented: Binding(get: { renaming != nil },
@@ -151,7 +155,9 @@ struct LibraryView: View {
         panel.allowsMultipleSelection = false
         panel.message = "Chọn file PDF, Word (.docx/.doc), RTF, TXT/MD hoặc ảnh"
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        busyMessage = "Đang nhập tài liệu…"
         Task {
+            defer { busyMessage = nil }
             do {
                 let id = try await library.createNotebook(fromDocument: url)
                 state.open(id, library: library)
@@ -167,11 +173,13 @@ struct NotebookCard: View {
     let thumbnailURL: URL
     let version: Int
 
+    @State private var thumb: NSImage?
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack {
                 RoundedRectangle(cornerRadius: 10).fill(Color.white)
-                if let img = NSImage(contentsOf: thumbnailURL) {
+                if let img = thumb {
                     Image(nsImage: img)
                         .resizable()
                         .scaledToFit()
@@ -185,7 +193,12 @@ struct NotebookCard: View {
             }
             .frame(height: 230)
             .shadow(color: .black.opacity(0.15), radius: 6, y: 3)
-            .id(version)
+            .task(id: "\(meta.id)-\(version)") {
+                // Đọc thumb.png ngoài main thread, không đọc đĩa trong body.
+                let url = thumbnailURL
+                let img = await Task.detached(priority: .utility) { NSImage(contentsOf: url) }.value
+                if !Task.isCancelled { thumb = img }
+            }
 
             Text(meta.title)
                 .font(.headline)

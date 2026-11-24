@@ -22,6 +22,9 @@ struct EditorView: View {
             Divider()
             StatusBar(editor: editor)
         }
+        .overlay {
+            if let message = editor.busyMessage { BusyOverlay(message: message) }
+        }
         .navigationTitle(editor.notebook.title)
         .alert("Có lỗi", isPresented: Binding(get: { editor.errorMessage != nil },
                                               set: { if !$0 { editor.errorMessage = nil } })) {
@@ -342,10 +345,11 @@ struct PageThumb: View {
     let index: Int
     let selected: Bool
 
+    @State private var image: CGImage?
+
     var body: some View {
         VStack(spacing: 4) {
-            Image(nsImage: editor.thumbnail(for: page))
-                .resizable()
+            thumbnail
                 .aspectRatio(page.size, contentMode: .fit)
                 .frame(width: 124)
                 .overlay(
@@ -359,6 +363,20 @@ struct PageThumb: View {
                 .foregroundStyle(selected ? Color.accentColor : Color.secondary)
         }
         .contentShape(Rectangle())
+        // Render nền, không bao giờ trong body; id đổi khi nội dung trang đổi (revision) → tải lại.
+        .task(id: "\(page.id)-\(editor.revision(of: page.id))") {
+            let rev = editor.revision(of: page.id)
+            let img = await ThumbnailService.shared.thumbnail(for: page, revision: rev, assets: editor.assets, width: 124)
+            if !Task.isCancelled, let img { image = img }
+        }
+    }
+
+    @ViewBuilder private var thumbnail: some View {
+        if let image {
+            Image(decorative: image, scale: 2).resizable()
+        } else {
+            Rectangle().fill(Color.white)   // placeholder
+        }
     }
 }
 
