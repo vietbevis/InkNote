@@ -48,7 +48,7 @@ public final class ThumbnailService: @unchecked Sendable {
         if case .pdf(let asset, let index) = page.background {
             let key = PDFPageKey(folder: assets.folder, asset: asset, index: index)
             bitmap = await withCheckedContinuation { cont in
-                pdf.requestResult(key, pageSize: page.size, assets: assets, density: scale, priority: .thumbnail) { img, _ in
+                pdf.request(key, pageSize: page.size, assets: assets, density: scale, priority: .thumbnail) { img, _ in
                     cont.resume(returning: img)
                 }
             }

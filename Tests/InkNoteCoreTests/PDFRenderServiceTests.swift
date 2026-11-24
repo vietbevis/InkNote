@@ -12,7 +12,7 @@ final class PDFRenderServiceTests: XCTestCase {
     private func render(_ svc: PDFRenderService, _ key: PDFPageKey, _ assets: AssetStore, density: CGFloat) async -> (CGImage, CGFloat) {
         await withCheckedContinuation { cont in
             svc.request(key, pageSize: CGSize(width: 595, height: 842), assets: assets, density: density, priority: .visible) { img, s in
-                cont.resume(returning: (img, s))
+                cont.resume(returning: (img!, s))
             }
         }
     }
@@ -80,4 +80,100 @@ final class PDFRenderServiceLookupTests: XCTestCase {
         XCTAssertEqual(svc.bestAvailable(key, density: 0.5)?.scale, 0.5)
         XCTAssertEqual(svc.bestAvailable(key)?.scale, 2)
     }
+}
+
+final class PDFRenderCancellationTests: XCTestCase {
+    private let size = CGSize(width: 595, height: 842)
+
+    /// Chặn queue render (1 luồng) để huỷ diễn ra trước khi chạy — kết quả xác định.
+    private func blocked() -> (PDFRenderService, DispatchSemaphore) {
+        let svc = PDFRenderService(concurrency: 1)
+        let gate = DispatchSemaphore(value: 0)
+        svc.queue.addOperation { gate.wait() }
+        return (svc, gate)
+    }
+
+    private func pdfAssets() throws -> (AssetStore, PDFPageKey) {
+        let dir = tempDir()
+        let assets = AssetStore(notebookFolder: dir)
+        let name = try assets.add(data: Fixtures.pdf(pages: 1, size: size), ext: "pdf")
+        return (assets, PDFPageKey(folder: dir, asset: name, index: 0))
+    }
+
+    func testCancellingOneWaiterKeepsTheOther() async throws {
+        let (assets, key) = try pdfAssets()
+        let (svc, gate) = blocked()
+        async let visible: CGImage? = withCheckedContinuation { c in
+            self.token = svc.request(key, pageSize: size, assets: assets, density: 1, priority: .visible) { i, _ in c.resume(returning: i) }
+        }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        async let thumb: CGImage? = withCheckedContinuation { c in
+            _ = svc.request(key, pageSize: size, assets: assets, density: 1, priority: .thumbnail) { i, _ in c.resume(returning: i) }
+        }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        svc.cancel(token!)
+        gate.signal()
+        let (v, t) = await (visible, thumb)
+        XCTAssertNil(v, "waiter đã huỷ nhận nil")
+        XCTAssertNotNil(t, "waiter khác vẫn nhận ảnh")
+        XCTAssertEqual(svc.renderCount, 1)
+    }
+    private var token: RenderToken?
+
+    func testCancellingLastWaiterCancelsOperationAndClearsFlight() async throws {
+        let (assets, key) = try pdfAssets()
+        let (svc, gate) = blocked()
+        var tok: RenderToken?
+        let nilResult: CGImage?? = await withCheckedContinuation { c in
+            tok = svc.request(key, pageSize: size, assets: assets, density: 1, priority: .visible) { i, _ in c.resume(returning: .some(i)) }
+            svc.cancel(tok!)
+        }
+        XCTAssertNil(nilResult!)
+        gate.signal()
+        svc.queue.waitUntilAllOperationsAreFinished()
+        XCTAssertEqual(svc.renderCount, 0, "op đã bị huỷ, không render")
+        // flight được dọn: yêu cầu mới vẫn render được
+        let img: CGImage? = await withCheckedContinuation { c in
+            _ = svc.request(key, pageSize: size, assets: assets, density: 1, priority: .visible) { i, _ in c.resume(returning: i) }
+        }
+        XCTAssertNotNil(img)
+    }
+
+    func testCompletionRunsExactlyOnceOnCancel() async throws {
+        let (assets, key) = try pdfAssets()
+        let (svc, gate) = blocked()
+        let counter = Counter()
+        let tok = svc.request(key, pageSize: size, assets: assets, density: 1, priority: .visible) { _, _ in counter.inc() }
+        svc.cancel(tok)
+        svc.cancel(tok)
+        gate.signal()
+        svc.queue.waitUntilAllOperationsAreFinished()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(counter.value, 1)
+    }
+
+    func testUnreadablePDFCompletesEveryWaiterWithNil() async throws {
+        let dir = tempDir()
+        let assets = AssetStore(notebookFolder: dir)
+        let name = try assets.add(data: Data("không phải pdf".utf8), ext: "pdf")
+        let key = PDFPageKey(folder: dir, asset: name, index: 0)
+        let (svc, gate) = blocked()
+        let counter = Counter()
+        let exp = expectation(description: "all")
+        exp.expectedFulfillmentCount = 3
+        for p in [RenderPriority.visible, .thumbnail, .prefetch] {
+            _ = svc.request(key, pageSize: size, assets: assets, density: 1, priority: p) { i, _ in
+                if i == nil { counter.inc() }; exp.fulfill()
+            }
+        }
+        gate.signal()
+        await fulfillment(of: [exp], timeout: 5)
+        XCTAssertEqual(counter.value, 3)
+    }
+}
+
+final class Counter: @unchecked Sendable {
+    private let l = NSLock(); private var n = 0
+    func inc() { l.lock(); n += 1; l.unlock() }
+    var value: Int { l.lock(); defer { l.unlock() }; return n }
 }

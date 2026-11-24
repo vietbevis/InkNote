@@ -18,6 +18,10 @@ final class CenteringClipView: NSClipView {
 /// View chứa tất cả các trang, xếp dọc, vẽ bóng đổ dưới mỗi trang.
 final class PagesContainerView: NSView {
     var pageFrames: [CGRect] = []
+    /// Khoá PDF của từng trang (nil nếu nền không phải PDF) và các trang đang có view sống.
+    var pdfKeys: [PDFPageKey?] = []
+    var liveIndices: Set<Int> = []
+    private var requestedPreviews: Set<PDFPageKey> = []
     override var isFlipped: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -30,7 +34,30 @@ final class PagesContainerView: NSView {
             ctx.fill(f)
             ctx.restoreGState()
         }
+        drawPlaceholders(in: ctx, dirtyRect: dirtyRect)
     }
+
+    /// Trang không có view (vượt giới hạn view sống khi thu nhỏ): vẽ bitmap xem trước đã cache, không render đồng bộ.
+    private func drawPlaceholders(in ctx: CGContext, dirtyRect: NSRect) {
+        for (i, f) in pageFrames.enumerated() where !liveIndices.contains(i) && f.intersects(dirtyRect) {
+            guard pdfKeys.indices.contains(i), let key = pdfKeys[i] else { continue }
+            if let best = PDFRenderService.shared.bestAvailable(key) {
+                ctx.saveGState()
+                ctx.translateBy(x: f.minX, y: f.minY)
+                PageRenderer.drawImageFlipped(best.image, in: CGRect(origin: .zero, size: f.size), ctx)
+                ctx.restoreGState()
+            } else if !requestedPreviews.contains(key), let size = pdfSizes[key], let assets {
+                requestedPreviews.insert(key)
+                PDFRenderService.shared.request(key, pageSize: size, assets: assets,
+                                                density: 0.25, priority: .prefetch) { [weak self] _, _ in
+                    self?.requestedPreviews.remove(key)
+                    self?.needsDisplay = true
+                }
+            }
+        }
+    }
+    var pdfSizes: [PDFPageKey: CGSize] = [:]
+    var assets: AssetStore?
 }
 
 struct NotebookCanvas: NSViewRepresentable {
@@ -74,6 +101,8 @@ final class CanvasCoordinator: NSObject {
     private var pageViews: [UUID: PageCanvasView] = [:]
     private var pool: [PageCanvasView] = []
     private static let poolLimit = 6
+    /// Số view trang sống tối đa (khi thu nhỏ nhiều); trang thừa vẽ từ ảnh xem trước của container.
+    private static let maxLiveViews = 16
     private var layout = PageLayout(sizes: [])
     private var order: [UUID] = []
     private var indexByID: [UUID: Int] = [:]
@@ -101,7 +130,7 @@ final class CanvasCoordinator: NSObject {
     func detach() {
         NotificationCenter.default.removeObserver(self)
         cancellable = nil
-        for (id, v) in pageViews { editor.unregister(pageID: id); v.removeFromSuperview() }
+        for (id, v) in pageViews { editor.unregister(pageID: id); v.recycleForPool(); v.removeFromSuperview() }
         pageViews.removeAll()
         pool.removeAll()
     }
@@ -123,6 +152,13 @@ final class CanvasCoordinator: NSObject {
         for (id, v) in pageViews where indexByID[id] == nil { recycle(v, id: id) }
         for (id, v) in pageViews { if let i = indexByID[id] { v.frame = layout.frames[i]; v.needsDisplay = true } }
         container.pageFrames = layout.frames
+        container.assets = editor.assets
+        container.pdfKeys = pages.map { p in
+            if case .pdf(let a, let i) = p.background { return PDFPageKey(folder: editor.assets.folder, asset: a, index: i) }
+            return nil
+        }
+        container.pdfSizes = [:]
+        for (i, k) in container.pdfKeys.enumerated() { if let k { container.pdfSizes[k] = pages[i].size } }
         container.setFrameSize(layout.documentSize)
         container.needsDisplay = true
         updateVisibleViews()
@@ -145,13 +181,16 @@ final class CanvasCoordinator: NSObject {
         let range = layout.indices(intersecting: expanded)
         var busy = Set<Int>()
         for (id, v) in pageViews where v.isBusy { if let i = indexByID[id] { busy.insert(i) } }
-        let keep = layout.viewsToKeep(visible: range, busy: busy)
+        let focus = layout.pageIndex(atY: visible.midY)
+        let current = Set(pageViews.keys.compactMap { indexByID[$0] })
+        let plan = ViewRecyclingPolicy.plan(visible: range, busy: busy, current: current,
+                                            focus: focus, maxLive: Self.maxLiveViews)
 
         for (id, v) in pageViews {
-            if let i = indexByID[id], keep.contains(i) { continue }
+            if let i = indexByID[id], plan.keep.contains(i) { continue }
             recycle(v, id: id)
         }
-        for i in keep.sorted() {
+        for i in plan.create {
             let id = order[i]
             guard pageViews[id] == nil else { continue }
             let v: PageCanvasView
@@ -166,13 +205,15 @@ final class CanvasCoordinator: NSObject {
             pageViews[id] = v
             editor.register(v)
         }
+        let live = Set(pageViews.keys.compactMap { indexByID[$0] })
+        if live != container.liveIndices { container.liveIndices = live; container.needsDisplay = true }
     }
 
     private func recycle(_ v: PageCanvasView, id: UUID) {
         editor.unregister(pageID: id)
         pageViews[id] = nil
         v.removeFromSuperview()
-        v.prepareForReuse(pageID: v.pageID)   // huỷ yêu cầu render và xoá trạng thái tạm
+        v.recycleForPool()   // huỷ token render của view và xoá trạng thái tạm
         if pool.count < Self.poolLimit { pool.append(v) }
     }
 

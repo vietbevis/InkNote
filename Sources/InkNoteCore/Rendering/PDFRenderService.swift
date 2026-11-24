@@ -12,6 +12,13 @@ public struct PDFPageKey: Hashable, Sendable {
 
 public enum RenderPriority: Sendable { case visible, prefetch, thumbnail }
 
+/// Thẻ huỷ của MỘT yêu cầu. `cancel(token)` chỉ bỏ waiter này.
+public struct RenderToken: Hashable, Sendable {
+    fileprivate let id: Int
+    fileprivate let key: PDFPageKey?
+    fileprivate let bucket: CGFloat
+}
+
 /// Rasteriser PDF bất đồng bộ: bucket theo luỹ thừa 2 của mật độ điểm ảnh, cache theo dung lượng,
 /// gộp các yêu cầu trùng, ảnh xem trước nhỏ (bucket 0.25) luôn sẵn để làm placeholder.
 /// Luồng chính KHÔNG được gọi `AssetStore.withPDF`; chỉ các queue render ở đây gọi.
@@ -26,25 +33,27 @@ public final class PDFRenderService: @unchecked Sendable {
         override func isEqual(_ o: Any?) -> Bool { (o as? KeyBox).map { $0.key == key && $0.bucket == bucket } ?? false }
     }
     private final class ImageBox { let image: CGImage; init(_ i: CGImage) { image = i } }
-    private struct Flight: Hashable { let key: PDFPageKey; let bucket: CGFloat }
-    private struct Waiter { let id: Int; let completion: @MainActor (CGImage?, CGFloat) -> Void }
+    fileprivate struct Flight: Hashable { let key: PDFPageKey; let bucket: CGFloat }
+    fileprivate struct Waiter { let id: Int; let completion: @MainActor (CGImage?, CGFloat) -> Void }
 
     private let cache = NSCache<KeyBox, ImageBox>()
     private let previews = NSCache<KeyBox, ImageBox>()
-    private let queue: OperationQueue
+    let queue: OperationQueue
     private let maxPixels: Int
     private let lock = NSLock()
     private var flights: [Flight: (op: Operation, waiters: [Waiter])] = [:]
     private var rendered = 0
     private var nextWaiter = 0
+    /// Waiter của yêu cầu trúng cache (giao ở lượt main kế tiếp, vẫn huỷ được).
+    private var hitWaiters: [Int: Waiter] = [:]
 
-    public init(cacheBytes: Int = 384 << 20, maxPixels: Int = 16_000_000) {
+    public init(cacheBytes: Int = 384 << 20, maxPixels: Int = 16_000_000, concurrency: Int = 3) {
         self.maxPixels = maxPixels
         cache.totalCostLimit = cacheBytes
         previews.totalCostLimit = 48 << 20
         queue = OperationQueue()
         queue.name = "inknote.pdf-render"
-        queue.maxConcurrentOperationCount = 3
+        queue.maxConcurrentOperationCount = concurrency
     }
 
     /// Số lần thực sự render (dùng cho test).
@@ -80,31 +89,33 @@ public final class PDFRenderService: @unchecked Sendable {
         (bucket <= 0.25 ? previews : cache).object(forKey: KeyBox(key, bucket))?.image
     }
 
+    /// Mỗi `completion` chạy đúng một lần trên main: ảnh khi thành công, `nil` khi huỷ hoặc render thất bại.
+    @discardableResult
     public func request(_ key: PDFPageKey, pageSize: CGSize, assets: AssetStore, density: CGFloat,
-                        priority: RenderPriority, completion: @escaping @MainActor (CGImage, CGFloat) -> Void) {
-        requestResult(key, pageSize: pageSize, assets: assets, density: density, priority: priority) { img, s in
-            if let img { completion(img, s) }
-        }
-    }
-
-    /// Như `request` nhưng báo cả khi render thất bại (ảnh nil) — dùng cho nơi phải chờ kết quả (thumbnail).
-    func requestResult(_ key: PDFPageKey, pageSize: CGSize, assets: AssetStore, density: CGFloat,
-                       priority: RenderPriority, completion: @escaping @MainActor (CGImage?, CGFloat) -> Void) {
+                        priority: RenderPriority, completion: @escaping @MainActor (CGImage?, CGFloat) -> Void) -> RenderToken {
         let bucket = Self.bucket(forDensity: density, pageSize: pageSize, maxPixels: maxPixels)
-        if let hit = cached(key, bucket: bucket) {
-            DispatchQueue.main.async { MainActor.assumeIsolated { completion(hit, bucket) } }
-            return
-        }
         let flight = Flight(key: key, bucket: bucket)
+        let hit = cached(key, bucket: bucket)
         lock.lock()
         nextWaiter += 1
         let waiter = Waiter(id: nextWaiter, completion: completion)
+        let token = RenderToken(id: waiter.id, key: hit == nil ? key : nil, bucket: bucket)
+        if let hit {
+            hitWaiters[waiter.id] = waiter
+            lock.unlock()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.lock.lock(); let w = self.hitWaiters.removeValue(forKey: waiter.id); self.lock.unlock()
+                if let w { MainActor.assumeIsolated { w.completion(hit, bucket) } }
+            }
+            return token
+        }
         if var f = flights[flight] {
             f.waiters.append(waiter)
             if priority == .visible { f.op.queuePriority = .high }
             flights[flight] = f
             lock.unlock()
-            return
+            return token
         }
         let op = BlockOperation()
         op.addExecutionBlock { [weak self, unowned op] in
@@ -119,6 +130,7 @@ public final class PDFRenderService: @unchecked Sendable {
         flights[flight] = (op, [waiter])
         lock.unlock()
         queue.addOperation(op)
+        return token
     }
 
     private func run(_ flight: Flight, pageSize: CGSize, assets: AssetStore, op: Operation) {
@@ -128,30 +140,39 @@ public final class PDFRenderService: @unchecked Sendable {
         } ?? nil
         lock.lock()
         if image != nil { rendered += 1 }
-        let waiters = op.isCancelled ? [] : (flights[flight]?.waiters ?? [])
-        if flights[flight]?.op === op { flights[flight] = nil }
+        // Chỉ nhận các waiter còn lại của đúng flight này (waiter đã huỷ đã được báo nil ở `cancel`).
+        var waiters: [Waiter] = []
+        if flights[flight]?.op === op { waiters = flights[flight]!.waiters; flights[flight] = nil }
         lock.unlock()
-        guard let image else {
-            if !waiters.isEmpty {
-                DispatchQueue.main.async { MainActor.assumeIsolated { for w in waiters { w.completion(nil, flight.bucket) } } }
-            }
-            return
+        if let image {
+            let box = ImageBox(image)
+            let cost = image.bytesPerRow * image.height
+            if flight.bucket <= 0.25 { previews.setObject(box, forKey: KeyBox(flight.key, 0.25), cost: cost) }
+            else { cache.setObject(box, forKey: KeyBox(flight.key, flight.bucket), cost: cost) }
         }
-        let box = ImageBox(image)
-        let cost = image.bytesPerRow * image.height
-        if flight.bucket <= 0.25 { previews.setObject(box, forKey: KeyBox(flight.key, 0.25), cost: cost) }
-        else { cache.setObject(box, forKey: KeyBox(flight.key, flight.bucket), cost: cost) }
         guard !waiters.isEmpty else { return }
         DispatchQueue.main.async {
             MainActor.assumeIsolated { for w in waiters { w.completion(image, flight.bucket) } }
         }
     }
 
-    /// Huỷ các yêu cầu chưa chạy của trang này (trang đã ra khỏi vùng nhìn).
-    public func cancel(_ key: PDFPageKey) {
+    /// Huỷ đúng yêu cầu của `token`: waiter nhận nil; chỉ khi không còn waiter nào thì mới huỷ thao tác render.
+    public func cancel(_ token: RenderToken) {
         lock.lock()
-        let mine = flights.filter { $0.key.key == key }
-        for (f, v) in mine { v.op.cancel(); flights[f] = nil }
+        var dropped: Waiter?
+        if let w = hitWaiters.removeValue(forKey: token.id) {
+            dropped = w
+        } else if let key = token.key {
+            let flight = Flight(key: key, bucket: token.bucket)
+            if var f = flights[flight], let i = f.waiters.firstIndex(where: { $0.id == token.id }) {
+                dropped = f.waiters.remove(at: i)
+                if f.waiters.isEmpty { f.op.cancel(); flights[flight] = nil } else { flights[flight] = f }
+            }
+        }
         lock.unlock()
+        if let dropped {
+            let bucket = token.bucket
+            DispatchQueue.main.async { MainActor.assumeIsolated { dropped.completion(nil, bucket) } }
+        }
     }
 }

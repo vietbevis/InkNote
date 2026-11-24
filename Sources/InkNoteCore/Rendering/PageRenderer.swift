@@ -15,6 +15,8 @@ public struct RenderOptions {
     public var clipToPage: Bool = true
     /// false cho view trên main thread: nền PDF chưa có bitmap thì chỉ tô trắng (không render PDF đồng bộ).
     public var allowSynchronousPDF: Bool = true
+    /// false cho view trên main thread: nền ảnh chỉ lấy từ cache (chưa có → màu giấy), không giải mã đồng bộ.
+    public var allowSynchronousImages: Bool = true
     /// true khi xuất: ảnh được giải mã ở độ phân giải gốc (không thu nhỏ theo kích thước hiển thị).
     public var fullResolutionImages: Bool = false
     /// Vùng tô nền khi `clipToPage == false` (mặc định: khung trang).
@@ -138,7 +140,7 @@ public enum PageRenderer {
         ctx.restoreGState()
     }
 
-    static func maxPixel(for size: CGSize, scale: CGFloat) -> CGFloat {
+    public static func maxPixel(for size: CGSize, scale: CGFloat) -> CGFloat {
         ceil(max(size.width, size.height) * max(scale, 0.1))
     }
 
@@ -161,8 +163,15 @@ public enum PageRenderer {
         case .image(let asset):
             ctx.setFillColor(CGColor(gray: 1, alpha: 1))
             ctx.fill(rect)
-            if let img = assets?.image(asset, maxPixel: o.fullResolutionImages ? nil : maxPixel(for: page.size, scale: o.scale)) {
+            let mp = maxPixel(for: page.size, scale: o.scale)
+            let img = o.allowSynchronousImages || o.fullResolutionImages
+                ? assets?.image(asset, maxPixel: o.fullResolutionImages ? nil : mp)
+                : assets?.cachedImage(asset, maxPixel: mp)?.image
+            if let img {
                 drawImageFlipped(img, in: rect, ctx)
+            } else if !o.allowSynchronousImages {
+                ctx.setFillColor(page.paperColor.cgColor)   // placeholder đến khi giải mã xong
+                ctx.fill(rect)
             }
         }
     }

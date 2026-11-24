@@ -54,3 +54,15 @@ final class ThumbnailServiceTests: XCTestCase {
         XCTAssertEqual(img?.width, 200)
     }
 }
+
+final class ThumbnailNeverHangsTests: XCTestCase {
+    func testUnreadablePDFThumbnailCompletes() async throws {
+        let dir = tempDir()
+        let assets = AssetStore(notebookFolder: dir)
+        let name = try assets.add(data: Data("hỏng".utf8), ext: "pdf")
+        let p = Page(size: CGSize(width: 300, height: 400), background: .pdf(asset: name, index: 0))
+        let svc = ThumbnailService(pdf: PDFRenderService())
+        let img = await svc.thumbnail(for: p, revision: 0, assets: assets, width: 100)
+        XCTAssertNotNil(img, "vẫn trả thumbnail (nền trắng) thay vì treo")
+    }
+}

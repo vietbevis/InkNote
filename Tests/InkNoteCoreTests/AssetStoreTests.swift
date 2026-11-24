@@ -99,3 +99,16 @@ final class AssetStoreTests: XCTestCase {
         XCTAssertLessThanOrEqual(max(cached.width, cached.height), 256)
     }
 }
+
+final class AssetStoreAsyncImageTests: XCTestCase {
+    func testCachedImageMissThenAsyncDecodeThenHit() async throws {
+        let dir = tempDir()
+        let assets = AssetStore(notebookFolder: dir)
+        let name = try assets.add(data: Fixtures.png(width: 400, height: 300), ext: "png")
+        XCTAssertNil(assets.cachedImage(name, maxPixel: 256))
+        await withCheckedContinuation { c in assets.decodeImageAsync(name, maxPixel: 256) { c.resume() } }
+        XCTAssertEqual(assets.cachedImage(name, maxPixel: 256)?.exact, true)
+        XCTAssertNotNil(assets.cachedImage(name, maxPixel: 1024), "rơi về bucket khác khi chưa có bucket đúng")
+        XCTAssertEqual(assets.cachedImage(name, maxPixel: 1024)?.exact, false)
+    }
+}

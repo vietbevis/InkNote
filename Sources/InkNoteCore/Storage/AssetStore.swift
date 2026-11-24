@@ -134,4 +134,25 @@ public final class AssetStore: @unchecked Sendable {
         imageCache.setObject(CGImageBox(img), forKey: key, cost: img.bytesPerRow * img.height)
         return img
     }
+
+    /// Chỉ tra cache (không giải mã): bucket đúng nếu có, không thì bucket gần nhất đang có (cao rồi thấp).
+    public func cachedImage(_ name: String, maxPixel: CGFloat) -> (image: CGImage, exact: Bool)? {
+        let want = Self.bucket(for: maxPixel)
+        var sizes: [Int] = []
+        var b = 64
+        while b <= 16384 { sizes.append(b); b <<= 1 }
+        let ordered = sizes.filter { $0 >= want } + sizes.filter { $0 < want }.reversed()
+        for s in ordered {
+            if let hit = imageCache.object(forKey: "\(name)#\(s)" as NSString) { return (hit.image, s == want) }
+        }
+        return nil
+    }
+
+    /// Giải mã ảnh trên queue nền (cùng đường ImageIO + cache như `image`), rồi gọi `completion` trên main.
+    public func decodeImageAsync(_ name: String, maxPixel: CGFloat, completion: @escaping @MainActor () -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            _ = image(name, maxPixel: maxPixel)
+            DispatchQueue.main.async { MainActor.assumeIsolated { completion() } }
+        }
+    }
 }
