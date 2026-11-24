@@ -122,7 +122,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         let lassoPoints = interaction.lassoPath
         if lassoPoints.count > 1 {
             ctx.saveGState()
-            ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
+            ctx.setStrokeColor(Theme.NS.accent.cgColor)
             ctx.setLineWidth(1.2 / magnification)
             ctx.setLineDash(phase: 0, lengths: [4 / magnification, 3 / magnification])
             ctx.addLines(between: lassoPoints)
@@ -146,7 +146,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     private func drawSelection(in ctx: CGContext) {
         guard let b = interaction.selectionDisplayBounds() else { return }
         ctx.saveGState()
-        ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
+        ctx.setStrokeColor(Theme.NS.accent.cgColor)
         ctx.setLineWidth(1 / magnification)
         ctx.setLineDash(phase: 0, lengths: [5 / magnification, 3 / magnification])
         ctx.stroke(b)
@@ -459,9 +459,9 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         tv.font = TextMetrics.font(editingContent)
         tv.textColor = editingContent.color.nsColor
         tv.typingAttributes = TextMetrics.attributes(editingContent)
-        tv.insertionPointColor = .black
-        tv.drawsBackground = true
-        tv.backgroundColor = NSColor(calibratedWhite: 1, alpha: 0.92)
+        tv.insertionPointColor = Theme.NS.accent
+        tv.drawsBackground = false   // chỉ viền accent, không nền xám
+        tv.backgroundColor = .clear
         tv.textContainerInset = .zero
         tv.textContainer?.lineFragmentPadding = 0
         tv.textContainer?.widthTracksTextView = true
@@ -472,8 +472,9 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         tv.string = editingContent.string
         tv.delegate = self
         tv.wantsLayer = true
-        tv.layer?.borderWidth = 1
-        tv.layer?.borderColor = NSColor.controlAccentColor.cgColor
+        tv.layer?.borderWidth = 1.5
+        tv.layer?.cornerRadius = 3
+        tv.layer?.borderColor = Theme.NS.accent.cgColor
 
         addSubview(tv)
         textView = tv

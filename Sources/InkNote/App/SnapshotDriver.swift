@@ -47,6 +47,15 @@ enum SnapshotDriver {
                 state.open(nb.id, library: library)
                 try? await Task.sleep(for: .seconds(3))
                 capture("notebook.png", dir: dir)
+                // Thanh tuỳ chọn của từng công cụ (chỉ phần trên cùng là đáng xem).
+                if let e = state.editor {
+                    for t in [Tool.highlighter, .eraser, .lasso, .text, .hand] {
+                        e.tool = t
+                        try? await Task.sleep(for: .seconds(0.5))
+                        capture("tool-\(t.rawValue).png", dir: dir)
+                    }
+                    e.tool = .pen
+                }
             }
             if let wb = library.notebooks.first(where: { $0.kind == .whiteboard }) {
                 state.open(wb.id, library: library)

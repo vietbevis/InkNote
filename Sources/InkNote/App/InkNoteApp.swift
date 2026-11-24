@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import InkNoteCore
 import SwiftUI
 
@@ -22,6 +23,9 @@ final class AppState: ObservableObject {
     @Published var errorMessage: String? = nil
     /// Thông báo khi thư viện đang nhập tài liệu thành sổ mới (nil = rảnh).
     @Published var libraryBusyMessage: String? = nil
+    /// Editor đang nhập/xuất (gương của `editor.busyMessage`, để menu lệnh tự cập nhật).
+    @Published private(set) var editorBusy = false
+    private var busyCancellable: AnyCancellable?
     private var terminateObserver: NSObjectProtocol?
 
     init() {
@@ -39,7 +43,10 @@ final class AppState: ObservableObject {
         // Mọi đường mở sổ (thư viện, nhập tài liệu xong…) đều đóng editor đang mở trước: kết thúc nhập chữ + lưu đồng bộ.
         if editor != nil { closeEditor(library: library) }
         do {
-            editor = try NotebookEditor(id: id, library: library)
+            let e = try NotebookEditor(id: id, library: library)
+            editor = e
+            busyCancellable = e.$busyMessage.map { $0 != nil }.removeDuplicates()
+                .sink { [weak self] in self?.editorBusy = $0 }
         } catch {
             errorMessage = "Không mở được sổ tay: \(error.localizedDescription)"
         }
@@ -74,9 +81,14 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Đang có tác vụ nhập/xuất chạy nền → khoá các lệnh nhập/xuất/trang (M4).
+    var isBusy: Bool { editorBusy || libraryBusyMessage != nil }
+
     func closeEditor(library: LibraryStore) {
         guard let e = editor else { return }
         e.close()
+        busyCancellable = nil
+        editorBusy = false
         editor = nil
         library.reload()
     }
@@ -135,9 +147,12 @@ struct InkNoteCommands: Commands {
                 state.showNewNotebookSheet = true
             }
             .keyboardShortcut("n")
+            .disabled(state.isBusy)
             Button("Bảng trắng mới") { state.newWhiteboard(library: library) }
                 .keyboardShortcut("n", modifiers: [.command, .option])
+                .disabled(state.isBusy)
         }
+        // (M4) Trong lúc nhập/xuất chạy nền: khoá tạo mới, nhập/xuất, lệnh trang và việc rời trình soạn.
 
         CommandGroup(replacing: .undoRedo) {
             Button("Hoàn tác") { performUndo(redo: false) }
@@ -157,21 +172,27 @@ struct InkNoteCommands: Commands {
                     if let e = state.editor { e.deletePage(at: e.currentPageIndex) }
                 }
             }
-            .disabled(state.editor?.notebook.isWhiteboard ?? true)
+            .disabled((state.editor?.notebook.isWhiteboard ?? true) || state.isBusy)
             Divider()
             Button("Chèn ảnh…") { state.editor?.insertImagesWithPanel() }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
+                .disabled(state.editor == nil || state.isBusy)
             Button("Nhập PDF / Word / tài liệu…") {
                 if let e = state.editor { e.importDocumentsWithPanel() } else { state.importAsNotebook(library: library) }
             }
-                .keyboardShortcut("o", modifiers: [.command, .shift])
+            .keyboardShortcut("o", modifiers: [.command, .shift])
+            .disabled(state.isBusy)
             Divider()
-            Button("Xuất PDF…") { state.editor?.exportPDFWithPanel() }
-                .keyboardShortcut("e")
-            Button("Xuất trang hiện tại thành PNG…") { state.editor?.exportCurrentPagePNG() }
+            Group {
+                Button("Xuất PDF…") { state.editor?.exportPDFWithPanel() }
+                    .keyboardShortcut("e")
+                Button("Xuất trang hiện tại thành PNG…") { state.editor?.exportCurrentPagePNG() }
+            }
+            .disabled(state.editor == nil || state.isBusy)
             Divider()
             Button("Về thư viện") { state.closeEditor(library: library) }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
+                .disabled(state.editor == nil || state.isBusy)
         }
 
         CommandMenu("Thu phóng") {

@@ -16,6 +16,9 @@ enum Theme {
     /// Viền mảnh: màu đục (đen/trắng) + opacity của SwiftUI — màu NSColor động có alpha vẽ viền (stroke) không đúng.
     static let hairline = Color(nsColor: NS.contrast).opacity(0.09)
     static let hover = Color(nsColor: NS.hover)
+    /// Viền ô màu: thấy được cả màu mực tối trên nền tối.
+    static let swatchBorder = Color(nsColor: NS.dynamic(light: NSColor.black.withAlphaComponent(0.14),
+                                                        dark: NSColor.white.withAlphaComponent(0.32)))
     static let textPrimary = Color(nsColor: NS.textPrimary)
     static let textSecondary = Color(nsColor: NS.textSecondary)
     static let textTertiary = Color(nsColor: NS.textTertiary)

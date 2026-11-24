@@ -439,7 +439,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         let lasso = interaction.lassoPath
         if lasso.count > 1 {
             ctx.saveGState()
-            ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
+            ctx.setStrokeColor(Theme.NS.accent.cgColor)
             ctx.setLineWidth(1.2 / z)
             ctx.setLineDash(phase: 0, lengths: [4 / z, 3 / z])
             ctx.addLines(between: lasso)
@@ -448,7 +448,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         }
         if let b = interaction.selectionDisplayBounds() {
             ctx.saveGState()
-            ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
+            ctx.setStrokeColor(Theme.NS.accent.cgColor)
             ctx.setLineWidth(1 / z)
             ctx.setLineDash(phase: 0, lengths: [5 / z, 3 / z])
             ctx.stroke(b)
@@ -650,9 +650,9 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         tv.font = TextMetrics.font(display)
         tv.textColor = display.color.nsColor
         tv.typingAttributes = TextMetrics.attributes(display)
-        tv.insertionPointColor = .black
-        tv.drawsBackground = true
-        tv.backgroundColor = NSColor(calibratedWhite: 1, alpha: 0.92)
+        tv.insertionPointColor = Theme.NS.accent
+        tv.drawsBackground = false   // chỉ viền accent, không nền xám
+        tv.backgroundColor = .clear
         tv.textContainerInset = .zero
         tv.textContainer?.lineFragmentPadding = 0
         tv.textContainer?.widthTracksTextView = true
@@ -663,8 +663,9 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         tv.string = editingContent.string
         tv.delegate = self
         tv.wantsLayer = true
-        tv.layer?.borderWidth = 1
-        tv.layer?.borderColor = NSColor.controlAccentColor.cgColor
+        tv.layer?.borderWidth = 1.5
+        tv.layer?.cornerRadius = 3
+        tv.layer?.borderColor = Theme.NS.accent.cgColor
         addSubview(tv)
         textView = tv
         window?.makeFirstResponder(tv)

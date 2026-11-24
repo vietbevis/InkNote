@@ -1,0 +1,78 @@
+import SwiftUI
+
+/// Nút "?" mở popover liệt kê phím tắt (thay cho dòng chữ ở thanh trạng thái cũ).
+struct ShortcutHelpButton: View {
+    let board: Bool
+    @State private var shown = false
+
+    var body: some View {
+        IconButton(symbol: "questionmark", selected: shown, help: "Phím tắt") { shown.toggle() }
+            .popover(isPresented: $shown, arrowEdge: .bottom) { ShortcutHelp(board: board) }
+    }
+}
+
+struct ShortcutHelp: View {
+    let board: Bool
+
+    private var groups: [(String, [(String, String)])] {
+        var nav: [(String, String)] = [
+            ("Space", "Giữ để cuộn bằng bất kỳ công cụ nào"),
+            ("⌘ =  /  ⌘ −", "Phóng to / thu nhỏ"),
+            ("⌘ 0", board ? "Vừa nội dung" : "Vừa chiều rộng"),
+            ("⌘ 1", "Kích thước thật (100%)"),
+        ]
+        if board { nav.append(("⌘ + cuộn, chụm", "Phóng quanh con trỏ")) }
+        var doc: [(String, String)] = [
+            ("⌘ V", "Dán ảnh / chữ"),
+            ("⇧ ⌘ I", "Chèn ảnh"),
+            ("⇧ ⌘ O", "Nhập PDF / Word"),
+            ("⌘ E", "Xuất PDF"),
+            ("⇧ ⌘ L", "Về thư viện"),
+        ]
+        if !board { doc.insert(("⇧ ⌘ N", "Thêm trang mới"), at: 0) }
+        return [
+            ("Công cụ", [("P", "Bút"), ("H", "Bút dạ quang (giữ ⇧ để kẻ thẳng)"), ("E", "Tẩy"),
+                         ("L", "Chọn (lasso)"), ("T", "Chữ"), ("G", "Cuộn")]),
+            ("Chỉnh sửa", [("⌘ Z  /  ⇧ ⌘ Z", "Hoàn tác / làm lại"), ("⌘ D", "Nhân bản vùng chọn"),
+                           ("⌫", "Xoá vùng chọn"), ("Esc", "Bỏ chọn")]),
+            ("Xem", nav),
+            (board ? "Bảng" : "Sổ tay", doc),
+        ]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Phím tắt").font(Theme.Fonts.title).foregroundStyle(Theme.textPrimary)
+            HStack(alignment: .top, spacing: 28) {
+                VStack(alignment: .leading, spacing: 14) { group(groups[0]); group(groups[1]) }
+                VStack(alignment: .leading, spacing: 14) { group(groups[2]); group(groups[3]) }
+            }
+        }
+        .padding(20)
+        .frame(width: 600, alignment: .leading)
+    }
+
+    private func group(_ g: (String, [(String, String)])) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(g.0.uppercased())
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(0.6)
+                .foregroundStyle(Theme.textTertiary)
+            ForEach(g.1, id: \.0) { key, text in
+                HStack(spacing: 10) {
+                    Text(key)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Theme.textPrimary)
+                        .padding(.horizontal, 6)
+                        .frame(minWidth: 26, minHeight: 20)
+                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.hover))
+                        .fixedSize()
+                    Text(text)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+}

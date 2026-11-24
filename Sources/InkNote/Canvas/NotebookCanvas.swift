@@ -28,8 +28,8 @@ final class PagesContainerView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         for f in pageFrames where f.insetBy(dx: -16, dy: -16).intersects(dirtyRect) {
             ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: -1), blur: 8,
-                          color: NSColor.black.withAlphaComponent(0.28).cgColor)
+            ctx.setShadow(offset: CGSize(width: 0, height: -2), blur: 12,
+                          color: Theme.NS.pageShadow.cgColor)
             ctx.setFillColor(CGColor(gray: 1, alpha: 1))
             ctx.fill(f)
             ctx.restoreGState()
@@ -76,7 +76,7 @@ struct NotebookCanvas: NSViewRepresentable {
         sv.maxMagnification = 4
         sv.borderType = .noBorder
         sv.drawsBackground = true
-        sv.backgroundColor = .underPageBackgroundColor
+        sv.backgroundColor = Theme.NS.canvasBackground
         let doc = PagesContainerView(frame: NSRect(x: 0, y: 0, width: 800, height: 1000))
         sv.documentView = doc
         context.coordinator.attach(scrollView: sv, container: doc)

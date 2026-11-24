@@ -12,7 +12,7 @@ struct FloatingPanel<Content: View>: View {
         content
             .padding(padding)
             .background(.regularMaterial, in: shape)
-            .background(Theme.surface.opacity(0.55), in: shape)
+            .background(Theme.surface.opacity(0.75), in: shape)
             .hairlineBorder(shape)
             .themeShadow(.float)
     }
@@ -166,7 +166,7 @@ struct ColorSwatch: View {
             Circle()
                 .fill(color)
                 .frame(width: 20, height: 20)
-                .hairlineBorder(Circle(), Color.black.opacity(0.12))
+                .hairlineBorder(Circle(), Theme.swatchBorder)
                 .padding(3)
                 .hairlineBorder(Circle(), selected ? Theme.accent : .clear, width: 2)
                 .frame(width: 28, height: 28)
