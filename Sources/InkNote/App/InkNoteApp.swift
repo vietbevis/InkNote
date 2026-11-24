@@ -1,0 +1,130 @@
+import AppKit
+import SwiftUI
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Cần khi chạy trực tiếp bằng `swift run` (chưa đóng gói .app).
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
+@MainActor
+final class AppState: ObservableObject {
+    @Published var editor: NotebookEditor? = nil
+    @Published var showNewNotebookSheet = false
+    @Published var errorMessage: String? = nil
+    private var terminateObserver: NSObjectProtocol?
+
+    init() {
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.editor?.endAllTextEditing()
+                self?.editor?.saveNow(sync: true)
+            }
+        }
+    }
+
+    func open(_ id: UUID, library: LibraryStore) {
+        do {
+            editor = try NotebookEditor(id: id, library: library)
+        } catch {
+            errorMessage = "Không mở được sổ tay: \(error.localizedDescription)"
+        }
+    }
+
+    func closeEditor(library: LibraryStore) {
+        guard let e = editor else { return }
+        e.endAllTextEditing()
+        e.saveNow(sync: true)
+        editor = nil
+        library.reload()
+    }
+}
+
+@main
+struct InkNoteApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @StateObject private var library = LibraryStore()
+    @StateObject private var state = AppState()
+
+    var body: some Scene {
+        WindowGroup("InkNote") {
+            RootView()
+                .environmentObject(library)
+                .environmentObject(state)
+                .frame(minWidth: 980, minHeight: 640)
+        }
+        .commands { InkNoteCommands(state: state, library: library) }
+    }
+}
+
+struct InkNoteCommands: Commands {
+    @ObservedObject var state: AppState
+    let library: LibraryStore
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("Sổ tay mới…") {
+                state.closeEditor(library: library)
+                state.showNewNotebookSheet = true
+            }
+            .keyboardShortcut("n")
+        }
+
+        CommandGroup(replacing: .undoRedo) {
+            Button("Hoàn tác") { performUndo(redo: false) }
+                .keyboardShortcut("z")
+            Button("Làm lại") { performUndo(redo: true) }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+        }
+
+        CommandMenu("Trang") {
+            Button("Thêm trang mới") { state.editor?.addPage() }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("Nhân bản trang hiện tại") {
+                if let e = state.editor { e.duplicatePage(at: e.currentPageIndex) }
+            }
+            Button("Xoá trang hiện tại") {
+                if let e = state.editor { e.deletePage(at: e.currentPageIndex) }
+            }
+            Divider()
+            Button("Chèn ảnh…") { state.editor?.insertImagesWithPanel() }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+            Button("Nhập PDF / Word / tài liệu…") { state.editor?.importDocumentsWithPanel() }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+            Divider()
+            Button("Xuất PDF…") { state.editor?.exportPDFWithPanel() }
+                .keyboardShortcut("e")
+            Button("Xuất trang hiện tại thành PNG…") { state.editor?.exportCurrentPagePNG() }
+            Divider()
+            Button("Về thư viện") { state.closeEditor(library: library) }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+        }
+
+        CommandMenu("Thu phóng") {
+            Button("Phóng to") { state.editor?.commands.send(.zoomIn) }
+                .keyboardShortcut("=")
+            Button("Thu nhỏ") { state.editor?.commands.send(.zoomOut) }
+                .keyboardShortcut("-")
+            Button("Vừa chiều rộng") { state.editor?.commands.send(.fitWidth) }
+                .keyboardShortcut("0")
+            Button("Kích thước thật (100%)") { state.editor?.commands.send(.actualSize) }
+                .keyboardShortcut("1")
+        }
+    }
+
+    /// Khi đang gõ chữ thì ⌘Z hoàn tác trong ô chữ, còn lại hoàn tác trên trang.
+    @MainActor
+    private func performUndo(redo: Bool) {
+        if let tv = NSApp.keyWindow?.firstResponder as? NSTextView, let um = tv.undoManager {
+            if redo { um.redo() } else { um.undo() }
+            return
+        }
+        if redo { state.editor?.redo() } else { state.editor?.undo() }
+    }
+}
