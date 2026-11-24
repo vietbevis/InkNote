@@ -25,6 +25,19 @@ public struct Camera: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case offset, zoom }
 
+    /// Giá trị hữu hạn: offset không hữu hạn → 0; zoom không hữu hạn → 1, ngoài miền → kẹp.
+    public var sanitized: Camera {
+        let o = (offset.x.isFinite && offset.y.isFinite) ? offset : .zero
+        return Camera(offset: o, zoom: zoom)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        let s = sanitized   // JSONEncoder ném lỗi với NaN/inf — không để camera làm hỏng lần lưu
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(s.offset, forKey: .offset)
+        try c.encode(s.zoom, forKey: .zoom)
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         var o = try c.decode(CGPoint.self, forKey: .offset)
@@ -78,5 +91,22 @@ public struct Camera: Codable, Equatable, Sendable {
     /// Biến đổi thế giới → view.
     public var transform: CGAffineTransform {
         CGAffineTransform(a: zoom, b: 0, c: 0, d: zoom, tx: -offset.x * zoom, ty: -offset.y * zoom)
+    }
+}
+
+/// Camera lưu riêng trong `camera.json` của thư mục sổ (nhỏ, ghi nguyên tử) — kéo/zoom không đụng tới `notebook.json`.
+public enum CameraFile {
+    public static let name = "camera.json"
+
+    /// nil nếu không có file hoặc file hỏng; giá trị được làm sạch.
+    public static func read(from folder: URL) -> Camera? {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(name)),
+              let cam = try? JSONDecoder().decode(Camera.self, from: data) else { return nil }
+        return cam.sanitized
+    }
+
+    public static func write(_ camera: Camera, to folder: URL) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSONEncoder().encode(camera.sanitized).write(to: folder.appendingPathComponent(name), options: .atomic)
     }
 }

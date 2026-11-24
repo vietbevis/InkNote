@@ -67,7 +67,7 @@ public final class NotebookEditor: ObservableObject {
     /// Số lần dựng lưới không gian (test hook).
     public private(set) var gridBuildCount = 0
     private var gridCache: [UUID: (grid: SpatialGrid, rev: Int)] = [:]
-    private var gesture: (pageID: UUID, snapshot: Page, changed: Bool)?
+    private var gesture: (pageID: UUID, snapshot: Page, changed: Bool, dirty: CGRect)?
     private var saveTask: Task<Void, Never>?
     /// Hàng đợi I/O dùng chung theo thư mục sổ: editor đã đóng và editor mở lại cùng một sổ được ghi nối tiếp nhau.
     private let ioQueue: DispatchQueue
@@ -78,6 +78,13 @@ public final class NotebookEditor: ObservableObject {
     var beforeWriteHook: (@Sendable () -> Void)?
     public private(set) var isClosed = false
 
+    /// Camera của bảng trắng (lưu ở `camera.json`, không nằm trong notebook.json).
+    public private(set) var boardCamera: Camera?
+    private var cameraDirty = false
+    private var cameraTask: Task<Void, Never>?
+    /// Độ trễ gộp lần ghi camera (ns); đổi được trong test.
+    var cameraSaveDelay: UInt64 = 800_000_000
+
     public init(id: UUID, library: LibraryStore) throws {
         self.id = id
         self.folder = library.folder(for: id)
@@ -87,6 +94,14 @@ public final class NotebookEditor: ObservableObject {
                 ? [Page(size: Page.whiteboardNominalSize, background: .paper(.dotted))]
                 : [Page(size: PageSizePreset.a4Portrait.size, background: .paper(.lined))]
         }
+        if let cam = CameraFile.read(from: self.folder) {
+            boardCamera = cam
+        } else if let legacy = nb.boardCamera?.sanitized {
+            // Trường `boardCamera` cũ trong notebook.json: chuyển sang camera.json (lần lưu sổ sau sẽ bỏ trường này).
+            boardCamera = legacy
+            try? CameraFile.write(legacy, to: self.folder)
+        }
+        nb.boardCamera = nil
         self.notebook = nb
         self.assets = AssetStore(notebookFolder: library.folder(for: id))
         self.ioQueue = Self.ioQueue(for: self.folder)
@@ -154,7 +169,9 @@ public final class NotebookEditor: ObservableObject {
     /// `dirty`: vùng thay đổi (nil = cả trang; `.null` = không có gì cần vẽ lại).
     private func pageDidChange(_ id: UUID, dirty: CGRect? = nil) {
         revisions[id, default: 0] += 1
-        if dirty?.isNull != true { hosts[id]?.host?.setNeedsRedraw(dirty) }
+        // Host luôn được báo khi nội dung đổi: `.null`/không rõ → cả nội dung trang (nil).
+        let d = (dirty?.isNull ?? false) ? nil : dirty
+        hosts[id]?.host?.setNeedsRedraw(d)
         scheduleSave()
     }
 
@@ -243,7 +260,7 @@ public final class NotebookEditor: ObservableObject {
     /// Snapshot đầu cử chỉ giữ tham chiếu (CoW); khi kết thúc tính `PageDiff` và bỏ snapshot.
     public func beginGesture(on pageID: UUID) {
         guard let p = page(pageID) else { return }
-        gesture = (pageID, p, false)
+        gesture = (pageID, p, false, .null)
     }
 
     public func endGesture() {
@@ -252,7 +269,8 @@ public final class NotebookEditor: ObservableObject {
         guard g.changed, let i = pageIndex(g.pageID) else { return }
         let diff = PageDiff.make(old: g.snapshot, new: notebook.pages[i])
         if let diff { pushUndo(.page(diff)) }
-        pageDidChange(g.pageID, dirty: diff.map { $0.affectedBounds } ?? .null)
+        // Không có diff (kết quả cuối y hệt ban đầu): vùng đã tẩy trong cử chỉ vẫn phải vẽ lại.
+        pageDidChange(g.pageID, dirty: diff.map { $0.affectedBounds } ?? (g.dirty.isNull ? nil : g.dirty))
     }
 
     // MARK: - Spatial index
@@ -338,7 +356,12 @@ public final class NotebookEditor: ObservableObject {
         notebook.pages[i].strokes = result
         gridCache[pageID] = nil
         revisions[pageID, default: 0] += 1   // nội dung đổi: tile/thumbnail theo revision phải làm mới
-        if gesture?.pageID == pageID { gesture?.changed = true }
+        if gesture?.pageID == pageID {
+            let acc = gesture?.dirty ?? .null
+            gesture?.changed = true
+            gesture?.dirty = acc.union(dirty)
+        }
+        hosts[pageID]?.host?.setNeedsRedraw(dirty)   // mọi đổi revision đều báo host một vùng thật
         markDirty()   // đóng/thoát giữa lúc kéo tẩy vẫn lưu phần đã tẩy
         return dirty
     }
@@ -717,11 +740,44 @@ public final class NotebookEditor: ObservableObject {
         dirtyGeneration &+= 1
     }
 
+    /// Ghi nhớ camera mới; không đánh dấu sổ dirty, không đổi `modified`. Ghi `camera.json` sau một nhịp debounce.
+    public func setBoardCamera(_ camera: Camera) {
+        guard !isClosed else { return }
+        let c = camera.sanitized
+        guard c != boardCamera else { return }
+        boardCamera = c
+        cameraDirty = true
+        cameraTask?.cancel()
+        let delay = cameraSaveDelay
+        cameraTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delay)
+            guard !Task.isCancelled else { return }
+            self?.flushBoardCamera()
+        }
+    }
+
+    /// Ghi `camera.json` nếu có thay đổi chưa ghi (nguyên tử, trên hàng đợi I/O của sổ).
+    public func flushBoardCamera(sync: Bool = false) {
+        cameraTask?.cancel()
+        cameraTask = nil
+        guard cameraDirty, let cam = boardCamera else {
+            if sync { ioQueue.sync {} }
+            return
+        }
+        cameraDirty = false
+        let dir = folder
+        let work: @Sendable () -> Void = {
+            do { try CameraFile.write(cam, to: dir) } catch { NSLog("InkNote: camera save failed: \(error)") }
+        }
+        if sync { ioQueue.sync(execute: work) } else { ioQueue.async(execute: work) }
+    }
+
     /// Đóng editor: kết thúc nhập chữ, lưu đồng bộ (chờ cả lần lưu nền đang chạy) rồi không nhận
     /// thay đổi/nhập-xuất nào nữa. Nếu lần ghi lỗi, sổ vẫn dirty để lần mở/đóng sau thử lại.
     public func close() {
         guard !isClosed else { return }
         endAllTextEditing()
+        flushBoardCamera(sync: true)
         saveNow(sync: true)
         isClosed = true
     }

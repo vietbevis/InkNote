@@ -71,6 +71,14 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         opts.clip = dirtyRect
         opts.allowSynchronousPDF = false
         opts.allowSynchronousImages = false
+        opts.onImageMiss = { [weak self] name, mp in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let assets = self?.editor?.assets else { return }
+                    assets.requestDecode(name, maxPixel: mp) { [weak self] in self?.needsDisplay = true }
+                }
+            }
+        }
         opts.scale = magnification * (window?.backingScaleFactor ?? 2)
         switch page.background {
         case .pdf(let asset, let index):

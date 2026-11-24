@@ -148,6 +148,25 @@ public final class AssetStore: @unchecked Sendable {
         return nil
     }
 
+    private var decoding = Set<String>()
+
+    /// Như `decodeImageAsync` nhưng chỉ khởi chạy nếu (tên, bucket) chưa đang giải mã và chưa có trong cache.
+    /// Trả về true nếu đã khởi chạy (khi đó `completion` sẽ chạy trên main); false = bỏ qua (đang giải mã hoặc đã có).
+    @discardableResult
+    public func requestDecode(_ name: String, maxPixel: CGFloat, completion: @escaping @MainActor () -> Void) -> Bool {
+        let key = "\(name)#\(Self.bucket(for: maxPixel))"
+        lock.lock()
+        if decoding.contains(key) { lock.unlock(); return false }
+        decoding.insert(key)
+        lock.unlock()
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            _ = image(name, maxPixel: maxPixel)
+            lock.lock(); decoding.remove(key); lock.unlock()
+            DispatchQueue.main.async { MainActor.assumeIsolated { completion() } }
+        }
+        return true
+    }
+
     /// Giải mã ảnh trên queue nền (cùng đường ImageIO + cache như `image`), rồi gọi `completion` trên main.
     public func decodeImageAsync(_ name: String, maxPixel: CGFloat, completion: @escaping @MainActor () -> Void) {
         DispatchQueue.global(qos: .userInitiated).async { [self] in

@@ -49,6 +49,24 @@ final class LibraryRootTests: XCTestCase {
         XCTAssertTrue(normal.hasSuffix("Application Support/InkNote/Notebooks"), normal)
         XCTAssertEqual(LibraryStore.defaultRoot(environment: ["INKNOTE_LIBRARY_ROOT": "  "]).path, normal)
     }
+
+    func testRelativeRootResolvesAgainstCurrentDirectory() {
+        let r = LibraryStore.defaultRoot(environment: ["INKNOTE_LIBRARY_ROOT": "lib/sub"], currentDirectory: "/tmp")
+        XCTAssertEqual(r.path, "/tmp/lib/sub")
+    }
+
+    func testUnusableRootFallsBackToDefault() throws {
+        let normal = LibraryStore.defaultRoot(environment: [:]).path
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("inknote-notadir-\(UUID().uuidString)")
+        try Data("x".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        // Một tệp thường, và một đường dẫn nằm dưới tệp đó: đều không dùng được.
+        XCTAssertEqual(LibraryStore.defaultRoot(environment: ["INKNOTE_LIBRARY_ROOT": file.path]).path, normal)
+        XCTAssertEqual(LibraryStore.defaultRoot(environment: ["INKNOTE_LIBRARY_ROOT": file.path + "/sub"]).path, normal)
+        // Thư mục chưa tồn tại nhưng tạo được: giữ nguyên.
+        let ok = FileManager.default.temporaryDirectory.appendingPathComponent("inknote-new-\(UUID().uuidString)/a").path
+        XCTAssertEqual(LibraryStore.defaultRoot(environment: ["INKNOTE_LIBRARY_ROOT": ok]).path, ok)
+    }
 }
 
 @MainActor
@@ -190,5 +208,34 @@ final class BoardViewSupportTests: XCTestCase {
         XCTAssertEqual(red(38, 36), 255)
         XCTAssertEqual(red(36, 38), 255)
         XCTAssertEqual(red(27, 27), 255, "giấy giữa hai chấm")
+    }
+
+    /// Vẽ riêng một vùng con (như lớp vector đè) phải cho đúng từng pixel như khi vẽ cả khung — không lệch 1 px.
+    func testBoardPatternSubRectMatchesFullDrawPixelForPixel() throws {
+        func render(_ rect: CGRect, zoom: CGFloat) throws -> [UInt8] {
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: 400, height: 240, bitsPerComponent: 8, bytesPerRow: 1600,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.setFillColor(CGColor(gray: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 240))
+            ctx.scaleBy(x: 2, y: 2)
+            let cam = Camera(offset: CGPoint(x: 13.3, y: 7.7), zoom: zoom)
+            BoardPattern.draw(.dotted, color: .white, camera: cam, viewRect: rect, in: ctx)
+            let data = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+            return Array(UnsafeBufferPointer(start: data, count: 1600 * 240))
+        }
+        for z in [1.0, 1.37, 2.3] as [CGFloat] {
+            let sub = CGRect(x: 37.5, y: 20, width: 80, height: 50)
+            let full = try render(CGRect(x: 0, y: 0, width: 200, height: 120), zoom: z)
+            let part = try render(sub, zoom: z)
+            var diff = 0
+            for py in Int(20 * 2)..<Int(70 * 2) {
+                for pxl in Int(37.5 * 2)..<Int(117.5 * 2) {
+                    // bộ nhớ: hàng 0 = đỉnh ảnh (y lớn nhất trong CG)
+                    let row = 240 - 1 - py
+                    if full[row * 1600 + pxl * 4] != part[row * 1600 + pxl * 4] { diff += 1 }
+                }
+            }
+            XCTAssertEqual(diff, 0, "zoom \(z): \(diff) pixel lệch giữa vẽ cả khung và vẽ vùng con")
+        }
     }
 }

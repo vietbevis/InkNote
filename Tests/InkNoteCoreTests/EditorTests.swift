@@ -361,3 +361,57 @@ final class EraseGridTests: XCTestCase {
         XCTAssertEqual(ed.gridBuildCount, builds + 1)
     }
 }
+
+@MainActor
+final class RectHost: PageCanvasHost {
+    let pageID: UUID
+    var rects: [CGRect?] = []
+    init(_ id: UUID) { pageID = id }
+    func setNeedsRedraw(_ rect: CGRect?) { rects.append(rect) }
+    func commitTextEditing() {}
+    func toolChanged() {}
+}
+
+/// Mọi thay đổi nội dung (revision tăng) phải báo cho host một vùng thật: không bao giờ `.null`.
+@MainActor
+final class EditorDirtyRectTests: XCTestCase {
+    private func setup() throws -> (NotebookEditor, UUID, RectHost) {
+        let lib = LibraryStore(root: tempDir("lib"), moveToTrash: false)
+        let id = try lib.createNotebook(title: "t", style: .blank, size: .a4Portrait, paperColor: .white)
+        let ed = try NotebookEditor(id: id, library: lib)
+        let pid = ed.notebook.pages[0].id
+        let host = RectHost(pid)
+        ed.register(host)
+        return (ed, pid, host)
+    }
+
+    func testEraseGestureWithNoNetDiffStillReportsRect() throws {
+        let (ed, pid, host) = try setup()
+        let s = Fixtures.line(from: 50, to: 150, y: 100)
+        ed.addStroke(s, to: pid)
+        host.rects.removeAll()
+        let rev = ed.revision(of: pid)
+        ed.beginGesture(on: pid)
+        XCTAssertNotNil(ed.erase(on: pid, samples: [CGPoint(x: 100, y: 100)], radius: 10))
+        ed.addStroke(s, to: pid)            // trang trở lại y hệt → PageDiff.make == nil
+        host.rects.removeAll()
+        ed.endGesture()
+        XCTAssertGreaterThan(ed.revision(of: pid), rev)
+        XCTAssertFalse(host.rects.isEmpty, "revision đã tăng mà host không được báo")
+        for r in host.rects { XCTAssertFalse(r?.isNull ?? false) }
+    }
+
+    func testEraseReportsRealRectToHost() throws {
+        let (ed, pid, host) = try setup()
+        let s = Fixtures.line(from: 50, to: 150, y: 100)
+        ed.addStroke(s, to: pid)
+        host.rects.removeAll()
+        ed.beginGesture(on: pid)
+        _ = ed.erase(on: pid, samples: [CGPoint(x: 100, y: 100)], radius: 10)
+        XCTAssertEqual(host.rects.count, 1)
+        let r = try XCTUnwrap(host.rects.first ?? nil)
+        XCTAssertTrue(r.contains(s.bounds))
+        ed.endGesture()
+        for r in host.rects { XCTAssertFalse(r?.isNull ?? false) }
+    }
+}

@@ -116,6 +116,27 @@ final class BoardTileStoreTests: XCTestCase {
         XCTAssertEqual(store.tile(k00)?.stale, true)
     }
 
+    /// Job bị huỷ (rời `inflight`) rồi tile bị invalidate trong lúc job vẫn chạy: kết quả không được cài là "mới".
+    func testCancelledJobInvalidatedMidRenderIsNotFresh() async {
+        let store = BoardTileStore(concurrency: 1)
+        let gate = DispatchSemaphore(value: 0)
+        let started = DispatchSemaphore(value: 0)
+        store.midRender = { k in if k.tx == 0 { started.signal(); gate.wait() } }
+        let snap = snapshot(board([Fixtures.line(from: 20, to: 200, y: 100)]))
+        let b = TileKey(level: 0, tx: 5, ty: 0)
+        store.request([k00], snapshot: snap) { _ in }
+        started.wait()
+        store.request([b], snapshot: snap) { _ in }          // k00 rời tập mong muốn → rời inflight
+        store.invalidate(worldRect: CGRect(x: 0, y: 0, width: 50, height: 50))
+        gate.signal()
+        for _ in 0..<100 where store.pendingCount > 0 || store.renderCount < 2 {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let t = store.tile(k00)
+        XCTAssertNotNil(t)
+        XCTAssertEqual(t?.stale, true, "tile cũ không được cài như mới")
+    }
+
     func testPlaceholderUsesCoarserLevel() async {
         let store = BoardTileStore()
         let snap = snapshot(board([Fixtures.line(from: 20, to: 200, y: 100)]))

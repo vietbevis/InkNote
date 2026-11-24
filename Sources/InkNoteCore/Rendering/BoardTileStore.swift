@@ -43,6 +43,8 @@ public final class BoardTileStore: @unchecked Sendable {
         weak var store: BoardTileStore?
         /// Bị invalidate trong lúc chờ/đang render → kết quả cài ở trạng thái cũ.
         var dirtied = false
+        /// Epoch của kho lúc tạo job; mọi invalidate sau đó giao tile này đều làm kết quả bị coi là cũ.
+        var epoch: UInt64 = 0
         var completion: @MainActor (TileKey) -> Void
         init(key: TileKey, snapshot: BoardSnapshot, store: BoardTileStore, completion: @escaping @MainActor (TileKey) -> Void) {
             self.key = key; self.snapshot = snapshot; self.store = store; self.completion = completion
@@ -51,6 +53,7 @@ public final class BoardTileStore: @unchecked Sendable {
             guard !isCancelled, let store else { return }
             store.beforeRender?(key)
             guard !isCancelled else { return }
+            store.midRender?(key)
             let img = BoardTileStore.renderTile(key, snapshot: snapshot)
             store.finish(self, image: img)
         }
@@ -61,11 +64,17 @@ public final class BoardTileStore: @unchecked Sendable {
     private var inflight: [TileKey: Job] = [:]
     private var bytes = 0
     private var useClock: UInt64 = 0
+    /// Epoch tăng mỗi lần invalidate; `invalidations` giữ các lần gần nhất để job (kể cả job đã bị huỷ) kiểm tra.
+    private var epoch: UInt64 = 0
+    private var invalidations: [(epoch: UInt64, rect: CGRect)] = []
+    private static let invalidationLogLimit = 512
     private var rendered = 0
     private let limit: Int
     private let queue = OperationQueue()
     /// Chỉ dùng trong test: chạy trên luồng render ngay trước khi vẽ tile.
     var beforeRender: (@Sendable (TileKey) -> Void)?
+    /// Chỉ dùng trong test: sau khi đã qua kiểm tra huỷ, ngay trước khi vẽ (job không còn huỷ được nữa).
+    var midRender: (@Sendable (TileKey) -> Void)?
 
     public init(cacheBytes: Int = 320 << 20, concurrency: Int = 3) {
         limit = max(cacheBytes, 1)
@@ -161,6 +170,7 @@ public final class BoardTileStore: @unchecked Sendable {
                 j.cancel()   // đã bị invalidate: render lại từ snapshot mới
             }
             let job = Job(key: k, snapshot: snapshot, store: self, completion: completion)
+            job.epoch = epoch
             inflight[k] = job
             ops.append(job)
         }
@@ -173,10 +183,11 @@ public final class BoardTileStore: @unchecked Sendable {
         rendered += 1
         let isCurrent = inflight[job.key] === job
         if isCurrent { inflight[job.key] = nil }
+        let stale = job.dirtied || invalidatedSince(job.epoch, key: job.key)
         if let image {
             let v = job.snapshot.version
             if isCurrent || entries[job.key].map({ $0.version < v || ($0.version == v && $0.stale) }) ?? true {
-                install(job.key, Entry(image: image, version: v, stale: job.dirtied, lastUse: 0))
+                install(job.key, Entry(image: image, version: v, stale: stale, lastUse: 0))
             }
         }
         let completion = job.completion
@@ -184,6 +195,15 @@ public final class BoardTileStore: @unchecked Sendable {
         guard isCurrent, image != nil else { return }
         let key = job.key
         DispatchQueue.main.async { MainActor.assumeIsolated { completion(key) } }
+    }
+
+    /// Có invalidate nào sau `since` giao tile `key` không (log đã bị cắt bớt → coi là có).
+    private func invalidatedSince(_ since: UInt64, key: TileKey) -> Bool {
+        guard epoch > since else { return false }
+        if let first = invalidations.first, first.epoch > since + 1 { return true }
+        if invalidations.isEmpty { return true }
+        let r = TileMath.worldRect(of: key)
+        return invalidations.contains { $0.epoch > since && $0.rect.intersects(r) }
     }
 
     private func install(_ k: TileKey, _ e: Entry) {
@@ -205,6 +225,9 @@ public final class BoardTileStore: @unchecked Sendable {
         guard !worldRect.isNull else { return }
         let r = worldRect.isInfinite ? worldRect : worldRect.insetBy(dx: -1, dy: -1)
         lock.lock(); defer { lock.unlock() }
+        epoch += 1
+        invalidations.append((epoch, r))
+        if invalidations.count > Self.invalidationLogLimit { invalidations.removeFirst(invalidations.count - Self.invalidationLogLimit) }
         for (k, e) in entries where !e.stale && TileMath.worldRect(of: k).intersects(r) { e.stale = true }
         for (k, j) in inflight where TileMath.worldRect(of: k).intersects(r) { j.dirtied = true }
     }

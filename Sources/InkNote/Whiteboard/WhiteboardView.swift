@@ -58,7 +58,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         pageID = pid
         interaction = CanvasInteraction(editor: editor, pageID: pid)
         seenRevision = editor.revision(of: pid)
-        savedCamera = editor.notebook.boardCamera
+        savedCamera = editor.boardCamera
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
@@ -103,6 +103,8 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // Nếu SwiftUI không bao giờ gọi setFrameSize (khung đúng bằng kích thước khởi tạo): dựng camera ở đây.
+        if !cameraReady, bounds.width > 50, bounds.height > 50 { setupInitialCamera() }
         tileLevel = TileMath.level(forZoom: camera.zoom, backingScale: backingScale)
         scheduleTileUpdate()
     }
@@ -129,7 +131,9 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
     private func cameraChanged(zoomed: Bool) {
         if textView != nil { commitTextEditing() }
         if zoomed { levelDebounce.trigger() }
+        interaction.viewScale = camera.zoom   // cuộn/pinch khi chuột đứng yên: tay nắm/vùng hover phải theo zoom mới
         cameraSaveDebounce.trigger()
+        prunePending()
         publishViewport()
         scheduleTileUpdate()
         needsDisplay = true
@@ -158,8 +162,8 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
     private func persistCamera() {
         guard cameraReady, let editor, savedCamera != camera else { return }
         savedCamera = camera
-        editor.notebook.boardCamera = camera
-        editor.scheduleSave()
+        editor.setBoardCamera(camera)   // camera.json riêng: không đánh dấu sổ dirty
+        editor.flushBoardCamera()
     }
 
     private func zoom(by f: CGFloat, at viewPoint: CGPoint) {
@@ -236,14 +240,18 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         store.retainOnly(Set(keep.count <= 4 * Self.requestCap ? keep : keys), keepingOtherLevelsIntersecting: visible)
     }
 
-    private func tileArrived(_ k: TileKey) {
-        let level = tileLevel
+    /// Bỏ các vùng chờ mà tile phủ chúng (trong khung nhìn) đã mới — kể cả khi chúng vừa trượt vào khung nhìn.
+    private func prunePending() {
         let visible = camera.visibleWorldRect(viewSize: bounds.size)
         let store = self.store
-        pending.prune(level: level, visible: visible) { key, version in
+        pending.prune(level: tileLevel, visible: visible) { key, version in
             guard let t = store.tile(key) else { return false }
             return !t.stale && t.version >= version
         }
+    }
+
+    private func tileArrived(_ k: TileKey) {
+        prunePending()
         let r = camera.worldToView(TileMath.worldRect(of: k))
         if r.intersects(bounds) { setNeedsDisplay(r.insetBy(dx: -1, dy: -1)) }
     }
@@ -279,11 +287,10 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         redraw(interaction.hover(at: nil, tool: activeTool))
     }
 
-    /// Vùng thế giới cần vẽ lại; `.infinite` = cả view. Tẩy đổi nội dung mà không qua host —
-    /// nếu revision đã tăng thì vùng này chính là vùng đổi.
+    /// Vùng thế giới cần vẽ lại (hover, lasso, nét đang vẽ...); `.infinite` = cả view.
+    /// Không bao giờ suy ra vùng thay đổi nội dung từ đây: editor luôn báo qua `setNeedsRedraw`.
     private func redraw(_ r: CGRect?) {
         guard let r, !r.isNull else { return }
-        syncRevision(dirty: r)
         if r.isInfinite { needsDisplay = true; return }
         setNeedsDisplay(camera.worldToView(r).insetBy(dx: -2, dy: -2))
     }
@@ -355,6 +362,9 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         o.drawBackground = false
         o.allowSynchronousPDF = false
         o.allowSynchronousImages = false
+        o.onImageMiss = { [weak self] name, mp in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.decodeMissingImage(name, maxPixel: mp) } }
+        }
         o.scale = camera.zoom * backingScale
         o.minStrokeScreenSize = 0.75
         o.simplifyBelowScreenSize = 6
@@ -365,6 +375,12 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         if let r = interaction.resizeOverride { o.overrideFrames[r.id] = r.frame }
         if let editingID { o.hiddenIDs.insert(editingID) }
         return o
+    }
+
+    /// Ảnh chưa có trong cache: giải mã nền (không trùng lặp), xong thì vẽ lại; trong lúc chờ vẽ ô xám.
+    private func decodeMissingImage(_ name: String, maxPixel: CGFloat) {
+        guard let assets = editor?.assets else { return }
+        assets.requestDecode(name, maxPixel: maxPixel) { [weak self] in self?.needsDisplay = true }
     }
 
     /// Vùng (thế giới) phải vẽ lại dạng vector vì tile còn chứa nội dung cũ: chỗ cũ + chỗ mới khi kéo/đổi cỡ, khung chữ đang soạn.

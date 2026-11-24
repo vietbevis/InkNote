@@ -23,13 +23,32 @@ public final class LibraryStore: ObservableObject {
     /// Biến môi trường chỉ định thư mục thư viện (dùng khi test/thử app mà không đụng thư viện thật).
     public nonisolated static let libraryRootVariable = "INKNOTE_LIBRARY_ROOT"
 
-    /// Thư mục thư viện mặc định: `$INKNOTE_LIBRARY_ROOT` nếu có, ngược lại Application Support/InkNote/Notebooks.
-    public nonisolated static func defaultRoot(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+    /// Thư mục thư viện mặc định: `$INKNOTE_LIBRARY_ROOT` nếu dùng được, ngược lại Application Support/InkNote/Notebooks.
+    /// Đường dẫn tương đối tính từ `currentDirectory`; đường dẫn không ghi được → cảnh báo (NSLog) và dùng mặc định.
+    public nonisolated static func defaultRoot(environment: [String: String] = ProcessInfo.processInfo.environment,
+                                               currentDirectory: String = FileManager.default.currentDirectoryPath) -> URL {
         if let raw = environment[libraryRootVariable]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-            return URL(fileURLWithPath: (raw as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL
+            let expanded = (raw as NSString).expandingTildeInPath
+            let path = expanded.hasPrefix("/") ? expanded : (currentDirectory as NSString).appendingPathComponent(expanded)
+            let url = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+            if canUseAsRoot(url) { return url }
+            NSLog("InkNote: \(libraryRootVariable)=\(raw) không dùng được (không ghi được hoặc không phải thư mục); dùng thư viện mặc định.")
         }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("InkNote/Notebooks", isDirectory: true)
+    }
+
+    /// Thư mục đã có và ghi được, hoặc có thể tạo được (tổ tiên gần nhất đang tồn tại là thư mục ghi được). Không tạo gì.
+    private nonisolated static func canUseAsRoot(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        var cur = url
+        while true {
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: cur.path, isDirectory: &isDir) { return isDir.boolValue && fm.isWritableFile(atPath: cur.path) }
+            let parent = cur.deletingLastPathComponent()
+            if parent.path == cur.path { return false }
+            cur = parent
+        }
     }
 
     public func folder(for id: UUID) -> URL { root.appendingPathComponent(id.uuidString, isDirectory: true) }

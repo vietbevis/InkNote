@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// Hoạ tiết giấy của bảng trắng, vẽ trong toạ độ VIEW (không nằm trong tile — tile trong suốt).
 /// Khoảng cách nhân đôi tới khi ≥ 8 pt trên màn hình nên số chấm/đường luôn bị chặn theo kích thước view.
@@ -36,26 +37,32 @@ public enum BoardPattern {
         var n = 0
         switch style {
         case .dotted:
-            // Vẽ hàng chấm một lần vào ảnh (một dải), rồi chép dải đó cho từng hàng — nhanh hơn hàng chục nghìn ellipse.
+            // Dải K chấm dựng một lần (cache theo khoảng cách/bán kính/scale), chép cho từng hàng. Gốc mỗi dải căn theo
+            // chỉ số chấm tuyệt đối trên lưới thế giới (không theo `viewRect`) → vẽ cả khung hay chỉ một vùng con
+            // đều cho cùng pixel, không lệch 1 px.
             let r = min(3, max(0.6, s / 20))
             let px = devicePixelScale(ctx)
-            let startX = x0 - s
-            var cols = 0
-            var xx = startX
-            while xx < viewRect.maxX + s { cols += 1; xx += s }
-            guard let strip = dotStrip(count: cols, spacing: s, radius: r, scale: px) else { return 0 }
+            let k = max(1, min(32, Int(8000 / (s * px))))
+            guard let strip = dotStrip(count: k, spacing: s, radius: r, scale: px) else { return 0 }
             let pad = r + 1
-            let stripRect = CGRect(x: snap(startX - pad, px), y: 0,
-                                   width: CGFloat(strip.width) / px, height: CGFloat(strip.height) / px)
+            ctx.clip(to: viewRect)
+            let i0 = Int(floor((world.minX - r / z) / ws)), i1 = Int(ceil((world.maxX + r / z) / ws))
+            let j0 = Int(floor((world.minY - r / z) / ws)), j1 = Int(ceil((world.maxY + r / z) / ws))
+            func floorDiv(_ a: Int, _ b: Int) -> Int { a >= 0 ? a / b : -((-a + b - 1) / b) }
+            let m0 = floorDiv(i0, k), m1 = floorDiv(i1, k)
+            let sw = CGFloat(strip.width) / px, sh = CGFloat(strip.height) / px
+            for j in j0...max(j0, j1) {
+                let ry = snap((CGFloat(j) * ws - camera.offset.y) * z - pad, px)
+                for m in m0...max(m0, m1) {
+                    let rx = snap((CGFloat(m * k) * ws - camera.offset.x) * z - pad, px)
+                    ctx.draw(strip, in: CGRect(x: rx, y: ry, width: sw, height: sh))
+                }
+            }
             var visibleCols = 0
             var x = x0
             while x < viewRect.maxX { visibleCols += 1; x += s }
             var y = y0
-            while y < viewRect.maxY {
-                ctx.draw(strip, in: stripRect.offsetBy(dx: 0, dy: snap(y - pad, px)))
-                n += visibleCols
-                y += s
-            }
+            while y < viewRect.maxY { n += visibleCols; y += s }
         case .grid:
             ctx.setLineWidth(0.6)
             ctx.setStrokeColor(CGColor(srgbRed: 0.55, green: 0.70, blue: 0.88, alpha: 0.4))
@@ -93,8 +100,24 @@ public enum BoardPattern {
 
     private static func snap(_ v: CGFloat, _ px: CGFloat) -> CGFloat { (v * px).rounded() / px }
 
-    /// Ảnh một hàng `count` chấm (bán kính `radius`, cách nhau `spacing` pt), chấm đầu ở x = radius + 1.
+    private static let stripLock = NSLock()
+    private nonisolated(unsafe) static var stripCache: [String: CGImage] = [:]
+
     private static func dotStrip(count: Int, spacing: CGFloat, radius r: CGFloat, scale px: CGFloat) -> CGImage? {
+        let key = "\(count)|\(Int((spacing * 1000).rounded()))|\(Int((r * 1000).rounded()))|\(Int((px * 100).rounded()))"
+        stripLock.lock()
+        if let hit = stripCache[key] { stripLock.unlock(); return hit }
+        stripLock.unlock()
+        guard let img = makeDotStrip(count: count, spacing: spacing, radius: r, scale: px) else { return nil }
+        stripLock.lock()
+        if stripCache.count >= 24 { stripCache.removeAll() }
+        stripCache[key] = img
+        stripLock.unlock()
+        return img
+    }
+
+    /// Ảnh một hàng `count` chấm (bán kính `radius`, cách nhau `spacing` pt), chấm đầu ở x = radius + 1.
+    private static func makeDotStrip(count: Int, spacing: CGFloat, radius r: CGFloat, scale px: CGFloat) -> CGImage? {
         let pad = r + 1
         let w = Int(((CGFloat(max(count, 1) - 1) * spacing + pad * 2) * px).rounded(.up))
         let h = Int((pad * 2 * px).rounded(.up))

@@ -19,6 +19,8 @@ public struct RenderOptions {
     public var allowSynchronousImages: Bool = true
     /// true khi xuất: ảnh được giải mã ở độ phân giải gốc (không thu nhỏ theo kích thước hiển thị).
     public var fullResolutionImages: Bool = false
+    /// Gọi (tên tệp, maxPixel) khi `allowSynchronousImages == false` mà cache chưa có ảnh: người gọi giải mã nền rồi vẽ lại.
+    public var onImageMiss: (@Sendable (String, CGFloat) -> Void)? = nil
     /// Vùng tô nền khi `clipToPage == false` (mặc định: khung trang).
     public var backgroundRect: CGRect? = nil
     /// false cho tile bảng trắng: nền (giấy/hoạ tiết) do view vẽ, tile trong suốt.
@@ -55,7 +57,8 @@ public enum PageRenderer {
 
         // Thứ tự lớp: nền → ảnh → dạ quang → chữ → mực
         for el in page.elements where !o.hiddenIDs.contains(el.id) {
-            if case .image = el.content { drawElement(el, frame: frame(of: el, o), in: ctx, assets: assets, clip: o.clip, scale: o.scale, fullResolution: o.fullResolutionImages) }
+            if case .image = el.content { drawElement(el, frame: frame(of: el, o), in: ctx, assets: assets, clip: o.clip, scale: o.scale, fullResolution: o.fullResolutionImages,
+                                                                  allowSynchronousImages: o.allowSynchronousImages, onImageMiss: o.onImageMiss) }
         }
         drawStrokes(strokes, kind: .highlighter, in: ctx, options: o)
         for el in page.elements where !o.hiddenIDs.contains(el.id) {
@@ -206,27 +209,30 @@ public enum PageRenderer {
             } else if !o.allowSynchronousImages {
                 ctx.setFillColor(page.paperColor.cgColor)   // placeholder đến khi giải mã xong
                 ctx.fill(rect)
+                o.onImageMiss?(asset, mp)
             }
         }
     }
 
     public static func drawElement(_ el: PageElement, frame: CGRect, in ctx: CGContext, assets: AssetStore?,
-                                   clip: CGRect?, scale: CGFloat = 2, fullResolution: Bool = false) {
+                                   clip: CGRect?, scale: CGFloat = 2, fullResolution: Bool = false,
+                                   allowSynchronousImages: Bool = true, onImageMiss: (@Sendable (String, CGFloat) -> Void)? = nil) {
         if let clip, !frame.insetBy(dx: -2, dy: -2).intersects(clip) { return }
         switch el.content {
         case .image(let asset):
-            if let img = assets?.image(asset, maxPixel: fullResolution ? nil : maxPixel(for: frame.size, scale: scale)) {
+            let mp = maxPixel(for: frame.size, scale: scale)
+            let img = allowSynchronousImages || fullResolution
+                ? assets?.image(asset, maxPixel: fullResolution ? nil : mp)
+                : assets?.cachedImage(asset, maxPixel: mp)?.image
+            if let img {
                 drawImageFlipped(img, in: frame, ctx)
             } else {
+                if !allowSynchronousImages { onImageMiss?(asset, mp) }
                 ctx.setFillColor(CGColor(gray: 0.85, alpha: 1))
                 ctx.fill(frame)
             }
         case .text(let tc):
-            withAppKit(ctx) {
-                let rect = CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: max(frame.height, 10_000))
-                NSAttributedString(string: tc.string, attributes: TextMetrics.attributes(tc))
-                    .draw(with: rect, options: [.usesLineFragmentOrigin, .usesFontLeading])
-            }
+            TextMetrics.draw(tc, in: frame, ctx)
         }
     }
 

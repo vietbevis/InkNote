@@ -194,7 +194,7 @@ public struct Notebook: Identifiable, Codable, Sendable {
     public var modified: Date
     public var pages: [Page]
     public var kind: NotebookKind
-    /// Camera đã lưu của bảng trắng (nil = chưa có; file cũ không có khoá này).
+    /// Chỉ để đọc file cũ: camera nay lưu ở `camera.json` (xem `CameraFile`); editor chuyển trường này sang đó rồi bỏ.
     public var boardCamera: Camera?
 
     public var isWhiteboard: Bool { kind == .whiteboard }
