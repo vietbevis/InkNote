@@ -194,6 +194,8 @@ public struct Notebook: Identifiable, Codable, Sendable {
     public var modified: Date
     public var pages: [Page]
     public var kind: NotebookKind
+    /// Camera đã lưu của bảng trắng (nil = chưa có; file cũ không có khoá này).
+    public var boardCamera: Camera?
 
     public var isWhiteboard: Bool { kind == .whiteboard }
 
@@ -202,7 +204,7 @@ public struct Notebook: Identifiable, Codable, Sendable {
         self.pages = pages; self.kind = kind
     }
 
-    private enum CodingKeys: String, CodingKey { case id, title, created, modified, pages, kind }
+    private enum CodingKeys: String, CodingKey { case id, title, created, modified, pages, kind, boardCamera }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -212,6 +214,7 @@ public struct Notebook: Identifiable, Codable, Sendable {
         modified = try c.decode(Date.self, forKey: .modified)
         pages = try c.decode([Page].self, forKey: .pages)
         kind = (try? c.decodeIfPresent(NotebookKind.self, forKey: .kind)) ?? .notebook
+        boardCamera = try? c.decodeIfPresent(Camera.self, forKey: .boardCamera)
     }
 }
 
