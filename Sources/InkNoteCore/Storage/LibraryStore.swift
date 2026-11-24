@@ -11,18 +11,25 @@ public final class LibraryStore: ObservableObject {
     private let moveToTrash: Bool
 
     /// - Parameters:
-    ///   - root: thư mục chứa các sổ (nil = Application Support như mặc định).
+    ///   - root: thư mục chứa các sổ (nil = `defaultRoot()`: biến môi trường INKNOTE_LIBRARY_ROOT hoặc Application Support).
     ///   - moveToTrash: xoá vào Thùng rác (mặc định); test truyền `false` để xoá hẳn.
     public init(root: URL? = nil, moveToTrash: Bool = true) {
-        if let root {
-            self.root = root
-        } else {
-            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            self.root = base.appendingPathComponent("InkNote/Notebooks", isDirectory: true)
-        }
+        self.root = root ?? Self.defaultRoot()
         self.moveToTrash = moveToTrash
         try? FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true)
         reload()
+    }
+
+    /// Biến môi trường chỉ định thư mục thư viện (dùng khi test/thử app mà không đụng thư viện thật).
+    public nonisolated static let libraryRootVariable = "INKNOTE_LIBRARY_ROOT"
+
+    /// Thư mục thư viện mặc định: `$INKNOTE_LIBRARY_ROOT` nếu có, ngược lại Application Support/InkNote/Notebooks.
+    public nonisolated static func defaultRoot(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        if let raw = environment[libraryRootVariable]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            return URL(fileURLWithPath: (raw as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL
+        }
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("InkNote/Notebooks", isDirectory: true)
     }
 
     public func folder(for id: UUID) -> URL { root.appendingPathComponent(id.uuidString, isDirectory: true) }

@@ -94,6 +94,11 @@ struct LibraryView: View {
                 Label("Nhập PDF / Word…", systemImage: "square.and.arrow.down")
             }
             Button {
+                state.newWhiteboard(library: library)
+            } label: {
+                Label("Bảng trắng mới", systemImage: "scribble.variable")
+            }
+            Button {
                 state.showNewNotebookSheet = true
             } label: {
                 Label("Sổ tay mới", systemImage: "plus")
@@ -117,6 +122,7 @@ struct LibraryView: View {
                 .frame(maxWidth: 420)
             HStack {
                 Button("Nhập PDF / Word…") { importAsNotebook() }
+                Button("Bảng trắng mới") { state.newWhiteboard(library: library) }
                 Button("Tạo sổ tay mới") { state.showNewNotebookSheet = true }
                     .buttonStyle(.borderedProminent)
             }
@@ -192,6 +198,17 @@ struct NotebookCard: View {
                 }
             }
             .frame(height: 230)
+            .overlay(alignment: .topLeading) {
+                if meta.kind == .whiteboard {
+                    Text("Bảng trắng")
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.85)))
+                        .foregroundStyle(.white)
+                        .padding(8)
+                }
+            }
             .shadow(color: .black.opacity(0.15), radius: 6, y: 3)
             .task(id: "\(meta.id)-\(version)") {
                 // Đọc thumb.png ngoài main thread, không đọc đĩa trong body.
@@ -203,7 +220,7 @@ struct NotebookCard: View {
             Text(meta.title)
                 .font(.headline)
                 .lineLimit(1)
-            Text("\(meta.pageCount) trang · \(meta.modified.formatted(date: .abbreviated, time: .shortened))")
+            Text("\(meta.kind == .whiteboard ? "Bảng trắng" : "\(meta.pageCount) trang") · \(meta.modified.formatted(date: .abbreviated, time: .shortened))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

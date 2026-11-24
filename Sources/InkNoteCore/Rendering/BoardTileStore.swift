@@ -249,6 +249,7 @@ public final class BoardTileStore: @unchecked Sendable {
         o.clipToPage = false
         o.drawBackground = false
         o.minStrokeScreenSize = 0.75
+        o.simplifyBelowScreenSize = 6
         if snapshot.index.count == snapshot.page.strokes.count {
             o.visibleStrokeIndices = snapshot.index.query(clip)
         }

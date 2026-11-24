@@ -52,6 +52,18 @@ public struct PageDiff: Sendable {
             && oldMeta == nil && newMeta == nil
     }
 
+    /// Vùng (toạ độ trang) bị ảnh hưởng: hợp bounds các nét và khung phần tử bị thêm/xoá.
+    /// nil khi thuộc tính trang (nền, màu giấy, kích thước) đổi → cần vẽ lại cả trang.
+    public var affectedBounds: CGRect? {
+        if oldMeta != nil || newMeta != nil { return nil }
+        var r = CGRect.null
+        for s in removedStrokes where !s.stroke.bounds.isNull { r = r.union(s.stroke.bounds) }
+        for s in addedStrokes where !s.stroke.bounds.isNull { r = r.union(s.stroke.bounds) }
+        for e in removedElements { r = r.union(e.element.frame.insetBy(dx: -4, dy: -4)) }
+        for e in addedElements { r = r.union(e.element.frame.insetBy(dx: -4, dy: -4)) }
+        return r.isNull ? nil : r
+    }
+
     // MARK: Fast paths
 
     /// Thêm một nét vào cuối trang — không cần quét cả trang.

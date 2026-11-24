@@ -40,6 +40,15 @@ final class AppState: ObservableObject {
         }
     }
 
+    func newWhiteboard(library: LibraryStore) {
+        if editor != nil { closeEditor(library: library) }
+        do {
+            open(try library.createWhiteboard(title: "Bảng trắng mới"), library: library)
+        } catch {
+            errorMessage = "Không tạo được bảng trắng: \(error.localizedDescription)"
+        }
+    }
+
     func closeEditor(library: LibraryStore) {
         guard let e = editor else { return }
         e.close()
@@ -53,6 +62,26 @@ struct InkNoteApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var library = LibraryStore()
     @StateObject private var state = AppState()
+
+    init() {
+        // `InkNote --generate-samples <thư mục>`: tạo thư viện mẫu (sổ PDF 300 trang, sổ kẻ dòng, bảng trắng ~50k nét) rồi thoát.
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--generate-samples") {
+            guard args.indices.contains(i + 1) else {
+                FileHandle.standardError.write(Data("Cách dùng: InkNote --generate-samples <thư mục>\n".utf8))
+                exit(2)
+            }
+            let dir = URL(fileURLWithPath: (args[i + 1] as NSString).expandingTildeInPath, isDirectory: true)
+            do {
+                let ids = try SampleLibrary.generate(at: dir)
+                print("Đã tạo \(ids.count) sổ mẫu trong \(dir.path)")
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("Tạo thư viện mẫu thất bại: \(error)\n".utf8))
+                exit(1)
+            }
+        }
+    }
 
     var body: some Scene {
         WindowGroup("InkNote") {
@@ -76,6 +105,8 @@ struct InkNoteCommands: Commands {
                 state.showNewNotebookSheet = true
             }
             .keyboardShortcut("n")
+            Button("Bảng trắng mới") { state.newWhiteboard(library: library) }
+                .keyboardShortcut("n", modifiers: [.command, .option])
         }
 
         CommandGroup(replacing: .undoRedo) {
@@ -86,14 +117,17 @@ struct InkNoteCommands: Commands {
         }
 
         CommandMenu("Trang") {
-            Button("Thêm trang mới") { state.editor?.addPage() }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
-            Button("Nhân bản trang hiện tại") {
-                if let e = state.editor { e.duplicatePage(at: e.currentPageIndex) }
+            Group {
+                Button("Thêm trang mới") { state.editor?.addPage() }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                Button("Nhân bản trang hiện tại") {
+                    if let e = state.editor { e.duplicatePage(at: e.currentPageIndex) }
+                }
+                Button("Xoá trang hiện tại") {
+                    if let e = state.editor { e.deletePage(at: e.currentPageIndex) }
+                }
             }
-            Button("Xoá trang hiện tại") {
-                if let e = state.editor { e.deletePage(at: e.currentPageIndex) }
-            }
+            .disabled(state.editor?.notebook.isWhiteboard ?? true)
             Divider()
             Button("Chèn ảnh…") { state.editor?.insertImagesWithPanel() }
                 .keyboardShortcut("i", modifiers: [.command, .shift])

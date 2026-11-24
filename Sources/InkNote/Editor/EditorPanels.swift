@@ -8,9 +8,16 @@ extension NotebookEditor {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = DocumentImporter.allowedTypes
-        panel.message = "Chọn PDF, Word, RTF, TXT/MD hoặc ảnh để chèn thành trang mới"
+        panel.message = notebook.isWhiteboard
+            ? "Chọn PDF, Word, RTF, TXT/MD hoặc ảnh để chèn vào bảng (mỗi trang thành một ảnh)"
+            : "Chọn PDF, Word, RTF, TXT/MD hoặc ảnh để chèn thành trang mới"
         guard panel.runModal() == .OK else { return }
         let urls = panel.urls
+        if notebook.isWhiteboard, let pid = currentPage?.id {
+            let at = viewportCenter ?? .zero
+            Task { await insertDocumentsAsImages(urls, on: pid, at: at) }
+            return
+        }
         let at = currentPageIndex
         Task { await insertDocuments(urls, after: at) }
     }
@@ -45,7 +52,7 @@ extension NotebookEditor {
         let index = currentPageIndex
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = "\(notebook.title) - trang \(index + 1).png"
+        panel.nameFieldStringValue = notebook.isWhiteboard ? "\(notebook.title).png" : "\(notebook.title) - trang \(index + 1).png"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard let data = pagePNGData(at: index, scale: 3) else {
             errorMessage = "Không render được trang."

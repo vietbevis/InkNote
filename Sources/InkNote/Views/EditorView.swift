@@ -12,12 +12,16 @@ struct EditorView: View {
             EditorToolbar(editor: editor, showSidebar: $showSidebar, onClose: onClose)
             Divider()
             HStack(spacing: 0) {
-                if showSidebar {
-                    PageSidebar(editor: editor)
-                        .frame(width: 168)
-                    Divider()
+                if editor.notebook.isWhiteboard {
+                    WhiteboardCanvas(editor: editor)
+                } else {
+                    if showSidebar {
+                        PageSidebar(editor: editor)
+                            .frame(width: 168)
+                        Divider()
+                    }
+                    NotebookCanvas(editor: editor)
                 }
-                NotebookCanvas(editor: editor)
             }
             Divider()
             StatusBar(editor: editor)
@@ -47,6 +51,8 @@ struct EditorToolbar: View {
                 set: { editor.notebook.title = $0; editor.scheduleSave() })
     }
 
+    private var board: Bool { editor.notebook.isWhiteboard }
+
     var body: some View {
         HStack(spacing: 10) {
             Button(action: onClose) {
@@ -54,10 +60,12 @@ struct EditorToolbar: View {
             }
             .help("Về thư viện (⇧⌘L)")
 
-            Button { showSidebar.toggle() } label: {
-                Image(systemName: "sidebar.left")
+            if !board {
+                Button { showSidebar.toggle() } label: {
+                    Image(systemName: "sidebar.left")
+                }
+                .help("Ẩn/hiện danh sách trang")
             }
-            .help("Ẩn/hiện danh sách trang")
 
             TextField("Tên sổ", text: titleBinding)
                 .textFieldStyle(.plain)
@@ -86,13 +94,15 @@ struct EditorToolbar: View {
                 .help("Làm lại (⇧⌘Z)")
 
             Menu {
-                Button("Trang mới (giống trang hiện tại)") { editor.addPage() }
-                Menu("Trang mới với mẫu giấy") {
-                    ForEach(PaperStyle.allCases) { s in
-                        Button(s.title) { editor.addPage(style: s) }
+                if !board {
+                    Button("Trang mới (giống trang hiện tại)") { editor.addPage() }
+                    Menu("Trang mới với mẫu giấy") {
+                        ForEach(PaperStyle.allCases) { s in
+                            Button(s.title) { editor.addPage(style: s) }
+                        }
                     }
+                    Divider()
                 }
-                Divider()
                 Button("Chèn ảnh…") { editor.insertImagesWithPanel() }
                 Button("Dán từ clipboard") { editor.pasteFromClipboard(onto: nil) }
                 Button("Nhập PDF / Word / tài liệu…") { editor.importDocumentsWithPanel() }
@@ -101,7 +111,7 @@ struct EditorToolbar: View {
             }
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("Thêm trang, ảnh, tài liệu")
+            .help(board ? "Thêm ảnh, chữ, tài liệu" : "Thêm trang, ảnh, tài liệu")
 
             HStack(spacing: 4) {
                 Button { editor.commands.send(.zoomOut) } label: { Image(systemName: "minus.magnifyingglass") }
@@ -113,12 +123,12 @@ struct EditorToolbar: View {
                 Button { editor.commands.send(.zoomIn) } label: { Image(systemName: "plus.magnifyingglass") }
                     .help("Phóng to (⌘=)")
                 Button { editor.commands.send(.fitWidth) } label: { Image(systemName: "arrow.left.and.right.square") }
-                    .help("Vừa chiều rộng (⌘0)")
+                    .help(board ? "Vừa nội dung (⌘0)" : "Vừa chiều rộng (⌘0)")
             }
 
             Menu {
-                Button("Xuất cả sổ thành PDF…") { editor.exportPDFWithPanel() }
-                Button("Xuất trang hiện tại thành PNG…") { editor.exportCurrentPagePNG() }
+                Button(board ? "Xuất bảng thành PDF…" : "Xuất cả sổ thành PDF…") { editor.exportPDFWithPanel() }
+                Button(board ? "Xuất bảng thành PNG…" : "Xuất trang hiện tại thành PNG…") { editor.exportCurrentPagePNG() }
             } label: {
                 Image(systemName: "square.and.arrow.up")
             }
@@ -387,10 +397,16 @@ struct StatusBar: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Text("Trang \(editor.currentPageIndex + 1)/\(editor.notebook.pages.count)")
+            if editor.notebook.isWhiteboard {
+                Text("Bảng trắng")
+            } else {
+                Text("Trang \(editor.currentPageIndex + 1)/\(editor.notebook.pages.count)")
+            }
             Text("\(Int((editor.zoom * 100).rounded()))%")
             Spacer()
-            Text("P bút · H dạ quang · E tẩy · L chọn · T chữ · G cuộn · giữ Space để cuộn · ⌘V dán")
+            Text(editor.notebook.isWhiteboard
+                 ? "P bút · H dạ quang · E tẩy · L chọn · T chữ · G cuộn · Space để cuộn · ⌘+cuộn hoặc chụm để phóng · ⌘V dán"
+                 : "P bút · H dạ quang · E tẩy · L chọn · T chữ · G cuộn · giữ Space để cuộn · ⌘V dán")
                 .foregroundStyle(.secondary)
         }
         .font(.caption)

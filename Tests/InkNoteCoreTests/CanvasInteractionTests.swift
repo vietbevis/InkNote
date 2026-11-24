@@ -1,0 +1,271 @@
+import AppKit
+import XCTest
+@testable import InkNoteCore
+
+@MainActor
+final class RecordingHost: PageCanvasHost {
+    let pageID: UUID
+    var rects: [CGRect?] = []
+    init(_ id: UUID) { pageID = id }
+    func setNeedsRedraw(_ rect: CGRect?) { rects.append(rect) }
+    func commitTextEditing() {}
+    func toolChanged() {}
+}
+
+@MainActor
+final class CanvasInteractionTests: XCTestCase {
+    private var lib: LibraryStore!
+
+    override func setUp() async throws {
+        lib = LibraryStore(root: tempDir("lib"), moveToTrash: false)
+    }
+
+    private func board() throws -> (NotebookEditor, UUID, CanvasInteraction) {
+        let id = try lib.createWhiteboard(title: "b")
+        let ed = try NotebookEditor(id: id, library: lib)
+        let pid = ed.notebook.pages[0].id
+        return (ed, pid, CanvasInteraction(editor: ed, pageID: pid))
+    }
+
+    private func drag(_ ci: CanvasInteraction, from a: CGPoint, to b: CGPoint, steps: Int = 20,
+                      mods: NSEvent.ModifierFlags = [], tool: Tool? = nil) {
+        _ = ci.down(at: a, pressure: 1, modifiers: mods, clickCount: 1, tool: tool)
+        for i in 1...steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            _ = ci.dragged(to: CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t), pressure: 1)
+        }
+        _ = ci.up(at: b, modifiers: mods)
+    }
+
+    private func undoDepth(_ ed: NotebookEditor) -> Int {
+        var n = 0
+        while ed.canUndo { ed.undo(); n += 1 }
+        for _ in 0..<n { ed.redo() }
+        return n
+    }
+
+    func testPenDragAddsOneStroke() throws {
+        let (ed, pid, ci) = try board()
+        ed.tool = .pen
+        _ = ci.down(at: CGPoint(x: 100, y: 100), pressure: 1, modifiers: [], clickCount: 1)
+        XCTAssertTrue(ci.isBusy)
+        XCTAssertNotNil(ci.live)
+        var dirty = CGRect.null
+        for i in 1...20 {
+            let p = CGPoint(x: 100 + CGFloat(i) * 5, y: 100 + CGFloat(i % 3))
+            let r = ci.dragged(to: p, pressure: 1)
+            XCTAssertNotNil(r)
+            XCTAssertTrue(r!.contains(p), "dirty rect covers the new segment")
+            dirty = dirty.union(r!)
+        }
+        XCTAssertNotNil(ci.up(at: CGPoint(x: 200, y: 100), modifiers: []))
+        XCTAssertFalse(ci.isBusy)
+        XCTAssertNil(ci.live)
+        XCTAssertEqual(ed.page(pid)?.strokes.count, 1)
+        XCTAssertEqual(ed.page(pid)?.strokes.first?.color, ed.penColor)
+        XCTAssertEqual(undoDepth(ed), 1)
+    }
+
+    func testHighlighterShiftMakesStraightLine() throws {
+        let (ed, pid, ci) = try board()
+        ed.tool = .highlighter
+        ed.straightHighlighter = false
+        drag(ci, from: CGPoint(x: 0, y: 0), to: CGPoint(x: 200, y: 30), mods: [.shift])
+        let s = try XCTUnwrap(ed.page(pid)?.strokes.first)
+        XCTAssertEqual(s.kind, .highlighter)
+        XCTAssertEqual(s.points.count, 2)
+    }
+
+    func testEraserGestureIsOneUndoStep() throws {
+        let (ed, pid, ci) = try board()
+        for i in 0..<10 { ed.addStroke(Fixtures.line(from: 0, to: 300, y: CGFloat(i) * 20, n: 30), to: pid) }
+        let before = undoDepth(ed)
+        let rev = ed.revision(of: pid)
+        ed.tool = .eraser
+        ed.eraserMode = .stroke
+        _ = ci.down(at: CGPoint(x: 150, y: -10), pressure: 1, modifiers: [], clickCount: 1)
+        var sawContentRevision = false
+        for i in 1...20 {
+            _ = ci.dragged(to: CGPoint(x: 150, y: CGFloat(i) * 10), pressure: 1)
+            if ed.revision(of: pid) > rev { sawContentRevision = true }
+        }
+        _ = ci.up(at: CGPoint(x: 150, y: 200), modifiers: [])
+        XCTAssertTrue(sawContentRevision, "erase samples bump the page revision (tile staleness)")
+        XCTAssertEqual(ed.page(pid)?.strokes.count, 0)
+        XCTAssertEqual(undoDepth(ed), before + 1)
+        ed.undo()
+        XCTAssertEqual(ed.page(pid)?.strokes.count, 10)
+    }
+
+    func testLassoSelectsAndMoves() throws {
+        let (ed, pid, ci) = try board()
+        let target = Fixtures.line(from: 100, to: 140, y: 100)
+        let other = Fixtures.line(from: 500, to: 540, y: 500)
+        ed.addStroke(target, to: pid)
+        ed.addStroke(other, to: pid)
+        ed.tool = .lasso
+        // Vòng lasso quanh nét đầu.
+        let ring = (0...24).map { i -> CGPoint in
+            let a = CGFloat(i) / 24 * 2 * .pi
+            return CGPoint(x: 120 + cos(a) * 60, y: 100 + sin(a) * 40)
+        }
+        _ = ci.down(at: ring[0], pressure: 1, modifiers: [], clickCount: 1)
+        for p in ring.dropFirst() { _ = ci.dragged(to: p, pressure: 1) }
+        XCTAssertEqual(ci.lassoPath.count, ring.count)
+        _ = ci.up(at: ring.last!, modifiers: [])
+        XCTAssertTrue(ci.lassoPath.isEmpty)
+        XCTAssertEqual(ed.selection?.strokeIDs, [target.id])
+        // Kéo bên trong vùng chọn → dịch chuyển.
+        _ = ci.down(at: CGPoint(x: 120, y: 100), pressure: 1, modifiers: [], clickCount: 1)
+        _ = ci.dragged(to: CGPoint(x: 150, y: 140), pressure: 1)
+        XCTAssertEqual(ci.moveOffset, CGSize(width: 30, height: 40))
+        _ = ci.up(at: CGPoint(x: 150, y: 140), modifiers: [])
+        XCTAssertEqual(ci.moveOffset, .zero)
+        let moved = try XCTUnwrap(ed.page(pid)?.strokes.first { ed.selection?.strokeIDs.contains($0.id) == true })
+        XCTAssertEqual(moved.points.first!.x, 130, accuracy: 1e-9)
+        XCTAssertEqual(moved.points.first!.y, 140, accuracy: 1e-9)
+        XCTAssertTrue(ed.page(pid)!.strokes.contains { $0.id == other.id })
+    }
+
+    func testResizeHandleResizesImageElement() throws {
+        let (ed, pid, ci) = try board()
+        let el = PageElement(frame: CGRect(x: -400, y: -300, width: 200, height: 100), content: .image(asset: "x.png"))
+        ed.mutatePage(pid) { $0.elements.append(el) }
+        ed.tool = .lasso
+        ed.select(on: pid, strokes: [], elements: [el.id])
+        let b = ed.selectionBounds()!.insetBy(dx: -4, dy: -4)
+        let handle = try XCTUnwrap(ci.resizeHandleRect(for: b))
+        let start = CGPoint(x: handle.midX, y: handle.midY)
+        _ = ci.down(at: start, pressure: 1, modifiers: [], clickCount: 1)
+        _ = ci.dragged(to: CGPoint(x: start.x + 100, y: start.y), pressure: 1)
+        XCTAssertEqual(ci.resizeOverride?.frame.width, 300)
+        _ = ci.up(at: CGPoint(x: start.x + 100, y: start.y), modifiers: [])
+        let f = try XCTUnwrap(ed.page(pid)?.elements.first?.frame)
+        XCTAssertEqual(f, CGRect(x: -400, y: -300, width: 300, height: 150))
+    }
+
+    func testTextToolAsksViewToBeginEditing() throws {
+        let (ed, pid, ci) = try board()
+        let tc = TextContent(string: "xin chào", fontSize: 16, color: .ink)
+        let el = PageElement(frame: CGRect(x: -50, y: -50, width: 100, height: 30), content: .text(tc))
+        ed.mutatePage(pid) { $0.elements.append(el) }
+        var calls: [(UUID?, CGPoint)] = []
+        ci.onBeginTextEditing = { e, p in calls.append((e?.id, p)) }
+        ed.tool = .text
+        _ = ci.down(at: CGPoint(x: -40, y: -40), pressure: 1, modifiers: [], clickCount: 1)
+        _ = ci.down(at: CGPoint(x: 900, y: 900), pressure: 1, modifiers: [], clickCount: 1)
+        XCTAssertEqual(calls.count, 2)
+        XCTAssertEqual(calls[0].0, el.id)
+        XCTAssertNil(calls[1].0)
+        XCTAssertEqual(calls[1].1, CGPoint(x: 900, y: 900))
+        XCTAssertFalse(ci.isBusy)
+        // Lasso: nhấp đúp vào khung chữ đang chọn cũng mở soạn chữ.
+        ed.tool = .lasso
+        ed.select(on: pid, strokes: [], elements: [el.id])
+        _ = ci.down(at: CGPoint(x: -40, y: -40), pressure: 1, modifiers: [], clickCount: 2)
+        XCTAssertEqual(calls.count, 3)
+        XCTAssertNil(ed.selection)
+    }
+
+    func testNegativeWorldCoordinatesWork() throws {
+        let (ed, pid, ci) = try board()
+        ed.tool = .pen
+        drag(ci, from: CGPoint(x: -5000, y: -5000), to: CGPoint(x: -4900, y: -5000))
+        let s = try XCTUnwrap(ed.page(pid)?.strokes.first)
+        XCTAssertEqual(s.points.first!.x, -5000, accuracy: 0.5)
+        XCTAssertEqual(s.points.first!.y, -5000, accuracy: 0.5)
+        XCTAssertEqual(s.points.last!.x, -4900, accuracy: 0.5)
+        XCTAssertTrue(s.bounds.contains(CGPoint(x: -4950, y: -5000)))
+        // Tẩy và lasso hoạt động ở vùng âm (chỉ mục không gian).
+        XCTAssertEqual(ed.strokeIndices(on: pid, in: CGRect(x: -5100, y: -5100, width: 300, height: 200)), [0])
+    }
+
+    func testHandToolIsIgnoredByInteraction() throws {
+        let (ed, pid, ci) = try board()
+        XCTAssertNil(ci.down(at: .zero, pressure: 1, modifiers: [], clickCount: 1, tool: .hand))
+        XCTAssertFalse(ci.isBusy)
+        XCTAssertEqual(ed.page(pid)?.strokes.count, 0)
+    }
+
+    func testViewScaleControlsMinimumPointDistance() throws {
+        let (ed, pid, ci) = try board()
+        ed.tool = .pen
+        ci.viewScale = 0.05   // rất xa: 0.35 / 0.05 = 7 pt thế giới
+        _ = ci.down(at: .zero, pressure: 1, modifiers: [], clickCount: 1)
+        XCTAssertNil(ci.dragged(to: CGPoint(x: 3, y: 0), pressure: 1), "too close at this zoom")
+        XCTAssertNotNil(ci.dragged(to: CGPoint(x: 10, y: 0), pressure: 1))
+        _ = ci.up(at: CGPoint(x: 10, y: 0), modifiers: [])
+        XCTAssertEqual(ed.page(pid)?.strokes.first?.points.count, 2)
+    }
+
+    // MARK: editor changes for the board
+
+    func testUndoReportsDiffBoundsToHost() throws {
+        let (ed, pid, _) = try board()
+        let host = RecordingHost(pid)
+        ed.register(host)
+        let s = Fixtures.line(from: -3000, to: -2900, y: -3000)
+        ed.addStroke(s, to: pid)
+        host.rects = []
+        ed.undo()
+        let r = try XCTUnwrap(host.rects.compactMap { $0 }.first, "undo reports a dirty rect, not a full redraw")
+        XCTAssertTrue(r.contains(s.bounds))
+        XCTAssertLessThan(r.width, 1000)
+        host.rects = []
+        ed.setPaper(.grid, at: 0)
+        XCTAssertTrue(host.rects.contains { $0 == nil }, "page-level change → full redraw")
+    }
+
+    func testDiffAffectedBounds() throws {
+        let pid = UUID()
+        let a = Fixtures.line(from: 0, to: 10, y: 0), b = Fixtures.line(from: 100, to: 110, y: 50)
+        let el = PageElement(frame: CGRect(x: -20, y: -20, width: 5, height: 5), content: .image(asset: "a"))
+        let d = PageDiff(pageID: pid, removedStrokes: [(0, a)], addedStrokes: [(0, b)], addedElements: [(0, el)])
+        let r = try XCTUnwrap(d.affectedBounds)
+        XCTAssertTrue(r.contains(a.bounds) && r.contains(b.bounds) && r.contains(el.frame))
+        let meta = PageMeta(background: .paper(.lined), paperColor: .white, size: CGSize(width: 1, height: 1))
+        XCTAssertNil(PageDiff(pageID: pid, oldMeta: meta, newMeta: meta).affectedBounds)
+    }
+
+    func testImageOnBoardIsNotClampedToNominalPage() throws {
+        let (ed, pid, _) = try board()
+        let name = try ed.assets.add(data: Fixtures.png(width: 400, height: 200), ext: "png")
+        ed.addImageElement(named: name, size: CGSize(width: 400, height: 200), to: pid, at: CGPoint(x: -8000, y: 12000))
+        let f = try XCTUnwrap(ed.page(pid)?.elements.first?.frame)
+        XCTAssertEqual(f.midX, -8000, accuracy: 1e-6)
+        XCTAssertEqual(f.midY, 12000, accuracy: 1e-6)
+        XCTAssertEqual(f.size, CGSize(width: 400, height: 200))
+    }
+
+    func testPasteTextOnBoardGoesToGivenPoint() throws {
+        let (ed, pid, _) = try board()
+        let pb = NSPasteboard.general
+        let saved = pb.string(forType: .string)
+        defer { pb.clearContents(); if let saved { pb.setString(saved, forType: .string) } }
+        pb.clearContents()
+        pb.setString("ghi chú", forType: .string)
+        XCTAssertTrue(ed.pasteFromClipboard(onto: pid, at: CGPoint(x: -700, y: 300)))
+        let f = try XCTUnwrap(ed.page(pid)?.elements.first?.frame)
+        XCTAssertTrue(f.contains(CGPoint(x: -700, y: 300)))
+    }
+
+    func testDocumentDroppedOnBoardBecomesImageElements() async throws {
+        let (ed, pid, _) = try board()
+        let url = tempDir().appendingPathComponent("doc.pdf")
+        try Fixtures.pdf(pages: 3).write(to: url)
+        await ed.insertDocumentsAsImages([url], on: pid, at: CGPoint(x: -100, y: -100))
+        XCTAssertEqual(ed.notebook.pages.count, 1, "a board never gains pages")
+        let els = try XCTUnwrap(ed.page(pid)?.elements)
+        XCTAssertEqual(els.count, 3)
+        guard els.count == 3 else { return }
+        for e in els {
+            guard case .image(let asset) = e.content else { return XCTFail("image expected") }
+            XCTAssertEqual(ed.assets.imagePixelSize(asset)?.width, 600, "page rendered at 2x")
+        }
+        XCTAssertEqual(els[0].frame.minX, -100, accuracy: 1e-6)
+        XCTAssertGreaterThan(els[1].frame.minY, els[0].frame.maxY)
+        XCTAssertEqual(undoDepth(ed), 1)
+        let assetFiles = try FileManager.default.contentsOfDirectory(atPath: ed.assets.folder.path)
+        XCTAssertFalse(assetFiles.contains { $0.hasSuffix(".pdf") }, "intermediate PDF asset removed")
+    }
+}

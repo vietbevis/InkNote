@@ -256,6 +256,39 @@ final class BoardTileStoreTests: XCTestCase {
         XCTAssertGreaterThan(ink(o), 0)
     }
 
+    /// Nét nhỏ trên màn hình được vẽ thành polyline thô (không nội suy, không vào cache hình học) — vẫn có mực.
+    func testSmallStrokesUseCheapPolyline() {
+        let s = Fixtures.stroke([(10, 10), (30, 20), (50, 10), (70, 20)], width: 2)
+        let page = board([s])
+        let ctx = CGContext(data: nil, width: 100, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        var o = RenderOptions()
+        o.drawBackground = false
+        o.clipToPage = false
+        o.scale = 1
+        o.simplifyBelowScreenSize = 200
+        PageRenderer.drawPage(page, in: ctx, assets: nil, options: o)
+        XCTAssertNil(StrokeGeometry.cache.object(forKey: s.id as NSUUID), "no Catmull-Rom geometry built")
+        let data = ctx.data!.assumingMemoryBound(to: UInt8.self)
+        XCTAssertGreaterThan((0..<(100 * 100)).reduce(0) { $0 + (data[$1 * 4 + 3] > 0 ? 1 : 0) }, 50)
+        o.simplifyBelowScreenSize = nil
+        PageRenderer.drawPage(page, in: ctx, assets: nil, options: o)
+        XCTAssertNotNil(StrokeGeometry.cache.object(forKey: s.id as NSUUID))
+    }
+
+    /// Bảng 50k nét: thumbnail (vùng nội dung) phải đủ nhanh để lưu nền không bị nghẽn.
+    func testBoardThumbnailOf50kStrokesIsFast() {
+        var rng = SeededRNG(seed: 77)
+        let strokes = (0..<50_000).map { _ in Fixtures.randomStroke(&rng, in: CGSize(width: 20_000, height: 20_000)) }
+        let nb = Notebook(id: UUID(), title: "b", created: Date(), modified: Date(), pages: [board(strokes)], kind: .whiteboard)
+        let t0 = CFAbsoluteTimeGetCurrent()
+        XCTAssertNotNil(PageRenderer.thumbnailPNG(for: nb, assets: nil, width: 320))
+        let dt = CFAbsoluteTimeGetCurrent() - t0
+        print("PERF board thumbnail 50k: \(String(format: "%.3f", dt)) s")
+        XCTAssertLessThan(dt, 1.0)
+    }
+
     func testRenderTileWith50kStrokes() {
         var rng = SeededRNG(seed: 50)
         var strokes: [Stroke] = []

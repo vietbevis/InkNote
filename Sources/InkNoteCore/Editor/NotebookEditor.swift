@@ -116,6 +116,8 @@ public final class NotebookEditor: ObservableObject {
 
     /// Số thứ tự thay đổi của trang (tăng mỗi lần nội dung đổi, kể cả undo/redo) — khoá cache thumbnail/tile.
     public func revision(of pageID: UUID) -> Int { revisions[pageID] ?? 0 }
+    /// Bảng trắng: tâm khung nhìn hiện tại (toạ độ thế giới) — nơi đặt ảnh/chữ khi không có điểm cụ thể.
+    public var viewportCenter: CGPoint? = nil
     public func register(_ host: PageCanvasHost) { hosts[host.pageID] = WeakHost(host) }
     public func unregister(pageID: UUID) { hosts[pageID] = nil }
     public func refresh(_ pageID: UUID) { hosts[pageID]?.host?.setNeedsRedraw(nil) }
@@ -149,9 +151,10 @@ public final class NotebookEditor: ObservableObject {
         if canRedo != !redoStack.isEmpty { canRedo = !redoStack.isEmpty }
     }
 
+    /// `dirty`: vùng thay đổi (nil = cả trang; `.null` = không có gì cần vẽ lại).
     private func pageDidChange(_ id: UUID, dirty: CGRect? = nil) {
         revisions[id, default: 0] += 1
-        hosts[id]?.host?.setNeedsRedraw(dirty)
+        if dirty?.isNull != true { hosts[id]?.host?.setNeedsRedraw(dirty) }
         scheduleSave()
     }
 
@@ -172,7 +175,7 @@ public final class NotebookEditor: ObservableObject {
         body(&notebook.pages[i])
         guard let diff = PageDiff.make(old: old, new: notebook.pages[i]) else { return }
         pushUndo(.page(diff))
-        pageDidChange(id)
+        pageDidChange(id, dirty: diff.affectedBounds)
     }
 
     /// Một thao tác khác xen vào giữa cử chỉ tẩy: chốt phần đã tẩy thành bước undo riêng trước,
@@ -226,7 +229,7 @@ public final class NotebookEditor: ObservableObject {
         case .page(let d):
             guard let i = pageIndex(d.pageID) else { return e }
             if forward { d.apply(&notebook.pages[i]) } else { d.revert(&notebook.pages[i]) }
-            pageDidChange(d.pageID)
+            pageDidChange(d.pageID, dirty: d.affectedBounds)
             return e   // diff đối xứng: dùng lại chính nó cho chiều ngược lại
         case .pages(let ps):
             let cur = notebook.pages
@@ -247,10 +250,9 @@ public final class NotebookEditor: ObservableObject {
         guard let g = gesture else { return }
         gesture = nil
         guard g.changed, let i = pageIndex(g.pageID) else { return }
-        if let diff = PageDiff.make(old: g.snapshot, new: notebook.pages[i]) {
-            pushUndo(.page(diff))
-        }
-        pageDidChange(g.pageID)
+        let diff = PageDiff.make(old: g.snapshot, new: notebook.pages[i])
+        if let diff { pushUndo(.page(diff)) }
+        pageDidChange(g.pageID, dirty: diff.map { $0.affectedBounds } ?? .null)
     }
 
     // MARK: - Spatial index
@@ -269,11 +271,20 @@ public final class NotebookEditor: ObservableObject {
         if gesture?.pageID == pageID {
             return strokes.indices.filter { strokes[$0].bounds.intersects(rect) }
         }
+        return spatialIndex(on: pageID).query(rect)
+    }
+
+    /// Lưới không gian của trang (cache theo revision, dùng chung với `strokeIndices`) — cho snapshot tile nền.
+    public func spatialIndex(on pageID: UUID) -> SpatialGrid {
+        guard let i = pageIndex(pageID) else { return SpatialGrid() }
+        let strokes = notebook.pages[i].strokes
+        let rev = revisions[pageID] ?? 0
+        if let c = gridCache[pageID], c.rev == rev, c.grid.count == strokes.count { return c.grid }
         var g = SpatialGrid()
         g.build(from: strokes)
         gridBuildCount += 1
         gridCache[pageID] = (g, rev)
-        return g.query(rect)
+        return g
     }
 
     // MARK: - Ink
@@ -326,6 +337,7 @@ public final class NotebookEditor: ObservableObject {
         }
         notebook.pages[i].strokes = result
         gridCache[pageID] = nil
+        revisions[pageID, default: 0] += 1   // nội dung đổi: tile/thumbnail theo revision phải làm mới
         if gesture?.pageID == pageID { gesture?.changed = true }
         markDirty()   // đóng/thoát giữa lúc kéo tẩy vẫn lưu phần đã tẩy
         return dirty
@@ -544,13 +556,17 @@ public final class NotebookEditor: ObservableObject {
 
     public func addImageElement(named name: String, size: CGSize, to pageID: UUID, at point: CGPoint?) {
         guard let p = page(pageID) else { return }
-        let maxW = p.size.width * 0.6, maxH = p.size.height * 0.5
+        let board = notebook.isWhiteboard
+        // Bảng trắng không có khung trang: giới hạn kích thước cố định, không kẹp vào trang danh nghĩa.
+        let maxW = board ? 800 : p.size.width * 0.6, maxH = board ? 800 : p.size.height * 0.5
         let s = min(1, maxW / max(size.width, 1), maxH / max(size.height, 1))
         let sz = CGSize(width: size.width * s, height: size.height * s)
-        let c = point ?? CGPoint(x: p.size.width / 2, y: p.size.height / 2)
+        let c = point ?? (board ? viewportCenter : nil) ?? CGPoint(x: p.size.width / 2, y: p.size.height / 2)
         var f = CGRect(x: c.x - sz.width / 2, y: c.y - sz.height / 2, width: sz.width, height: sz.height)
-        f.origin.x = min(max(0, f.origin.x), max(0, p.size.width - f.width))
-        f.origin.y = min(max(0, f.origin.y), max(0, p.size.height - f.height))
+        if !board {
+            f.origin.x = min(max(0, f.origin.x), max(0, p.size.width - f.width))
+            f.origin.y = min(max(0, f.origin.y), max(0, p.size.height - f.height))
+        }
         let el = PageElement(frame: f, content: .image(asset: name))
         mutatePage(pageID) { $0.elements.append(el) }
         tool = .lasso
@@ -566,26 +582,37 @@ public final class NotebookEditor: ObservableObject {
                 docs.append(url)
             }
         }
-        if !docs.isEmpty, let idx = pageIndex(pageID) {
+        guard !docs.isEmpty else { return }
+        if notebook.isWhiteboard {
+            let at = point ?? viewportCenter ?? .zero
+            Task { await insertDocumentsAsImages(docs, on: pageID, at: at) }
+        } else if let idx = pageIndex(pageID) {
             Task { await insertDocuments(docs, after: idx) }
         }
     }
 
     /// Dán từ clipboard: file → như kéo thả, ảnh → phần tử ảnh, chữ → khung chữ.
     @discardableResult
-    public func pasteFromClipboard(onto pageID: UUID?) -> Bool {
+    public func pasteFromClipboard(onto pageID: UUID?, at point: CGPoint? = nil) -> Bool {
         guard let pid = pageID ?? currentPage?.id, let p = page(pid) else { return false }
         let pb = NSPasteboard.general
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !urls.isEmpty {
-            handleDrop(urls, on: pid, at: nil)
+            handleDrop(urls, on: pid, at: point)
             return true
         }
-        if let img = NSImage(pasteboard: pb) { return addImage(img, to: pid, at: nil) }
+        if let img = NSImage(pasteboard: pb) { return addImage(img, to: pid, at: point) }
         if let s = pb.string(forType: .string), !s.isEmpty {
             let tc = TextContent(string: s, fontSize: textSize, color: penColor)
-            let w = p.size.width - 120
-            let frame = CGRect(x: 60, y: 80, width: w, height: TextMetrics.height(tc, width: w))
+            let frame: CGRect
+            if notebook.isWhiteboard {
+                let w: CGFloat = 480, h = TextMetrics.height(tc, width: w)
+                let c = point ?? viewportCenter ?? .zero
+                frame = CGRect(x: c.x - w / 2, y: c.y - h / 2, width: w, height: h)
+            } else {
+                let w = p.size.width - 120
+                frame = CGRect(x: 60, y: 80, width: w, height: TextMetrics.height(tc, width: w))
+            }
             let el = PageElement(frame: frame, content: .text(tc))
             mutatePage(pid) { $0.elements.append(el) }
             tool = .lasso
@@ -593,6 +620,52 @@ public final class NotebookEditor: ObservableObject {
             return true
         }
         return false
+    }
+
+    /// Bảng trắng: tài liệu thả vào thành các phần tử ảnh (mỗi trang render 2x, tối đa 10 trang/tài liệu).
+    public func insertDocumentsAsImages(_ urls: [URL], on pageID: UUID, at point: CGPoint) async {
+        guard !isClosed else { return }
+        beginBusy("Đang nhập tài liệu…")
+        defer { endBusy() }
+        let assets = self.assets
+        var elements: [PageElement] = []
+        var failures: [String] = []
+        var y = point.y
+        for url in urls {
+            do {
+                let pages = Array(try await DocumentImporter.makePages(from: url, assets: assets).prefix(10))
+                // Render từng trang thành PNG 2x ngoài main thread; tài liệu trung gian (PDF) bị xoá sau đó.
+                let rendered: [(name: String, size: CGSize)] = try await Task.detached(priority: .userInitiated) {
+                    var out: [(name: String, size: CGSize)] = []
+                    for pg in pages {
+                        guard let img = PageRenderer.renderImage(pg, assets: assets, scale: 2),
+                              let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
+                        else { throw ImportError.unreadable }
+                        out.append((try assets.add(data: png, ext: "png"), pg.size))
+                    }
+                    var sources = Set<String>()
+                    for pg in pages {
+                        switch pg.background {
+                        case .pdf(let a, _), .image(let a): sources.insert(a)
+                        case .paper: break
+                        }
+                    }
+                    for a in sources { assets.remove(a) }
+                    return out
+                }.value
+                for r in rendered {
+                    elements.append(PageElement(frame: CGRect(x: point.x, y: y, width: r.size.width, height: r.size.height),
+                                                content: .image(asset: r.name)))
+                    y += r.size.height + 24
+                }
+            } catch {
+                failures.append("• \(url.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+        guard !isClosed else { return }
+        if !failures.isEmpty { errorMessage = "Không nhập được:\n" + failures.joined(separator: "\n") }
+        guard !elements.isEmpty, page(pageID) != nil else { return }
+        mutatePage(pageID) { $0.elements.append(contentsOf: elements) }
     }
 
     // MARK: - Export
@@ -605,16 +678,24 @@ public final class NotebookEditor: ObservableObject {
         defer { endBusy() }
         let pages = notebook.pages
         let assets = self.assets
+        let board = notebook.isWhiteboard
         try await Task.detached(priority: .userInitiated) {
-            try PageRenderer.exportPDF(pages: pages, assets: assets, to: url)
+            if board, let page = pages.first {
+                try PageRenderer.exportBoardPDF(page, assets: assets, to: url)
+            } else {
+                try PageRenderer.exportPDF(pages: pages, assets: assets, to: url)
+            }
         }.value
     }
 
     /// PNG của một trang (độ phân giải `scale` × point); nil nếu không render được.
     public func pagePNGData(at index: Int, scale: CGFloat = 3) -> Data? {
         if !isClosed { endAllTextEditing() }
-        guard notebook.pages.indices.contains(index),
-              let cg = PageRenderer.renderImage(notebook.pages[index], assets: assets, scale: scale, fullResolutionImages: true)
+        guard notebook.pages.indices.contains(index) else { return nil }
+        if notebook.isWhiteboard {
+            return PageRenderer.boardPNGData(notebook.pages[index], assets: assets, scale: scale)
+        }
+        guard let cg = PageRenderer.renderImage(notebook.pages[index], assets: assets, scale: scale, fullResolutionImages: true)
         else { return nil }
         return NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])
     }

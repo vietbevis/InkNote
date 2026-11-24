@@ -1,0 +1,709 @@
+import AppKit
+import Combine
+import InkNoteCore
+import SwiftUI
+
+/// Bảng trắng vô hạn trong SwiftUI.
+struct WhiteboardCanvas: NSViewRepresentable {
+    let editor: NotebookEditor
+
+    func makeNSView(context: Context) -> WhiteboardView { WhiteboardView(editor: editor) }
+    func updateNSView(_ nsView: WhiteboardView, context: Context) {}
+    static func dismantleNSView(_ nsView: WhiteboardView, coordinator: ()) { nsView.detach() }
+}
+
+/// View cỡ khung nhìn cho bảng trắng. Toạ độ thế giới = toạ độ của trang duy nhất (không giới hạn);
+/// `camera` ánh xạ thế giới → view. `draw` chỉ chép tile đã render sẵn (cũ/thô hơn cũng được) rồi vẽ vector
+/// các vùng vừa đổi + nét đang vẽ — không bao giờ render tile trên main thread.
+final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
+    let pageID: UUID
+    weak var editor: NotebookEditor?
+    private(set) var camera = Camera()
+    private let interaction: CanvasInteraction
+    private let store = BoardTileStore()
+    private var pending = PendingRegions()
+    /// Cấp tile đang dùng — chỉ đổi sau khi phóng/thu yên 250 ms.
+    private var tileLevel = 0
+    private var snapshot: BoardSnapshot?
+    private var seenRevision: Int
+    private var cameraReady = false
+    private var savedCamera: Camera?
+    private var tileUpdateScheduled = false
+    private var lastZoomPercent = -1
+    private var cancellable: AnyCancellable?
+    private lazy var levelDebounce = Debouncer(delay: 0.25) { [weak self] in self?.zoomSettled() }
+    private lazy var cameraSaveDebounce = Debouncer(delay: 0.8) { [weak self] in self?.persistCamera() }
+
+    // Nhập liệu
+    private var panLast: CGPoint?
+    private var spaceHeld = false
+    private var penIsEraser = false
+    private let pressureCurve = PressureCurve()
+    private var trackingArea: NSTrackingArea?
+
+    // Soạn chữ (khung NSTextView phóng theo zoom; toạ độ thế giới giữ trong editingFrame)
+    private var textView: NSTextView?
+    private var editingID: UUID?
+    private var editingContent = TextContent(string: "", fontSize: 16, color: .ink)
+    private var editingFrame = CGRect.zero
+
+    /// Vùng vector lớn hơn ngưỡng này (số nét) thì không vẽ đè — giữ tile cũ cho tới khi tile mới về.
+    private static let overlayStrokeCap = 6000
+    /// Không xin tile khi số tile phủ khung nhìn vượt ngưỡng (đang thu nhỏ, chờ đổi cấp).
+    private static let requestCap = 400
+
+    init(editor: NotebookEditor) {
+        self.editor = editor
+        let pid = editor.notebook.pages.first?.id ?? UUID()
+        pageID = pid
+        interaction = CanvasInteraction(editor: editor, pageID: pid)
+        seenRevision = editor.revision(of: pid)
+        savedCamera = editor.notebook.boardCamera
+        super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        interaction.onBeginTextEditing = { [weak self] el, p in self?.beginTextEditing(existing: el, at: p) }
+        registerForDraggedTypes([.fileURL, .png, .tiff])
+        editor.register(self)
+        cancellable = editor.commands.sink { [weak self] cmd in self?.handle(cmd) }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var isFlipped: Bool { true }
+    override var isOpaque: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private var page: Page? { editor?.page(pageID) }
+    private var backingScale: CGFloat { window?.backingScaleFactor ?? 2 }
+
+    private var activeTool: Tool {
+        if spaceHeld { return .hand }
+        if penIsEraser { return .eraser }
+        return editor?.tool ?? .pen
+    }
+
+    /// Gỡ khỏi editor: huỷ tile đang render. (Camera đã được chốt khi editor đóng: `close()` →
+    /// `endAllTextEditing()` → `commitTextEditing()` của view này, trước lần lưu đồng bộ.)
+    func detach() {
+        cancellable = nil
+        editor?.unregister(pageID: pageID)
+        store.removeAll()
+    }
+
+    // MARK: - Camera
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if !cameraReady, newSize.width > 50, newSize.height > 50 { setupInitialCamera() }
+        publishViewport()
+        scheduleTileUpdate()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        tileLevel = TileMath.level(forZoom: camera.zoom, backingScale: backingScale)
+        scheduleTileUpdate()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        zoomSettled()
+    }
+
+    private func setupInitialCamera() {
+        cameraReady = true
+        if let saved = savedCamera {
+            camera = saved
+        } else if let page, let b = PageRenderer.contentBounds(of: page) {
+            camera.fit(b, viewSize: bounds.size)
+        } else {
+            camera = Camera(offset: CGPoint(x: -40, y: -40), zoom: 1)
+        }
+        tileLevel = TileMath.level(forZoom: camera.zoom, backingScale: backingScale)
+        publishViewport()
+        needsDisplay = true
+    }
+
+    private func cameraChanged(zoomed: Bool) {
+        if textView != nil { commitTextEditing() }
+        if zoomed { levelDebounce.trigger() }
+        cameraSaveDebounce.trigger()
+        publishViewport()
+        scheduleTileUpdate()
+        needsDisplay = true
+    }
+
+    /// Tâm khung nhìn + % phóng cho editor (chỉ gán khi đổi để không làm SwiftUI vẽ lại thừa).
+    private func publishViewport() {
+        guard let editor else { return }
+        editor.viewportCenter = camera.viewToWorld(CGPoint(x: bounds.midX, y: bounds.midY))
+        let pct = Int((camera.zoom * 100).rounded())
+        if pct != lastZoomPercent {
+            lastZoomPercent = pct
+            // Có thể đang trong lượt layout của SwiftUI: đăng giá trị ở vòng runloop sau.
+            let z = camera.zoom
+            DispatchQueue.main.async { [weak editor] in editor?.zoom = z }
+        }
+    }
+
+    private func zoomSettled() {
+        let level = TileMath.level(forZoom: camera.zoom, backingScale: backingScale)
+        if level != tileLevel { tileLevel = level }
+        scheduleTileUpdate()
+        needsDisplay = true
+    }
+
+    private func persistCamera() {
+        guard cameraReady, let editor, savedCamera != camera else { return }
+        savedCamera = camera
+        editor.notebook.boardCamera = camera
+        editor.scheduleSave()
+    }
+
+    private func zoom(by f: CGFloat, at viewPoint: CGPoint) {
+        guard f.isFinite, f > 0 else { return }
+        let before = camera.zoom
+        camera.zoom(by: f, anchor: viewPoint)
+        if camera.zoom != before { cameraChanged(zoomed: true) }
+    }
+
+    private func pan(by d: CGSize) {
+        guard d.width != 0 || d.height != 0 else { return }
+        camera.pan(byViewDelta: d)
+        cameraChanged(zoomed: false)
+    }
+
+    private var viewCenter: CGPoint { CGPoint(x: bounds.midX, y: bounds.midY) }
+
+    private func handle(_ cmd: CanvasCommand) {
+        switch cmd {
+        case .zoomIn: zoom(by: 1.25, at: viewCenter)
+        case .zoomOut: zoom(by: 1 / 1.25, at: viewCenter)
+        case .actualSize: zoom(by: 1 / camera.zoom, at: viewCenter)
+        case .fitWidth: fitContent()
+        case .scrollToPage: break
+        }
+    }
+
+    private func fitContent() {
+        if let page, let b = PageRenderer.contentBounds(of: page) {
+            camera.fit(b, viewSize: bounds.size)
+        } else {
+            camera = Camera(offset: CGPoint(x: -40, y: -40), zoom: 1)
+        }
+        cameraChanged(zoomed: true)
+    }
+
+    // MARK: - Tiles
+
+    /// Gộp mọi yêu cầu cập nhật tile trong một vòng runloop.
+    private func scheduleTileUpdate() {
+        guard !tileUpdateScheduled else { return }
+        tileUpdateScheduled = true
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.tileUpdateScheduled = false
+                self.updateTiles()
+            }
+        }
+    }
+
+    private func updateTiles() {
+        guard let editor, let page, window != nil, cameraReady, bounds.width > 0, bounds.height > 0 else { return }
+        // Đang vẽ/tẩy/kéo: không dựng snapshot giữa cử chỉ (lớp vector lo phần đang đổi); xin lại khi thả.
+        guard !interaction.isBusy else { return }
+        let rev = editor.revision(of: pageID)
+        if snapshot?.version != rev {
+            snapshot = BoardSnapshot(page: page, index: editor.spatialIndex(on: pageID), assets: editor.assets, version: rev)
+        }
+        guard let snapshot else { return }
+        let visible = camera.visibleWorldRect(viewSize: bounds.size)
+        let ts = TileMath.tileWorldSize(level: tileLevel)
+        var keys = TileMath.tiles(covering: visible.insetBy(dx: -ts, dy: -ts), level: tileLevel)
+        guard !keys.isEmpty, keys.count <= Self.requestCap else { return }
+        let c = CGPoint(x: visible.midX, y: visible.midY)
+        func priority(_ k: TileKey) -> (Int, CGFloat) {
+            let r = TileMath.worldRect(of: k)
+            return (r.intersects(visible) ? 0 : 1, hypot(r.midX - c.x, r.midY - c.y))
+        }
+        keys.sort { priority($0) < priority($1) }
+        store.request(keys, snapshot: snapshot) { [weak self] k in self?.tileArrived(k) }
+        // Giữ thêm một khung nhìn mỗi phía (cuộn qua lại không render lại); cấp khác giao khung nhìn = ảnh thay thế.
+        let keep = TileMath.tiles(covering: visible.insetBy(dx: -visible.width, dy: -visible.height), level: tileLevel)
+        store.retainOnly(Set(keep.count <= 4 * Self.requestCap ? keep : keys), keepingOtherLevelsIntersecting: visible)
+    }
+
+    private func tileArrived(_ k: TileKey) {
+        let level = tileLevel
+        let visible = camera.visibleWorldRect(viewSize: bounds.size)
+        let store = self.store
+        pending.prune(level: level, visible: visible) { key, version in
+            guard let t = store.tile(key) else { return false }
+            return !t.stale && t.version >= version
+        }
+        let r = camera.worldToView(TileMath.worldRect(of: k))
+        if r.intersects(bounds) { setNeedsDisplay(r.insetBy(dx: -1, dy: -1)) }
+    }
+
+    // MARK: - PageCanvasHost
+
+    func setNeedsRedraw(_ rect: CGRect?) {
+        syncRevision(dirty: rect)
+        if let rect, !rect.isInfinite {
+            redraw(rect)
+        } else {
+            needsDisplay = true
+        }
+    }
+
+    /// Nội dung đổi (revision tăng): đánh dấu tile cũ, ghi vùng vector chờ, xin tile mới.
+    private func syncRevision(dirty rect: CGRect?) {
+        guard let editor else { return }
+        let rev = editor.revision(of: pageID)
+        guard rev != seenRevision else { return }
+        seenRevision = rev
+        if let rect, !rect.isInfinite, !rect.isNull {
+            store.invalidate(worldRect: rect)
+            pending.add(rect, version: rev)
+        } else {
+            store.invalidate(worldRect: .infinite)
+        }
+        scheduleTileUpdate()
+    }
+
+    func toolChanged() {
+        window?.invalidateCursorRects(for: self)
+        redraw(interaction.hover(at: nil, tool: activeTool))
+    }
+
+    /// Vùng thế giới cần vẽ lại; `.infinite` = cả view. Tẩy đổi nội dung mà không qua host —
+    /// nếu revision đã tăng thì vùng này chính là vùng đổi.
+    private func redraw(_ r: CGRect?) {
+        guard let r, !r.isNull else { return }
+        syncRevision(dirty: r)
+        if r.isInfinite { needsDisplay = true; return }
+        setNeedsDisplay(camera.worldToView(r).insetBy(dx: -2, dy: -2))
+    }
+
+    // MARK: - Drawing
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let editor, let page, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        syncRevision(dirty: nil)   // đổi mà không qua setNeedsRedraw (hiếm): coi cả bảng là cũ
+        let style: PaperStyle
+        if case .paper(let s) = page.background { style = s } else { style = .blank }
+        let world = camera.viewToWorld(dirtyRect)
+
+        // 1–2. Giấy + hoạ tiết (toạ độ view)
+        BoardPattern.draw(style, color: page.paperColor, camera: camera, viewRect: dirtyRect, in: ctx)
+        // 3. Tile
+        drawTiles(in: ctx, world: world)
+        // 4. Vùng vừa đổi + vùng đang thao tác (di chuyển/đổi cỡ/soạn chữ): vẽ vector đè lên tile
+        let opts = liveOptions(editor: editor)
+        for r in pending.regions(intersecting: world) {
+            drawVector(page, region: r, dirtyRect: dirtyRect, style: style, options: opts, capped: true, in: ctx)
+        }
+        for r in liveRegions(editor: editor, page: page) where r.intersects(world) {
+            drawVector(page, region: r, dirtyRect: dirtyRect, style: style, options: opts, capped: false, in: ctx)
+        }
+        // 5. Nét đang vẽ, lasso, vùng chọn, vòng tẩy
+        ctx.saveGState()
+        ctx.concatenate(camera.transform)
+        drawInteraction(in: ctx, world: world, editor: editor)
+        ctx.restoreGState()
+    }
+
+    private func drawTiles(in ctx: CGContext, world: CGRect) {
+        let bs = backingScale
+        var level = tileLevel
+        var keys = TileMath.tiles(covering: world, level: level)
+        if keys.isEmpty || keys.count > 2 * Self.requestCap {
+            level = TileMath.level(forZoom: camera.zoom, backingScale: bs)
+            keys = TileMath.tiles(covering: world, level: level)
+        }
+        ctx.saveGState()
+        ctx.interpolationQuality = .medium
+        for k in keys {
+            if let t = store.tile(k) {
+                blit(t.image, world: TileMath.worldRect(of: k), bs: bs, in: ctx)
+            } else {
+                for p in store.placeholders(for: k) {
+                    guard let img = p.image.cropping(to: p.sourceRect.integral) else { continue }
+                    blit(img, world: p.worldRect, bs: bs, in: ctx)
+                }
+            }
+        }
+        ctx.restoreGState()
+    }
+
+    /// Chép ảnh vào khung (toạ độ view) đã làm tròn theo pixel thiết bị — các tile liền nhau không hở khe.
+    private func blit(_ img: CGImage, world: CGRect, bs: CGFloat, in ctx: CGContext) {
+        let v = camera.worldToView(world)
+        func s(_ x: CGFloat) -> CGFloat { (x * bs).rounded() / bs }
+        let r = CGRect(x: s(v.minX), y: s(v.minY), width: s(v.maxX) - s(v.minX), height: s(v.maxY) - s(v.minY))
+        guard r.width > 0, r.height > 0 else { return }
+        PageRenderer.drawImageFlipped(img, in: r, ctx)
+    }
+
+    /// Tuỳ chọn vẽ dùng cho mọi lớp vector: phần đang di chuyển/đổi cỡ/soạn chữ.
+    private func liveOptions(editor: NotebookEditor) -> RenderOptions {
+        var o = RenderOptions()
+        o.clipToPage = false
+        o.drawBackground = false
+        o.allowSynchronousPDF = false
+        o.allowSynchronousImages = false
+        o.scale = camera.zoom * backingScale
+        o.minStrokeScreenSize = 0.75
+        o.simplifyBelowScreenSize = 6
+        if let sel = editor.selection, sel.pageID == pageID, case .move = interaction.phase {
+            o.movingIDs = sel.allIDs
+            o.moveOffset = interaction.moveOffset
+        }
+        if let r = interaction.resizeOverride { o.overrideFrames[r.id] = r.frame }
+        if let editingID { o.hiddenIDs.insert(editingID) }
+        return o
+    }
+
+    /// Vùng (thế giới) phải vẽ lại dạng vector vì tile còn chứa nội dung cũ: chỗ cũ + chỗ mới khi kéo/đổi cỡ, khung chữ đang soạn.
+    private func liveRegions(editor: NotebookEditor, page: Page) -> [CGRect] {
+        var out: [CGRect] = []
+        let pad = 6 / camera.zoom
+        if case .move = interaction.phase, let b = editor.selectionBounds() {
+            let d = interaction.moveOffset
+            out.append(b.union(b.offsetBy(dx: d.width, dy: d.height)).insetBy(dx: -pad, dy: -pad))
+        }
+        if let r = interaction.resizeOverride {
+            let old = page.elements.first { $0.id == r.id }?.frame ?? r.frame
+            out.append(old.union(r.frame).insetBy(dx: -pad, dy: -pad))
+        }
+        if let editingID, let el = page.elements.first(where: { $0.id == editingID }) {
+            out.append(el.frame.insetBy(dx: -pad, dy: -pad))
+        }
+        return out
+    }
+
+    private func drawVector(_ page: Page, region: CGRect, dirtyRect: CGRect, style: PaperStyle,
+                            options: RenderOptions, capped: Bool, in ctx: CGContext) {
+        guard let editor else { return }
+        let vr = camera.worldToView(region).intersection(dirtyRect).integral
+        guard !vr.isNull, vr.width > 0, vr.height > 0 else { return }
+        let worldClip = camera.viewToWorld(vr)
+        var o = options
+        var query = worldClip
+        if !o.movingIDs.isEmpty {
+            query = query.union(worldClip.offsetBy(dx: -o.moveOffset.width, dy: -o.moveOffset.height))
+        }
+        let indices = editor.strokeIndices(on: pageID, in: query)
+        if capped && indices.count > Self.overlayStrokeCap { return }
+        o.visibleStrokeIndices = indices
+        o.clip = worldClip
+        ctx.saveGState()
+        ctx.clip(to: vr)
+        BoardPattern.draw(style, color: page.paperColor, camera: camera, viewRect: vr, in: ctx)
+        ctx.concatenate(camera.transform)
+        PageRenderer.drawPage(page, in: ctx, assets: editor.assets, options: o)
+        ctx.restoreGState()
+    }
+
+    private func drawInteraction(in ctx: CGContext, world: CGRect, editor: NotebookEditor) {
+        let z = camera.zoom
+        if let live = interaction.live, !live.points.isEmpty {
+            let g = live.geometry
+            if live.kind == .highlighter {
+                PageRenderer.beginHighlighterLayer(ctx, clip: world)
+                PageRenderer.draw(g, kind: live.kind, color: interaction.liveColor, in: ctx)
+                PageRenderer.endHighlighterLayer(ctx)
+            } else {
+                PageRenderer.draw(g, kind: live.kind, color: interaction.liveColor, in: ctx)
+            }
+        }
+        let lasso = interaction.lassoPath
+        if lasso.count > 1 {
+            ctx.saveGState()
+            ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
+            ctx.setLineWidth(1.2 / z)
+            ctx.setLineDash(phase: 0, lengths: [4 / z, 3 / z])
+            ctx.addLines(between: lasso)
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+        if let b = interaction.selectionDisplayBounds() {
+            ctx.saveGState()
+            ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
+            ctx.setLineWidth(1 / z)
+            ctx.setLineDash(phase: 0, lengths: [5 / z, 3 / z])
+            ctx.stroke(b)
+            ctx.setLineDash(phase: 0, lengths: [])
+            if let h = interaction.resizeHandleRect(for: b) {
+                ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+                ctx.fill(h)
+                ctx.stroke(h)
+            }
+            ctx.restoreGState()
+        }
+        if activeTool == .eraser, let h = interaction.hoverPoint {
+            let r = editor.eraserSize / 2
+            ctx.saveGState()
+            ctx.setStrokeColor(NSColor.gray.cgColor)
+            ctx.setLineWidth(1 / z)
+            ctx.strokeEllipse(in: CGRect(x: h.x - r, y: h.y - r, width: r * 2, height: r * 2))
+            ctx.restoreGState()
+        }
+    }
+
+    // MARK: - Mouse / pen
+
+    private func pressure(of event: NSEvent) -> CGFloat {
+        guard editor?.usePressure ?? true, event.subtype == .tabletPoint else { return 1 }
+        return pressureCurve.widthFactor(forPressure: Double(event.pressure))
+    }
+
+    private func viewPoint(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let editor else { return }
+        if textView != nil {
+            commitTextEditing()
+            if activeTool == .text { return }   // bấm ra ngoài = kết thúc soạn chữ
+        }
+        window?.makeFirstResponder(self)
+        editor.setCurrentPage(pageID)
+        let vp = viewPoint(event)
+        let tool = activeTool
+        if tool == .hand {
+            panLast = vp
+            NSCursor.closedHand.set()
+            return
+        }
+        if tool == .pen || tool == .highlighter { NSEvent.isMouseCoalescingEnabled = false }
+        interaction.viewScale = camera.zoom
+        redraw(interaction.down(at: camera.viewToWorld(vp), pressure: pressure(of: event),
+                                modifiers: event.modifierFlags, clickCount: event.clickCount, tool: tool))
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let vp = viewPoint(event)
+        if let last = panLast {
+            pan(by: CGSize(width: vp.x - last.x, height: vp.y - last.y))
+            panLast = vp
+            return
+        }
+        redraw(interaction.dragged(to: camera.viewToWorld(vp), pressure: pressure(of: event)))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        NSEvent.isMouseCoalescingEnabled = true
+        if panLast != nil {
+            panLast = nil
+            window?.invalidateCursorRects(for: self)
+            return
+        }
+        redraw(interaction.up(at: camera.viewToWorld(viewPoint(event)), modifiers: event.modifierFlags))
+        scheduleTileUpdate()   // cử chỉ xong: dựng snapshot mới, xin tile cho vùng vừa đổi
+    }
+
+    /// Trackpad: hai ngón = cuộn; chuột có bánh xe hoặc giữ ⌘ = phóng/thu quanh con trỏ.
+    override func scrollWheel(with event: NSEvent) {
+        let vp = viewPoint(event)
+        if event.modifierFlags.contains(.command) || !event.hasPreciseScrollingDeltas {
+            let k: CGFloat = event.hasPreciseScrollingDeltas ? 0.01 : 0.1
+            zoom(by: exp(event.scrollingDeltaY * k), at: vp)
+        } else {
+            pan(by: CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY))
+        }
+    }
+
+    override func magnify(with event: NSEvent) {
+        zoom(by: 1 + event.magnification, at: viewPoint(event))
+    }
+
+    // MARK: - Hover / cursor
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let t = trackingArea { removeTrackingArea(t) }
+        let t = NSTrackingArea(rect: .zero,
+                               options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                               owner: self, userInfo: nil)
+        addTrackingArea(t)
+        trackingArea = t
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        interaction.viewScale = camera.zoom
+        redraw(interaction.hover(at: camera.viewToWorld(viewPoint(event)), tool: activeTool))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        redraw(interaction.hover(at: nil, tool: activeTool))
+    }
+
+    private static let dotCursor: NSCursor = {
+        let img = NSImage(size: NSSize(width: 8, height: 8), flipped: false) { r in
+            NSColor.darkGray.setFill()
+            NSBezierPath(ovalIn: r.insetBy(dx: 2, dy: 2)).fill()
+            return true
+        }
+        return NSCursor(image: img, hotSpot: NSPoint(x: 4, y: 4))
+    }()
+
+    override func resetCursorRects() {
+        let c: NSCursor
+        switch activeTool {
+        case .pen, .highlighter, .lasso: c = .crosshair
+        case .eraser: c = Self.dotCursor
+        case .text: c = .iBeam
+        case .hand: c = .openHand
+        }
+        addCursorRect(bounds, cursor: c)
+    }
+
+    override func tabletProximity(with event: NSEvent) {
+        penIsEraser = event.isEnteringProximity && event.pointingDeviceType == .eraser
+        window?.invalidateCursorRects(for: self)
+    }
+
+    // MARK: - Keyboard
+
+    override func keyDown(with event: NSEvent) {
+        guard let editor else { return super.keyDown(with: event) }
+        let mods = event.modifierFlags.intersection([.command, .control, .option])
+        if mods.isEmpty, event.keyCode == 49 {   // space: giữ để cuộn
+            if !spaceHeld {
+                spaceHeld = true
+                window?.invalidateCursorRects(for: self)
+            }
+            return
+        }
+        if CanvasKeys.handle(event, editor: editor) { return }
+        super.keyDown(with: event)
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == 49 {
+            spaceHeld = false
+            window?.invalidateCursorRects(for: self)
+            return
+        }
+        super.keyUp(with: event)
+    }
+
+    override func resignFirstResponder() -> Bool {
+        if spaceHeld {
+            spaceHeld = false
+            window?.invalidateCursorRects(for: self)
+        }
+        return super.resignFirstResponder()
+    }
+
+    /// ⌘V: dán vào giữa khung nhìn.
+    @objc func paste(_ sender: Any?) {
+        editor?.pasteFromClipboard(onto: pageID, at: camera.viewToWorld(viewCenter))
+    }
+
+    // MARK: - Text
+
+    func beginTextEditing(existing: PageElement?, at p: CGPoint) {
+        guard let editor else { return }
+        if textView != nil { commitTextEditing() }
+        if let el = existing, case .text(let tc) = el.content {
+            editingContent = tc
+            editingID = el.id
+            editingFrame = el.frame
+        } else {
+            editingContent = TextContent(string: "", fontSize: editor.textSize, color: editor.penColor)
+            editingID = UUID()
+            let w: CGFloat = 360
+            let h = TextMetrics.height(editingContent, width: w)
+            editingFrame = CGRect(x: p.x, y: p.y - h / 2, width: w, height: h)
+        }
+        // Hiển thị theo zoom hiện tại: cỡ chữ và khung nhân với zoom (pan/zoom sẽ chốt chữ).
+        var display = editingContent
+        display.fontSize *= camera.zoom
+        let frame = camera.worldToView(editingFrame)
+        let tv = NSTextView(frame: frame)
+        tv.appearance = NSAppearance(named: .aqua)
+        tv.isRichText = false
+        tv.importsGraphics = false
+        tv.allowsUndo = true
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.font = TextMetrics.font(display)
+        tv.textColor = display.color.nsColor
+        tv.typingAttributes = TextMetrics.attributes(display)
+        tv.insertionPointColor = .black
+        tv.drawsBackground = true
+        tv.backgroundColor = NSColor(calibratedWhite: 1, alpha: 0.92)
+        tv.textContainerInset = .zero
+        tv.textContainer?.lineFragmentPadding = 0
+        tv.textContainer?.widthTracksTextView = true
+        tv.isHorizontallyResizable = false
+        tv.isVerticallyResizable = true
+        tv.minSize = NSSize(width: frame.width, height: frame.height)
+        tv.maxSize = NSSize(width: frame.width, height: .greatestFiniteMagnitude)
+        tv.string = editingContent.string
+        tv.delegate = self
+        tv.wantsLayer = true
+        tv.layer?.borderWidth = 1
+        tv.layer?.borderColor = NSColor.controlAccentColor.cgColor
+        addSubview(tv)
+        textView = tv
+        window?.makeFirstResponder(tv)
+        tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+        needsDisplay = true
+    }
+
+    func commitTextEditing() {
+        persistCamera()   // editor gọi hàm này trước khi đóng/lưu đồng bộ
+        guard let tv = textView, let id = editingID else { return }
+        textView = nil
+        editingID = nil
+        var content = editingContent
+        content.string = tv.string
+        let w = editingFrame.width
+        let frame = CGRect(x: editingFrame.minX, y: editingFrame.minY, width: w,
+                           height: TextMetrics.height(content, width: w))
+        tv.delegate = nil
+        tv.removeFromSuperview()
+        editor?.commitText(on: pageID, id: id, content: content, frame: frame)
+        redraw(frame.union(editingFrame).insetBy(dx: -6, dy: -6))
+        if let w = window, w.firstResponder == nil || w.firstResponder === w {
+            w.makeFirstResponder(self)
+        }
+    }
+
+    func textDidEndEditing(_ notification: Notification) {
+        commitTextEditing()
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            commitTextEditing()
+            window?.makeFirstResponder(self)
+            return true
+        }
+        return false
+    }
+
+    // MARK: - Drag & drop
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let editor else { return false }
+        let p = camera.viewToWorld(convert(sender.draggingLocation, from: nil))
+        let pb = sender.draggingPasteboard
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            editor.handleDrop(urls, on: pageID, at: p)
+            return true
+        }
+        if let img = NSImage(pasteboard: pb) {
+            return editor.addImage(img, to: pageID, at: p)
+        }
+        return false
+    }
+}

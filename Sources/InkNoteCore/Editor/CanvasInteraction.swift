@@ -1,0 +1,299 @@
+import AppKit
+import Foundation
+
+/// Máy trạng thái công cụ dùng chung cho trang sổ tay (`PageCanvasView`) và bảng trắng (`WhiteboardView`).
+/// View đổi toạ độ sự kiện sang toạ độ trang/thế giới rồi gọi `down` / `dragged` / `up`; mọi chỉnh sửa
+/// đi qua `NotebookEditor`. Giá trị trả về là vùng (toạ độ trang/thế giới) cần vẽ lại lớp phủ:
+/// nil = không cần, `.infinite` = vẽ lại toàn bộ. Công cụ "Cuộn" (hand) do view tự xử lý.
+@MainActor
+public final class CanvasInteraction {
+    public enum Phase: Equatable {
+        case idle
+        case ink
+        case erase
+        case lasso
+        case move(start: CGPoint)
+        case resize(elementID: UUID, start: CGPoint, original: CGRect, text: TextContent?)
+    }
+
+    public weak var editor: NotebookEditor?
+    public var pageID: UUID
+    /// Số point của view trên một point trang/thế giới (magnification hoặc camera.zoom).
+    public var viewScale: CGFloat = 1 {
+        didSet { if !(viewScale.isFinite && viewScale > 0) { viewScale = 1 } }
+    }
+    /// View mở ô soạn chữ cho phần tử có sẵn (hoặc nil = khung mới) tại điểm trang/thế giới.
+    public var onBeginTextEditing: ((PageElement?, CGPoint) -> Void)?
+
+    public private(set) var phase: Phase = .idle
+    public private(set) var live: LiveStrokeBuilder?
+    public private(set) var liveColor: RGBA = .ink
+    public private(set) var lassoPath: [CGPoint] = []
+    public private(set) var moveOffset: CGSize = .zero
+    public private(set) var resizeOverride: (id: UUID, frame: CGRect)?
+    /// Tâm vòng tròn tẩy (nil = không hiển thị).
+    public private(set) var hoverPoint: CGPoint?
+
+    private var lastErasePoint: CGPoint?
+
+    public init(editor: NotebookEditor, pageID: UUID) {
+        self.editor = editor
+        self.pageID = pageID
+    }
+
+    public var isBusy: Bool { phase != .idle }
+
+    /// Bỏ mọi trạng thái tạm (thu hồi view / đổi trang). Không chốt gì vào sổ.
+    public func reset(pageID newID: UUID? = nil) {
+        if case .erase = phase { editor?.endGesture() }
+        if let newID { pageID = newID }
+        phase = .idle
+        live = nil
+        lassoPath = []
+        moveOffset = .zero
+        resizeOverride = nil
+        hoverPoint = nil
+        lastErasePoint = nil
+    }
+
+    // MARK: Events
+
+    @discardableResult
+    public func down(at p: CGPoint, pressure: CGFloat, modifiers: NSEvent.ModifierFlags, clickCount: Int,
+                     tool explicitTool: Tool? = nil) -> CGRect? {
+        guard let editor, phase == .idle || isRecoverable else { return nil }
+        if phase != .idle { reset() }
+        switch explicitTool ?? editor.tool {
+        case .pen, .highlighter:
+            let kind: StrokeKind = (explicitTool ?? editor.tool) == .highlighter ? .highlighter : .pen
+            editor.clearSelection()
+            liveColor = kind == .pen ? editor.penColor : editor.highlighterColor
+            let b = LiveStrokeBuilder(kind: kind, width: kind == .pen ? editor.penWidth : editor.highlighterWidth)
+            live = b
+            phase = .ink
+            return b.append(InkPoint(x: p.x, y: p.y, pressure: pressure))
+        case .eraser:
+            editor.clearSelection()
+            editor.beginGesture(on: pageID)
+            phase = .erase
+            lastErasePoint = nil
+            return eraseStep(to: p)
+        case .lasso:
+            return lassoDown(at: p, clickCount: clickCount)
+        case .text:
+            editor.clearSelection()
+            let el = editor.page(pageID)?.elements.last { el in
+                if case .text = el.content { return el.frame.contains(p) }
+                return false
+            }
+            onBeginTextEditing?(el, p)
+            return nil
+        case .hand:
+            return nil
+        }
+    }
+
+    /// Một cử chỉ trước bị bỏ dở (không nhận được mouseUp) — cho phép bắt đầu cử chỉ mới.
+    private var isRecoverable: Bool { true }
+
+    @discardableResult
+    public func dragged(to p: CGPoint, pressure raw: CGFloat) -> CGRect? {
+        switch phase {
+        case .ink:
+            guard let live, let last = live.points.last else { return nil }
+            if hypot(p.x - last.x, p.y - last.y) < 0.35 / viewScale { return nil }
+            // Làm mượt lực nhấn theo thời gian để độ dày không giật.
+            let pr = last.pressure + (raw - last.pressure) * 0.35
+            return live.append(InkPoint(x: p.x, y: p.y, pressure: pr))
+        case .erase:
+            return eraseStep(to: p)
+        case .lasso:
+            lassoPath.append(p)
+            let n = lassoPath.count
+            guard n >= 2 else { return nil }
+            let a = lassoPath[n - 2], b = lassoPath[n - 1]
+            let pad = 4 / viewScale
+            return CGRect(x: min(a.x, b.x) - pad, y: min(a.y, b.y) - pad,
+                          width: abs(a.x - b.x) + pad * 2, height: abs(a.y - b.y) + pad * 2)
+        case .move(let start):
+            moveOffset = CGSize(width: p.x - start.x, height: p.y - start.y)
+            return .infinite
+        case .resize(let id, let start, let original, let text):
+            let w = max(24, original.width + (p.x - start.x))
+            let h = text.map { TextMetrics.height($0, width: w) } ?? w * original.height / max(original.width, 1)
+            resizeOverride = (id, CGRect(origin: original.origin, size: CGSize(width: w, height: h)))
+            return .infinite
+        case .idle:
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func up(at p: CGPoint, modifiers: NSEvent.ModifierFlags) -> CGRect? {
+        let state = phase
+        phase = .idle
+        guard let editor else { return nil }
+        switch state {
+        case .ink:
+            return finishInk(modifiers: modifiers)
+        case .erase:
+            editor.endGesture()
+            lastErasePoint = nil
+            return .infinite
+        case .lasso:
+            finishLasso()
+            return .infinite
+        case .move:
+            let d = moveOffset
+            moveOffset = .zero
+            if abs(d.width) > 0.01 || abs(d.height) > 0.01 { editor.translateSelection(by: d) }
+            return .infinite
+        case .resize(let id, _, _, _):
+            if let r = resizeOverride { editor.setElementFrame(id, on: pageID, frame: r.frame) }
+            resizeOverride = nil
+            return .infinite
+        case .idle:
+            return nil
+        }
+    }
+
+    /// Di chuột (không bấm): cập nhật vòng tròn tẩy. Trả về vùng cần vẽ lại.
+    @discardableResult
+    public func hover(at p: CGPoint?, tool: Tool) -> CGRect? {
+        let old = hoverPoint
+        hoverPoint = tool == .eraser ? p : nil
+        if old == nil && hoverPoint == nil { return nil }
+        return hoverRect(old).union(hoverRect(hoverPoint))
+    }
+
+    // MARK: Ink
+
+    private func finishInk(modifiers: NSEvent.ModifierFlags) -> CGRect? {
+        guard let editor, let builder = live, !builder.points.isEmpty else { live = nil; return nil }
+        let liveBounds = builder.bounds
+        var pts = InkMath.smooth(builder.points, radius: 0.8 / viewScale)
+        if builder.kind == .highlighter, modifiers.contains(.shift) || editor.straightHighlighter {
+            if modifiers.contains(.shift), let f = pts.first, let l = pts.last, pts.count > 1 {
+                pts = [f, l]
+            } else if let straight = StrokeOps.straightenedIfNearlyStraight(pts) {
+                pts = straight
+            }
+        }
+        live = nil
+        let stroke = Stroke(kind: builder.kind, color: liveColor, width: builder.width, points: pts)
+        editor.addStroke(stroke, to: pageID)
+        // Nét sau làm mượt/làm thẳng có thể lệch khỏi nét tạm: vẽ lại hợp của hai vùng.
+        let pad = builder.width * 2 + 2
+        return liveBounds.union(stroke.bounds.insetBy(dx: -pad, dy: -pad))
+    }
+
+    // MARK: Eraser
+
+    private func eraseStep(to p: CGPoint) -> CGRect? {
+        guard let editor else { return nil }
+        let r = editor.eraserSize / 2
+        var samples: [CGPoint] = []
+        if let last = lastErasePoint {
+            let d = hypot(p.x - last.x, p.y - last.y)
+            let n = max(1, Int(ceil(d / max(1, r * 0.5))))
+            for k in 1...n {
+                let t = CGFloat(k) / CGFloat(n)
+                samples.append(CGPoint(x: last.x + (p.x - last.x) * t, y: last.y + (p.y - last.y) * t))
+            }
+        } else {
+            samples = [p]
+        }
+        let oldHover = hoverPoint
+        lastErasePoint = p
+        hoverPoint = p
+        var dirty = hoverRect(oldHover).union(hoverRect(p))
+        if let erased = editor.erase(on: pageID, samples: samples, radius: r) {
+            dirty = dirty.union(erased.insetBy(dx: -2, dy: -2))
+        }
+        return dirty
+    }
+
+    private func hoverRect(_ q: CGPoint?) -> CGRect {
+        guard let q, let editor else { return .null }
+        let r = editor.eraserSize / 2 + 3 / viewScale
+        return CGRect(x: q.x - r, y: q.y - r, width: r * 2, height: r * 2)
+    }
+
+    // MARK: Lasso / move / resize
+
+    /// Ô kéo đổi kích thước (góc dưới-phải) khi chọn đúng một phần tử.
+    public func resizeHandleRect(for b: CGRect) -> CGRect? {
+        guard let sel = editor?.selection, sel.pageID == pageID,
+              sel.strokeIDs.isEmpty, sel.elementIDs.count == 1 else { return nil }
+        let s = 10 / viewScale
+        return CGRect(x: b.maxX - s / 2, y: b.maxY - s / 2, width: s, height: s)
+    }
+
+    /// Khung vùng chọn để vẽ (đã cộng lề, theo độ dời/đổi kích thước đang kéo); nil nếu không có chọn trên trang này.
+    public func selectionDisplayBounds() -> CGRect? {
+        guard let editor, let sel = editor.selection, sel.pageID == pageID, var b = editor.selectionBounds() else { return nil }
+        if case .move = phase { b = b.offsetBy(dx: moveOffset.width, dy: moveOffset.height) }
+        if let r = resizeOverride { b = r.frame }
+        return b.insetBy(dx: -4, dy: -4)
+    }
+
+    private func lassoDown(at p: CGPoint, clickCount: Int) -> CGRect? {
+        guard let editor, let page = editor.page(pageID) else { return nil }
+        if let sel = editor.selection, sel.pageID == pageID,
+           let b = editor.selectionBounds()?.insetBy(dx: -4, dy: -4) {
+            if let h = resizeHandleRect(for: b),
+               h.insetBy(dx: -4 / viewScale, dy: -4 / viewScale).contains(p),
+               let eid = sel.elementIDs.first,
+               let el = page.elements.first(where: { $0.id == eid }) {
+                var text: TextContent? = nil
+                if case .text(let tc) = el.content { text = tc }
+                phase = .resize(elementID: eid, start: p, original: el.frame, text: text)
+                return nil
+            }
+            if b.contains(p) {
+                if clickCount == 2, sel.strokeIDs.isEmpty, sel.elementIDs.count == 1,
+                   let el = page.elements.first(where: { sel.elementIDs.contains($0.id) }),
+                   case .text = el.content {
+                    editor.clearSelection()
+                    onBeginTextEditing?(el, p)
+                    return nil
+                }
+                moveOffset = .zero
+                phase = .move(start: p)
+                return nil
+            }
+        }
+        if let el = page.elements.last(where: { $0.frame.contains(p) }) {
+            editor.select(on: pageID, strokes: [], elements: [el.id])
+            moveOffset = .zero
+            phase = .move(start: p)
+            return nil
+        }
+        editor.clearSelection()
+        lassoPath = [p]
+        phase = .lasso
+        return nil
+    }
+
+    private func finishLasso() {
+        defer { lassoPath = [] }
+        guard let editor, let page = editor.page(pageID), lassoPath.count > 2 else { return }
+        let path = CGMutablePath()
+        path.addLines(between: lassoPath)
+        path.closeSubpath()
+        let box = path.boundingBox
+        var strokes = Set<UUID>()
+        var elements = Set<UUID>()
+        for idx in editor.strokeIndices(on: pageID, in: box) {
+            let s = page.strokes[idx]
+            guard s.bounds.intersects(box) else { continue }
+            var inside = 0
+            for pt in s.points where path.contains(pt.cg) { inside += 1 }
+            if CGFloat(inside) >= CGFloat(s.points.count) * 0.5 { strokes.insert(s.id) }
+        }
+        for e in page.elements where path.contains(CGPoint(x: e.frame.midX, y: e.frame.midY)) {
+            elements.insert(e.id)
+        }
+        editor.select(on: pageID, strokes: strokes, elements: elements)
+    }
+}

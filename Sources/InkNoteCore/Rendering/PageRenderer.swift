@@ -25,6 +25,9 @@ public struct RenderOptions {
     public var drawBackground: Bool = true
     /// LOD: nếu có, bỏ qua các nét có cạnh dài nhất của bounds × `scale` nhỏ hơn giá trị này (pixel).
     public var minStrokeScreenSize: CGFloat? = nil
+    /// LOD: nét có cạnh dài nhất × `scale` nhỏ hơn giá trị này (pixel) được vẽ thành polyline thô
+    /// (không nội suy Catmull-Rom, không tạo cache hình học) — nhanh khi thu nhỏ bảng trắng rất xa.
+    public var simplifyBelowScreenSize: CGFloat? = nil
     public init() {}
 
     /// Nét có đủ lớn trên màn hình để vẽ không (theo `minStrokeScreenSize`).
@@ -111,9 +114,28 @@ public enum PageRenderer {
                 ctx.saveGState()
                 ctx.translateBy(x: o.moveOffset.width, y: o.moveOffset.height)
             }
-            draw(StrokeGeometry.geometry(for: s), kind: s.kind, color: s.color, in: ctx)
+            if let lim = o.simplifyBelowScreenSize, max(b.width, b.height) * o.scale < lim {
+                drawPolyline(s, in: ctx)
+            } else {
+                draw(StrokeGeometry.geometry(for: s), kind: s.kind, color: s.color, in: ctx)
+            }
             if moving { ctx.restoreGState() }
         }
+    }
+
+    /// Vẽ nhanh: nối thẳng các điểm gốc với độ dày danh nghĩa (dùng khi nét chỉ vài pixel trên màn hình).
+    static func drawPolyline(_ s: Stroke, in ctx: CGContext) {
+        guard let first = s.points.first else { return }
+        ctx.saveGState()
+        ctx.setLineCap(s.kind == .highlighter ? .square : .round)
+        ctx.setLineJoin(.round)
+        ctx.setStrokeColor(s.color.withAlpha(1).cgColor)
+        ctx.setLineWidth(s.width)
+        ctx.move(to: first.cg)
+        if s.points.count == 1 { ctx.addLine(to: CGPoint(x: first.x + 0.01, y: first.y)) }
+        for p in s.points.dropFirst() { ctx.addLine(to: p.cg) }
+        ctx.strokePath()
+        ctx.restoreGState()
     }
 
     public static func draw(_ g: StrokeGeometry, kind: StrokeKind, color: RGBA, in ctx: CGContext) {
@@ -246,7 +268,7 @@ public enum PageRenderer {
                 ctx.strokePath()
             }
         case .grid:
-            let s: CGFloat = 18
+            let s = patternSpacing(18, in: ctx)
             ctx.setStrokeColor(CGColor(srgbRed: 0.55, green: 0.70, blue: 0.88, alpha: 0.4))
             var x = (floor(fillArea.minX / s) + 1) * s
             while x < fillArea.maxX {
@@ -258,7 +280,7 @@ public enum PageRenderer {
             }
             ctx.strokePath()
         case .dotted:
-            let s: CGFloat = 18, r: CGFloat = 0.9
+            let s = patternSpacing(18, in: ctx), r: CGFloat = 0.9 * s / 18
             ctx.setFillColor(CGColor(gray: 0.55, alpha: 0.7))
             var y = (floor(fillArea.minY / s) + 1) * s
             while y < fillArea.maxY {
@@ -274,6 +296,17 @@ public enum PageRenderer {
         ctx.restoreGState()
     }
 
+    /// LOD cho hoạ tiết chấm/ô: nhân đôi khoảng cách tới khi ≥ 6 pixel thiết bị
+    /// (vùng bảng trắng rất lớn ở tỉ lệ nhỏ không sinh hàng triệu chấm).
+    static func patternSpacing(_ base: CGFloat, in ctx: CGContext) -> CGFloat {
+        let m = ctx.ctm
+        let px = max(hypot(m.a, m.b), hypot(m.c, m.d))
+        guard px.isFinite, px > 0 else { return base }
+        var s = base
+        while s * px < 6 && s < 1e7 { s *= 2 }
+        return s
+    }
+
     // MARK: Content bounds (bảng trắng)
 
     /// Hợp của bounds mọi nét + khung mọi phần tử; nil nếu trang trống.
@@ -286,11 +319,51 @@ public enum PageRenderer {
 
     // MARK: Raster / export
 
+    /// Vùng xuất của bảng trắng: bounds nội dung + lề 40 pt (bảng trống → khung danh nghĩa).
+    public static func boardExportRegion(_ page: Page) -> CGRect {
+        contentBounds(of: page)?.insetBy(dx: -40, dy: -40) ?? CGRect(origin: .zero, size: Page.whiteboardNominalSize)
+    }
+
+    /// PNG của vùng nội dung bảng trắng; cạnh dài nhất tối đa `maxPixels` pixel.
+    public static func boardPNGData(_ page: Page, assets: AssetStore?, scale: CGFloat, maxPixels: CGFloat = 16_384) -> Data? {
+        let region = boardExportRegion(page)
+        let s = min(scale, maxPixels / max(region.width, region.height, 1))
+        guard let img = renderImage(page, assets: assets, scale: s, region: region, clipToPage: false,
+                                    fullResolutionImages: true)
+        else { return nil }
+        return NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
+    }
+
+    /// PDF một trang (vector) bao vùng nội dung bảng trắng.
+    public static func exportBoardPDF(_ page: Page, assets: AssetStore, to url: URL) throws {
+        let region = boardExportRegion(page)
+        var box = CGRect(origin: .zero, size: region.size)
+        guard let ctx = CGContext(url as CFURL, mediaBox: &box, nil) else {
+            throw NSError(domain: "InkNote", code: 1, userInfo: [NSLocalizedDescriptionKey: "Không tạo được file PDF."])
+        }
+        var o = RenderOptions()
+        o.scale = 3
+        o.fullResolutionImages = true
+        o.clipToPage = false
+        o.backgroundRect = region
+        ctx.beginPDFPage(nil)
+        ctx.saveGState()
+        ctx.translateBy(x: 0, y: region.height)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.translateBy(x: -region.minX, y: -region.minY)
+        ctx.clip(to: region)
+        drawPage(page, in: ctx, assets: assets, options: o)
+        ctx.restoreGState()
+        ctx.endPDFPage()
+        ctx.closePDF()
+    }
+
     /// Render một trang (hoặc một vùng `region` của trang) thành bitmap. `region` mặc định = cả trang.
     public static func renderImage(_ page: Page, assets: AssetStore?, scale: CGFloat,
                                    region: CGRect? = nil, clipToPage: Bool = true,
                                    fullResolutionImages: Bool = false, allowSynchronousPDF: Bool = true,
-                                   pdfBitmap: CGImage? = nil) -> CGImage? {
+                                   pdfBitmap: CGImage? = nil, minStrokeScreenSize: CGFloat? = nil,
+                                   simplifyBelowScreenSize: CGFloat? = nil) -> CGImage? {
         let area = region ?? CGRect(origin: .zero, size: page.size)
         let w = max(1, Int((area.width * scale).rounded()))
         let h = max(1, Int((area.height * scale).rounded()))
@@ -308,6 +381,8 @@ public enum PageRenderer {
         o.allowSynchronousPDF = allowSynchronousPDF
         o.pdfBitmap = pdfBitmap
         o.backgroundRect = area
+        o.minStrokeScreenSize = minStrokeScreenSize
+        o.simplifyBelowScreenSize = simplifyBelowScreenSize
         if region != nil { o.clip = area }
         drawPage(page, in: ctx, assets: assets, options: o)
         return ctx.makeImage()
@@ -330,8 +405,10 @@ public enum PageRenderer {
         region.size.height = max(region.height, 120)
         // Chặn cả chiều cao: nội dung rất dài/hẹp không được tạo bitmap khổng lồ.
         let scale = min(width / region.width, width / region.height)
+        // LOD: bảng rất lớn → bỏ nét nhỏ hơn nửa pixel trên thumbnail (lưu nền không vẽ hàng chục nghìn nét vô ích).
         guard let img = renderImage(page, assets: assets, scale: scale,
-                                    region: region, clipToPage: false)
+                                    region: region, clipToPage: false, minStrokeScreenSize: 0.5,
+                                    simplifyBelowScreenSize: 8)
         else { return nil }
         return NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])
     }
