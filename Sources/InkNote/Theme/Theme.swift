@@ -13,7 +13,8 @@ enum Theme {
     static let surfaceElevated = Color(nsColor: NS.surfaceElevated)
     static let chrome = Color(nsColor: NS.chrome)
     static let sidebar = Color(nsColor: NS.sidebar)
-    static let hairline = Color(nsColor: NS.hairline)
+    /// Viền mảnh: màu đục (đen/trắng) + opacity của SwiftUI — màu NSColor động có alpha vẽ viền (stroke) không đúng.
+    static let hairline = Color(nsColor: NS.contrast).opacity(0.09)
     static let hover = Color(nsColor: NS.hover)
     static let textPrimary = Color(nsColor: NS.textPrimary)
     static let textSecondary = Color(nsColor: NS.textSecondary)
@@ -31,6 +32,7 @@ enum Theme {
         static let chrome = dynamic(light: hex(0xF8F7F4), dark: hex(0x222227))
         static let sidebar = dynamic(light: hex(0xE6E3DC), dark: hex(0x17171A))
         static let hairline = dynamic(light: NSColor.black.withAlphaComponent(0.08), dark: NSColor.white.withAlphaComponent(0.10))
+        static let contrast = dynamic(light: .black, dark: .white)
         static let hover = dynamic(light: NSColor.black.withAlphaComponent(0.06), dark: NSColor.white.withAlphaComponent(0.08))
         static let textPrimary = dynamic(light: hex(0x1C1B20), dark: hex(0xF2F2F5))
         static let textSecondary = dynamic(light: hex(0x6B6A72), dark: hex(0xA3A3AD))
@@ -105,7 +107,20 @@ extension View {
     }
 
     /// Đường viền mảnh theo hình dạng (dùng cho bề mặt nổi).
-    func hairlineBorder<S: InsettableShape>(_ shape: S) -> some View {
-        overlay(shape.strokeBorder(Theme.hairline, lineWidth: 1))
+    func hairlineBorder<S: InsettableShape>(_ shape: S, _ color: Color = Theme.hairline, width: CGFloat = 1) -> some View {
+        overlay(RingShape(base: shape, width: width).fill(color, style: FillStyle(eoFill: true)).allowsHitTesting(false))
+    }
+}
+
+/// Viền vẽ bằng phép tô (vành giữa hình và hình thu vào `width`), thay cho `strokeBorder`:
+/// cho nét mảnh đều và hiển thị đúng cả khi chụp bằng `cacheDisplay`.
+struct RingShape<S: InsettableShape>: Shape {
+    let base: S
+    var width: CGFloat = 1
+
+    func path(in rect: CGRect) -> Path {
+        var p = base.path(in: rect)
+        p.addPath(base.inset(by: width).path(in: rect))
+        return p
     }
 }

@@ -10,6 +10,7 @@ import SwiftUI
 enum SnapshotDriver {
     static let dirVariable = "INKNOTE_SNAPSHOT_DIR"
     private static var started = false
+    private static weak var window: NSWindow?
 
     static var directory: URL? {
         guard let raw = ProcessInfo.processInfo.environment[dirVariable], !raw.isEmpty else { return nil }
@@ -31,11 +32,17 @@ enum SnapshotDriver {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         Task { @MainActor in
             let window = await waitForWindow()
+            Self.window = window
             window?.setContentSize(NSSize(width: 1280, height: 800))
             window?.center()
             // Thư viện nạp đồng bộ trong init; chờ thêm cho ảnh bìa (đọc nền) và bố cục ổn định.
             try? await Task.sleep(for: .seconds(1.5))
             capture("library.png", dir: dir)
+            state.showNewNotebookSheet = true
+            try? await Task.sleep(for: .seconds(1))
+            if let sheet = window?.attachedSheet { capture("sheet.png", dir: dir, window: sheet) }
+            state.showNewNotebookSheet = false
+            try? await Task.sleep(for: .seconds(0.6))
             if let nb = library.notebooks.first(where: { $0.kind == .notebook }) {
                 state.open(nb.id, library: library)
                 try? await Task.sleep(for: .seconds(3))
@@ -65,17 +72,25 @@ enum SnapshotDriver {
         return nil
     }
 
-    private static func capture(_ name: String, dir: URL) {
-        guard let window = mainWindow() else { NSLog("Snapshot: không tìm thấy cửa sổ"); return }
+    private static func capture(_ name: String, dir: URL, window explicit: NSWindow? = nil) {
+        guard let window = explicit ?? Self.window ?? mainWindow() else { NSLog("Snapshot: không tìm thấy cửa sổ"); return }
         window.displayIfNeeded()
         logHitTest(window)
+        let lights = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { window.standardWindowButton($0) }
+        NSLog("Snapshot window: \(type(of: window)) #\(window.windowNumber) '\(window.title)' \(window.frame) styleMask=\(window.styleMask.rawValue) all=\(NSApp.windows.map { "\(type(of: $0))#\($0.windowNumber)" })")
+        NSLog("Snapshot lights: \(lights.map { "\($0.frame.origin) in \($0.superview?.frame ?? .zero)" }) container \(lights.first?.superview?.superview?.frame ?? .zero)")
         let url = dir.appendingPathComponent(name)
         var image = WindowImage.capture(windowNumber: window.windowNumber)
         if let img = image, WindowImage.isBlank(img) { image = nil; NSLog("Snapshot: CGWindowListCreateImage trả ảnh trống") }
         else if image == nil { NSLog("Snapshot: CGWindowListCreateImage trả nil") }
         // Khung cửa sổ (theme frame) để ảnh có cả ba nút đèn giao thông.
         if image == nil, let view = window.contentView?.superview ?? window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            // cacheDisplay không cắt theo khung các view có clipsToBounds = false (mặc định từ SDK 14) → tạm bật
+            // cắt cho các view cuộn/canvas trong lúc chụp, rồi trả lại như cũ (chỉ ảnh hưởng ảnh chụp).
+            let clipped = clipCandidates(in: view).filter { !$0.clipsToBounds }
+            clipped.forEach { $0.clipsToBounds = true }
             view.cacheDisplay(in: view.bounds, to: rep)
+            clipped.forEach { $0.clipsToBounds = false }
             image = rep.cgImage
             NSLog("Snapshot: dùng cacheDisplay cho \(name)")
         }
@@ -86,6 +101,16 @@ enum SnapshotDriver {
         CGImageDestinationAddImage(dest, cg, nil)
         CGImageDestinationFinalize(dest)
         NSLog("Snapshot: đã lưu \(url.path)")
+    }
+
+    private static func clipCandidates(in root: NSView) -> [NSView] {
+        var out: [NSView] = []
+        func walk(_ v: NSView) {
+            if v is NSClipView || v is NSScrollView || v is WhiteboardView { out.append(v) }
+            v.subviews.forEach(walk)
+        }
+        walk(root)
+        return out
     }
 
     /// Kiểm tra nhanh: điểm giữa thanh trên cùng có tới được nội dung SwiftUI không (không bị thanh tiêu đề chặn).

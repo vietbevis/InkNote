@@ -28,6 +28,7 @@ struct WindowConfigurator: NSViewRepresentable {
 
     final class Probe: NSView {
         private var observers: [NSObjectProtocol] = []
+        private var titleObservation: NSKeyValueObservation?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -38,14 +39,30 @@ struct WindowConfigurator: NSViewRepresentable {
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             TrafficLights.layout(in: window)
+            // Không tự đặt con trỏ vào ô tìm kiếm khi mở cửa sổ.
+            DispatchQueue.main.async { [weak window] in window?.makeFirstResponder(nil) }
+            // AppKit tự đặt lại khung vùng chứa nút khi bố cục lại thanh tiêu đề → theo dõi và đặt lại.
+            var watched: [NSView] = [.closeButton, .miniaturizeButton, .zoomButton].compactMap { window.standardWindowButton($0) }
+            if let container = window.standardWindowButton(.closeButton)?.superview?.superview { watched.append(container) }
+            for view in watched {
+                view.postsFrameChangedNotifications = true
+                observers.append(NotificationCenter.default.addObserver(
+                    forName: NSView.frameDidChangeNotification, object: view, queue: .main) { [weak window] _ in
+                    MainActor.assumeIsolated { if let window { TrafficLights.layoutSoon(in: window) } }
+                })
+            }
             let names: [Notification.Name] = [NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
                                               NSWindow.didExitFullScreenNotification, NSWindow.didBecomeKeyNotification,
                                               NSWindow.didResignKeyNotification]
             for name in names {
                 observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { n in
                     guard let w = n.object as? NSWindow else { return }
-                    MainActor.assumeIsolated { TrafficLights.layout(in: w) }
+                    MainActor.assumeIsolated { TrafficLights.layoutSoon(in: w) }
                 })
+            }
+            // Đổi tiêu đề cửa sổ (mở sổ khác) làm AppKit bố cục lại các nút.
+            titleObservation = window.observe(\.title, options: [.new]) { w, _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { TrafficLights.layoutSoon(in: w) } }
             }
         }
 
@@ -57,6 +74,14 @@ struct WindowConfigurator: NSViewRepresentable {
 /// Cách làm giống Electron (`trafficLightPosition`): đổi chiều cao vùng chứa thanh tiêu đề, giữ toạ độ x của hệ thống.
 @MainActor
 enum TrafficLights {
+    /// Đặt ngay và đặt lại ở vòng runloop kế tiếp (sau lượt bố cục của AppKit).
+    static func layoutSoon(in window: NSWindow) {
+        layout(in: window)
+        DispatchQueue.main.async { [weak window] in
+            MainActor.assumeIsolated { if let window { layout(in: window) } }
+        }
+    }
+
     static func layout(in window: NSWindow) {
         guard !window.styleMask.contains(.fullScreen),
               let close = window.standardWindowButton(.closeButton),

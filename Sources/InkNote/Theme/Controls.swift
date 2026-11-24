@@ -29,9 +29,8 @@ struct SearchField: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 30)
-        .background(Capsule(style: .continuous).fill(Theme.surface))
-        .overlay(Capsule(style: .continuous)
-            .strokeBorder(focused ? Theme.accent.opacity(0.7) : Theme.hairline, lineWidth: focused ? 1.5 : 1))
+        .background(Capsule().fill(Theme.surface))
+        .hairlineBorder(Capsule(), focused ? Theme.accent.opacity(0.7) : Theme.hairline, width: focused ? 1.5 : 1)
     }
 }
 
@@ -57,7 +56,7 @@ struct SegmentedPills<T: Hashable>: View {
                         .frame(height: 24)
                         .background {
                             if isOn {
-                                Capsule(style: .continuous)
+                                Capsule()
                                     .fill(Theme.surfaceElevated)
                                     .themeShadow(.soft)
                                     .matchedGeometryEffect(id: "pill", in: ns)
@@ -70,7 +69,7 @@ struct SegmentedPills<T: Hashable>: View {
             }
         }
         .padding(3)
-        .background(Capsule(style: .continuous).fill(Theme.hover))
+        .background(Capsule().fill(Theme.hover))
     }
 }
 
@@ -108,10 +107,8 @@ struct PillMenu<Label: View, Content: View>: View {
             .fixedSize()
             .padding(.horizontal, 12)
             .frame(height: 30)
-            .background(Capsule(style: .continuous).fill(background))
-            .overlay {
-                if !accent { Capsule(style: .continuous).strokeBorder(Theme.hairline, lineWidth: 1) }
-            }
+            .background(Capsule().fill(background))
+            .hairlineBorder(Capsule(), accent ? .clear : Theme.hairline)
             .contentShape(Capsule())
             .onHover { hovering = $0 }
     }

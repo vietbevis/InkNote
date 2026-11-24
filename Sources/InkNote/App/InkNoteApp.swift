@@ -20,6 +20,8 @@ final class AppState: ObservableObject {
     @Published var editor: NotebookEditor? = nil
     @Published var showNewNotebookSheet = false
     @Published var errorMessage: String? = nil
+    /// Thông báo khi thư viện đang nhập tài liệu thành sổ mới (nil = rảnh).
+    @Published var libraryBusyMessage: String? = nil
     private var terminateObserver: NSObjectProtocol?
 
     init() {
@@ -49,6 +51,26 @@ final class AppState: ObservableObject {
             open(try library.createWhiteboard(title: "Bảng trắng mới"), library: library)
         } catch {
             errorMessage = "Không tạo được bảng trắng: \(error.localizedDescription)"
+        }
+    }
+
+    /// Nhập một file PDF / Word / … thành sổ tay mới rồi mở nó (chạy nền, có lớp phủ bận).
+    func importAsNotebook(library: LibraryStore) {
+        guard libraryBusyMessage == nil else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = DocumentImporter.allowedTypes
+        panel.allowsMultipleSelection = false
+        panel.message = "Chọn file PDF, Word (.docx/.doc), RTF, TXT/MD hoặc ảnh"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        libraryBusyMessage = "Đang nhập tài liệu…"
+        Task {
+            defer { libraryBusyMessage = nil }
+            do {
+                let id = try await library.createNotebook(fromDocument: url)
+                open(id, library: library)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -97,6 +119,7 @@ struct InkNoteApp: App {
                 .task { SnapshotDriver.runIfRequested(state: state, library: library) }
                 #endif
         }
+        .windowStyle(.hiddenTitleBar)
         .commands { InkNoteCommands(state: state, library: library) }
     }
 }
@@ -138,7 +161,9 @@ struct InkNoteCommands: Commands {
             Divider()
             Button("Chèn ảnh…") { state.editor?.insertImagesWithPanel() }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
-            Button("Nhập PDF / Word / tài liệu…") { state.editor?.importDocumentsWithPanel() }
+            Button("Nhập PDF / Word / tài liệu…") {
+                if let e = state.editor { e.importDocumentsWithPanel() } else { state.importAsNotebook(library: library) }
+            }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
             Divider()
             Button("Xuất PDF…") { state.editor?.exportPDFWithPanel() }

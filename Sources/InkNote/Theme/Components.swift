@@ -126,10 +126,8 @@ struct PillButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .foregroundStyle(foreground)
-                .background(Capsule(style: .continuous).fill(background))
-                .overlay {
-                    if kind == .plain { Capsule(style: .continuous).strokeBorder(Theme.hairline, lineWidth: 1) }
-                }
+                .background(Capsule().fill(background))
+                .hairlineBorder(Capsule(), kind == .plain ? Theme.hairline : .clear)
                 .brightness(kind == .accent && hovering ? 0.05 : 0)
                 .contentShape(Capsule())
                 .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
@@ -168,9 +166,9 @@ struct ColorSwatch: View {
             Circle()
                 .fill(color)
                 .frame(width: 20, height: 20)
-                .overlay(Circle().strokeBorder(Color.black.opacity(0.12), lineWidth: 1))
+                .hairlineBorder(Circle(), Color.black.opacity(0.12))
                 .padding(3)
-                .overlay(Circle().strokeBorder(selected ? Theme.accent : .clear, lineWidth: 2))
+                .hairlineBorder(Circle(), selected ? Theme.accent : .clear, width: 2)
                 .frame(width: 28, height: 28)
                 .contentShape(Circle())
         }
@@ -196,7 +194,7 @@ struct WidthDot: View {
                 .frame(width: diameter, height: diameter)
                 .frame(width: 28, height: 28)
                 .background(Circle().fill(selected ? Theme.accentSoft : .clear))
-                .overlay(Circle().strokeBorder(selected ? Theme.accent.opacity(0.5) : .clear, lineWidth: 1))
+                .hairlineBorder(Circle(), selected ? Theme.accent.opacity(0.5) : .clear)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)

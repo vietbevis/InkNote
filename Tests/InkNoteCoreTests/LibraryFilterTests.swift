@@ -1,0 +1,69 @@
+import XCTest
+@testable import InkNoteCore
+
+final class LibraryFilterTests: XCTestCase {
+    private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    private let day: TimeInterval = 24 * 3600
+
+    private func meta(_ title: String, daysAgo: Double, kind: NotebookKind = .notebook) -> NotebookMeta {
+        NotebookMeta(id: UUID(), title: title, modified: now.addingTimeInterval(-daysAgo * day), pageCount: 1, kind: kind)
+    }
+
+    private lazy var sample: [NotebookMeta] = [
+        meta("Giải tích 2", daysAgo: 1),
+        meta("Đại số tuyến tính", daysAgo: 10),
+        meta("Sơ đồ dự án", daysAgo: 3, kind: .whiteboard),
+        meta("Brainstorm", daysAgo: 30, kind: .whiteboard),
+        meta("Hoá học", daysAgo: 6.9),
+    ]
+
+    func testSectionFiltering() {
+        let all = LibraryFilter.filter(sample, section: .all, query: "", sort: .modified, now: now)
+        XCTAssertEqual(all.count, 5)
+        let notebooks = LibraryFilter.filter(sample, section: .notebooks, query: "", sort: .modified, now: now)
+        XCTAssertEqual(Set(notebooks.map(\.title)), ["Giải tích 2", "Đại số tuyến tính", "Hoá học"])
+        let boards = LibraryFilter.filter(sample, section: .whiteboards, query: "", sort: .modified, now: now)
+        XCTAssertEqual(Set(boards.map(\.title)), ["Sơ đồ dự án", "Brainstorm"])
+    }
+
+    func testRecentMeansModifiedWithinSevenDays() {
+        let recent = LibraryFilter.filter(sample, section: .recent, query: "", sort: .modified, now: now)
+        XCTAssertEqual(recent.map(\.title), ["Giải tích 2", "Sơ đồ dự án", "Hoá học"])
+        let edge = [meta("Đúng 7 ngày", daysAgo: 7), meta("Hơn 7 ngày", daysAgo: 7.01)]
+        XCTAssertEqual(LibraryFilter.filter(edge, section: .recent, query: "", sort: .modified, now: now).map(\.title),
+                       ["Đúng 7 ngày"])
+    }
+
+    func testVietnameseDiacriticInsensitiveSearch() {
+        func titles(_ q: String) -> [String] {
+            LibraryFilter.filter(sample, section: .all, query: q, sort: .title, now: now).map(\.title)
+        }
+        XCTAssertEqual(titles("giai tich"), ["Giải tích 2"])
+        XCTAssertEqual(titles("GIẢI"), ["Giải tích 2"])
+        XCTAssertEqual(titles("dai so"), ["Đại số tuyến tính"])     // đ ↔ d
+        XCTAssertEqual(titles("  tuyen   dai "), ["Đại số tuyến tính"])  // mọi từ, không theo thứ tự
+        XCTAssertEqual(titles("hoa"), ["Hoá học"])
+        XCTAssertEqual(titles("xyz"), [])
+        XCTAssertEqual(titles("   ").count, 5)
+    }
+
+    func testSortByTitleUsesVietnameseCollationAndNumbers() {
+        let metas = ["Hoá học", "Đại số", "Bài tập", "Dữ liệu", "Cơ học", "Chương 10", "Chương 2"].enumerated()
+            .map { meta($0.element, daysAgo: Double($0.offset)) }
+        let sorted = LibraryFilter.filter(metas, section: .all, query: "", sort: .title, now: now).map(\.title)
+        XCTAssertEqual(sorted, ["Bài tập", "Chương 2", "Chương 10", "Cơ học", "Dữ liệu", "Đại số", "Hoá học"])
+    }
+
+    func testSortByModifiedNewestFirst() {
+        let sorted = LibraryFilter.filter(sample, section: .all, query: "", sort: .modified, now: now).map(\.title)
+        XCTAssertEqual(sorted, ["Giải tích 2", "Sơ đồ dự án", "Hoá học", "Đại số tuyến tính", "Brainstorm"])
+    }
+
+    func testCounts() {
+        let c = LibraryFilter.counts(sample, now: now)
+        XCTAssertEqual(c[.all], 5)
+        XCTAssertEqual(c[.notebooks], 3)
+        XCTAssertEqual(c[.whiteboards], 2)
+        XCTAssertEqual(c[.recent], 3)
+    }
+}

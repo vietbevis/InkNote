@@ -137,8 +137,9 @@ struct EditorToolbar: View {
             .help("Xuất")
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.leading, Theme.Chrome.trafficLightInset)
+        .padding(.trailing, 12)
+        .frame(height: Theme.Chrome.topBarHeight)
         .background(.bar)
     }
 }
