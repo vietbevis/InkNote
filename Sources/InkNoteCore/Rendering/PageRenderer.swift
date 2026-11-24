@@ -298,7 +298,9 @@ public enum PageRenderer {
             ?? CGRect(origin: .zero, size: Page.whiteboardNominalSize)
         region.size.width = max(region.width, 200)
         region.size.height = max(region.height, 120)
-        guard let img = renderImage(page, assets: assets, scale: width / region.width,
+        // Chặn cả chiều cao: nội dung rất dài/hẹp không được tạo bitmap khổng lồ.
+        let scale = min(width / region.width, width / region.height)
+        guard let img = renderImage(page, assets: assets, scale: scale,
                                     region: region, clipToPage: false)
         else { return nil }
         return NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])

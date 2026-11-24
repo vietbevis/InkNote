@@ -30,15 +30,27 @@ public enum DocumentImporter {
         return t
     }
 
-    /// Nhập file thành các trang. Chạy trên executor nền (Task.detached); riêng HTML phải chạy trên MainActor (WebKit).
+    /// Nhập file thành các trang. Chạy nền (Task.detached) với loại an toàn; loại khác (HTML, webarchive, đuôi lạ…) chạy trên MainActor vì có thể dùng WebKit.
     public static func makePages(from url: URL, assets: AssetStore) async throws -> [Page] {
-        let ext = url.pathExtension.lowercased()
-        if ext == "html" || ext == "htm" {
+        if requiresMainThread(url) {
             return try await MainActor.run { try makePagesSync(from: url, assets: assets) }
         }
         return try await Task.detached(priority: .userInitiated) {
             try makePagesSync(from: url, assets: assets)
         }.value
+    }
+
+    private static let plainExts: Set<String> = ["txt", "text", "md", "markdown", "csv", "json", "log",
+                                                  "swift", "ts", "js", "py", "java", "c", "cpp", "h", "sql"]
+    private static let officeExts: Set<String> = ["docx", "doc", "odt", "rtf", "rtfd"]
+
+    /// Chỉ các loại đã biết là an toàn mới chạy nền: pdf, ảnh, docx/doc/odt/rtf/rtfd và văn bản thuần.
+    /// Mọi thứ khác (html, htm, shtml, webarchive, đuôi lạ → NSAttributedString tự nhận dạng, có thể dùng WebKit) chạy trên main.
+    public static func requiresMainThread(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        if ext == "pdf" || plainExts.contains(ext) || officeExts.contains(ext) { return false }
+        if let t = UTType(filenameExtension: ext), t.conforms(to: .pdf) || t.conforms(to: .image) { return false }
+        return true
     }
 
     /// Bản đồng bộ (dùng trong test và bên trong các tác vụ nền).
@@ -96,8 +108,6 @@ public enum DocumentImporter {
 
     public static func attributedString(from url: URL) throws -> NSAttributedString {
         let ext = url.pathExtension.lowercased()
-        let plainExts: Set<String> = ["txt", "text", "md", "markdown", "csv", "json", "log",
-                                      "swift", "ts", "js", "py", "java", "c", "cpp", "h", "sql"]
         if plainExts.contains(ext) {
             let s = (try? String(contentsOf: url, encoding: .utf8))
                 ?? (try? String(contentsOf: url, encoding: .isoLatin1))

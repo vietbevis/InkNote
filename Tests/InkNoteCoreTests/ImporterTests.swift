@@ -112,3 +112,15 @@ final class ImporterTests: XCTestCase {
         XCTAssertEqual(ImportError.locked.errorDescription, "PDF đang bị khoá bằng mật khẩu.")
     }
 }
+
+final class ImporterRoutingTests: XCTestCase {
+    func testOnlyKnownSafeTypesRunOffMainThread() {
+        for ext in ["pdf", "png", "jpg", "jpeg", "heic", "docx", "doc", "odt", "rtf", "rtfd",
+                    "txt", "md", "markdown", "csv", "json", "swift"] {
+            XCTAssertFalse(DocumentImporter.requiresMainThread(URL(fileURLWithPath: "/x/a.\(ext)")), ext)
+        }
+        for ext in ["html", "htm", "shtml", "webarchive", "xhtml", "php", "weird", ""] {
+            XCTAssertTrue(DocumentImporter.requiresMainThread(URL(fileURLWithPath: "/x/a.\(ext)")), ext)
+        }
+    }
+}

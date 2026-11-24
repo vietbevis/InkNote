@@ -31,6 +31,8 @@ final class AppState: ObservableObject {
     }
 
     func open(_ id: UUID, library: LibraryStore) {
+        // Mọi đường mở sổ (thư viện, nhập tài liệu xong…) đều đóng editor đang mở trước: kết thúc nhập chữ + lưu đồng bộ.
+        if editor != nil { closeEditor(library: library) }
         do {
             editor = try NotebookEditor(id: id, library: library)
         } catch {
@@ -40,8 +42,7 @@ final class AppState: ObservableObject {
 
     func closeEditor(library: LibraryStore) {
         guard let e = editor else { return }
-        e.endAllTextEditing()
-        e.saveNow(sync: true)
+        e.close()
         editor = nil
         library.reload()
     }

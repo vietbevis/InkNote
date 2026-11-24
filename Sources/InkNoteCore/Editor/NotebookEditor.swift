@@ -68,7 +68,14 @@ public final class NotebookEditor: ObservableObject {
     private var thumbCache: [UUID: (rev: Int, image: NSImage)] = [:]
     private var gesture: (pageID: UUID, snapshot: Page, changed: Bool)?
     private var saveTask: Task<Void, Never>?
-    private let ioQueue = DispatchQueue(label: "inknote.save", qos: .utility)
+    /// Hàng đợi I/O dùng chung theo thư mục sổ: editor đã đóng và editor mở lại cùng một sổ được ghi nối tiếp nhau.
+    private let ioQueue: DispatchQueue
+    /// Tăng mỗi khi có thay đổi chưa lưu; chỉ xoá `isDirty` khi bản ghi của đúng thế hệ này thành công.
+    private var dirtyGeneration = 0
+    private var busyCount = 0
+    /// Chỉ dùng trong test: chạy trên hàng đợi I/O ngay trước khi ghi (để làm chậm có chủ đích).
+    var beforeWriteHook: (@Sendable () -> Void)?
+    public private(set) var isClosed = false
 
     public init(id: UUID, library: LibraryStore) throws {
         self.id = id
@@ -81,6 +88,19 @@ public final class NotebookEditor: ObservableObject {
         }
         self.notebook = nb
         self.assets = AssetStore(notebookFolder: library.folder(for: id))
+        self.ioQueue = Self.ioQueue(for: self.folder)
+    }
+
+    private nonisolated(unsafe) static var ioQueues: [String: DispatchQueue] = [:]
+    private static let ioQueuesLock = NSLock()
+    private static func ioQueue(for folder: URL) -> DispatchQueue {
+        ioQueuesLock.lock()
+        defer { ioQueuesLock.unlock() }
+        let key = folder.standardizedFileURL.path
+        if let q = ioQueues[key] { return q }
+        let q = DispatchQueue(label: "inknote.save.\(folder.lastPathComponent)", qos: .utility)
+        ioQueues[key] = q
+        return q
     }
 
     // MARK: - Lookup
@@ -143,11 +163,25 @@ public final class NotebookEditor: ObservableObject {
     /// Chỉnh sửa một trang; undo lưu `PageDiff` (không có thay đổi thì không tạo bước undo).
     public func mutatePage(_ id: UUID, _ body: (inout Page) -> Void) {
         guard let i = pageIndex(id) else { return }
+        let resume = suspendGesture()
+        defer { resumeGesture(resume) }
         let old = notebook.pages[i]
         body(&notebook.pages[i])
         guard let diff = PageDiff.make(old: old, new: notebook.pages[i]) else { return }
         pushUndo(.page(diff))
         pageDidChange(id)
+    }
+
+    /// Một thao tác khác xen vào giữa cử chỉ tẩy: chốt phần đã tẩy thành bước undo riêng trước,
+    /// để diff của cử chỉ không chứa lẫn thay đổi của thao tác kia (tránh ghi hai lần → trùng nét khi undo).
+    private func suspendGesture() -> UUID? {
+        guard let g = gesture else { return nil }
+        endGesture()
+        return g.pageID
+    }
+
+    private func resumeGesture(_ pageID: UUID?) {
+        if let pageID { beginGesture(on: pageID) }
     }
 
     /// Thay đổi cấu trúc danh sách trang — undo bằng snapshot cả danh sách (Page là CoW nên rẻ).
@@ -156,6 +190,8 @@ public final class NotebookEditor: ObservableObject {
         var pages = notebook.pages
         body(&pages)
         guard !pages.isEmpty else { return }
+        let resume = suspendGesture()
+        defer { resumeGesture(resume) }
         selection = nil
         notebook.pages = pages
         pushUndo(.pages(old))
@@ -164,6 +200,8 @@ public final class NotebookEditor: ObservableObject {
 
     public func undo() {
         endAllTextEditing()
+        let resume = suspendGesture()
+        defer { resumeGesture(resume) }
         guard let e = undoStack.popLast() else { return }
         redoStack.append(perform(e, forward: false))
         updateUndoFlags()
@@ -171,6 +209,8 @@ public final class NotebookEditor: ObservableObject {
 
     public func redo() {
         endAllTextEditing()
+        let resume = suspendGesture()
+        defer { resumeGesture(resume) }
         guard let e = redoStack.popLast() else { return }
         undoStack.append(perform(e, forward: true))
         updateUndoFlags()
@@ -221,7 +261,7 @@ public final class NotebookEditor: ObservableObject {
         if let c = gridCache[pageID], c.rev == rev, c.grid.count == strokes.count {
             return c.grid.query(rect)
         }
-        let g = SpatialGrid()
+        var g = SpatialGrid()
         g.build(from: strokes)
         gridCache[pageID] = (g, rev)
         return g.query(rect)
@@ -236,7 +276,8 @@ public final class NotebookEditor: ObservableObject {
         notebook.pages[i].strokes.append(s)
         pushUndo(.page(PageDiff.appendStroke(s, at: index, pageID: pageID)))
         pageDidChange(pageID)
-        if let c = gridCache[pageID], c.rev == before, c.grid.count == index {
+        // Lấy hẳn bản cache ra khỏi dictionary để append không phải sao chép lưới (CoW).
+        if var c = gridCache.removeValue(forKey: pageID), c.rev == before, c.grid.count == index {
             c.grid.append(index: index, bounds: s.bounds)
             gridCache[pageID] = (c.grid, before + 1)
         }
@@ -277,6 +318,7 @@ public final class NotebookEditor: ObservableObject {
         notebook.pages[i].strokes = result
         gridCache[pageID] = nil
         if gesture?.pageID == pageID { gesture?.changed = true }
+        markDirty()   // đóng/thoát giữa lúc kéo tẩy vẫn lưu phần đã tẩy
         return dirty
     }
 
@@ -447,8 +489,11 @@ public final class NotebookEditor: ObservableObject {
 
     /// Nhập các file thành trang mới sau trang `idx`. Việc đọc/dàn trang chạy nền; `busyMessage` được đặt trong lúc chạy.
     public func insertDocuments(_ urls: [URL], after idx: Int) async {
-        busyMessage = "Đang nhập tài liệu…"
-        defer { busyMessage = nil }
+        guard !isClosed else { return }
+        beginBusy("Đang nhập tài liệu…")
+        defer { endBusy() }
+        // Neo theo id trang: trong lúc chờ, trang có thể được thêm/xoá/đổi chỗ.
+        let anchorID = notebook.pages.indices.contains(idx) ? notebook.pages[idx].id : nil
         var newPages: [Page] = []
         var failures: [String] = []
         for url in urls {
@@ -458,9 +503,10 @@ public final class NotebookEditor: ObservableObject {
                 failures.append("• \(url.lastPathComponent): \(error.localizedDescription)")
             }
         }
+        guard !isClosed else { return }   // editor đã đóng trong lúc nhập: không sửa/lưu sổ này nữa
         if !failures.isEmpty { errorMessage = "Không nhập được:\n" + failures.joined(separator: "\n") }
         guard !newPages.isEmpty else { return }
-        let at = max(0, min(idx + 1, notebook.pages.count))
+        let at = anchorID.flatMap(pageIndex).map { $0 + 1 } ?? notebook.pages.count
         mutatePages { $0.insert(contentsOf: newPages, at: at) }
         goToPage(at)
     }
@@ -544,9 +590,10 @@ public final class NotebookEditor: ObservableObject {
 
     /// Xuất cả sổ thành PDF. Render từ snapshot trên luồng nền; `busyMessage` được đặt trong lúc chạy.
     public func exportPDF(to url: URL) async throws {
+        guard !isClosed else { return }
         endAllTextEditing()
-        busyMessage = "Đang xuất PDF…"
-        defer { busyMessage = nil }
+        beginBusy("Đang xuất PDF…")
+        defer { endBusy() }
         let pages = notebook.pages
         let assets = self.assets
         try await Task.detached(priority: .userInitiated) {
@@ -556,7 +603,7 @@ public final class NotebookEditor: ObservableObject {
 
     /// PNG của một trang (độ phân giải `scale` × point); nil nếu không render được.
     public func pagePNGData(at index: Int, scale: CGFloat = 3) -> Data? {
-        endAllTextEditing()
+        if !isClosed { endAllTextEditing() }
         guard notebook.pages.indices.contains(index),
               let cg = PageRenderer.renderImage(notebook.pages[index], assets: assets, scale: scale)
         else { return nil }
@@ -581,9 +628,34 @@ public final class NotebookEditor: ObservableObject {
 
     // MARK: - Saving
 
+    private func beginBusy(_ message: String) {
+        busyCount += 1
+        busyMessage = message
+    }
+
+    private func endBusy() {
+        busyCount = max(0, busyCount - 1)
+        if busyCount == 0 { busyMessage = nil }
+    }
+
+    private func markDirty() {
+        isDirty = true
+        dirtyGeneration &+= 1
+    }
+
+    /// Đóng editor: kết thúc nhập chữ, lưu đồng bộ (chờ cả lần lưu nền đang chạy) rồi không nhận
+    /// thay đổi/nhập-xuất nào nữa. Nếu lần ghi lỗi, sổ vẫn dirty để lần mở/đóng sau thử lại.
+    public func close() {
+        guard !isClosed else { return }
+        endAllTextEditing()
+        saveNow(sync: true)
+        isClosed = true
+    }
+
     /// Đánh dấu có thay đổi và lên lịch lưu sau 1,2 giây (gộp nhiều thay đổi).
     public func scheduleSave() {
-        isDirty = true
+        guard !isClosed else { return }
+        markDirty()
         saveTask?.cancel()
         saveTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_200_000_000)
@@ -593,24 +665,43 @@ public final class NotebookEditor: ObservableObject {
     }
 
     /// Chụp snapshot rồi dựng thumbnail + mã hoá JSON + ghi đĩa trên hàng đợi I/O (không chặn main).
-    /// `sync: true` chờ ghi xong (dùng khi thoát app). Chỉ lưu khi có thay đổi (`isDirty`).
+    /// `isDirty` chỉ được xoá khi ghi thành công; ghi lỗi thì vẫn dirty để lần lưu/đóng sau thử lại.
+    /// `sync: true` luôn chờ mọi lần ghi đang chạy trên hàng đợi (kể cả khi không còn dirty) — dùng khi đóng/thoát.
     public func saveNow(sync: Bool = false) {
         saveTask?.cancel()
         saveTask = nil
-        guard isDirty else { return }
-        isDirty = false
+        guard isDirty else {
+            if sync { ioQueue.sync {} }
+            return
+        }
         notebook.modified = Date()
         let nb = notebook
         let dir = folder
         let assets = self.assets
-        let work: @Sendable () -> Void = {
+        let generation = dirtyGeneration
+        let hook = beforeWriteHook
+        let work: @Sendable () -> Bool = {
+            hook?()
             do {
                 let thumb = PageRenderer.thumbnailPNG(for: nb, assets: assets, width: 320)
                 try NotebookIO.write(nb, to: dir, thumbnail: thumb)
+                return true
             } catch {
                 NSLog("InkNote: save failed: \(error)")
+                return false
             }
         }
-        if sync { ioQueue.sync(execute: work) } else { ioQueue.async(execute: work) }
+        if sync {
+            if ioQueue.sync(execute: work) { didSave(generation) }
+        } else {
+            ioQueue.async { [weak self] in
+                guard work() else { return }
+                Task { @MainActor in self?.didSave(generation) }
+            }
+        }
+    }
+
+    private func didSave(_ generation: Int) {
+        if generation == dirtyGeneration { isDirty = false }
     }
 }

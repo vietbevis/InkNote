@@ -233,3 +233,102 @@ final class EditorTests: XCTestCase {
         XCTAssertNil(ed.pagePNGData(at: 9))
     }
 }
+
+// MARK: - Lưu / đóng / nhập sau khi đóng (review C1, I1, I2, M1, M2)
+
+@MainActor
+final class EditorSaveTests: XCTestCase {
+    private var lib: LibraryStore!
+
+    override func setUp() async throws {
+        lib = LibraryStore(root: tempDir("lib"), moveToTrash: false)
+    }
+
+    private func makeEditor() throws -> NotebookEditor {
+        let id = try lib.createNotebook(title: "t", style: .lined, size: .a4Portrait, paperColor: .white)
+        return try NotebookEditor(id: id, library: lib)
+    }
+
+    private func strokeCountOnDisk(_ ed: NotebookEditor) throws -> Int {
+        try NotebookIO.read(from: ed.folder).pages[0].strokes.count
+    }
+
+    func testSyncSaveWaitsForInFlightAsyncSaveEvenWhenNotDirty() throws {
+        let ed = try makeEditor()
+        ed.beforeWriteHook = { Thread.sleep(forTimeInterval: 0.4) }
+        ed.addStroke(Fixtures.line(from: 0, to: 10, y: 5), to: ed.notebook.pages[0].id)
+        ed.saveNow()                      // async, đang chạy
+        ed.saveNow(sync: true)            // phải chờ xong dù không còn dirty
+        XCTAssertEqual(try strokeCountOnDisk(ed), 1)
+    }
+
+    func testCloseWaitsAndReopenReadsFreshFile() throws {
+        let ed = try makeEditor()
+        ed.beforeWriteHook = { Thread.sleep(forTimeInterval: 0.4) }
+        ed.addStroke(Fixtures.line(from: 0, to: 10, y: 5), to: ed.notebook.pages[0].id)
+        ed.saveNow()
+        ed.close()
+        XCTAssertTrue(ed.isClosed)
+        let again = try NotebookEditor(id: ed.id, library: lib)
+        XCTAssertEqual(again.notebook.pages[0].strokes.count, 1)
+    }
+
+    func testFailedWriteKeepsDirtyAndIsRetried() throws {
+        let ed = try makeEditor()
+        ed.addStroke(Fixtures.line(from: 0, to: 10, y: 5), to: ed.notebook.pages[0].id)
+        let fm = FileManager.default
+        try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: ed.folder.path)
+        addTeardownBlock { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ed.folder.path) }
+        ed.saveNow(sync: true)
+        XCTAssertTrue(ed.isDirty, "ghi lỗi → vẫn dirty")
+        XCTAssertEqual(try strokeCountOnDisk(ed), 0)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ed.folder.path)
+        ed.close()                        // đóng phải thử lưu lại
+        XCTAssertFalse(ed.isDirty)
+        XCTAssertEqual(try strokeCountOnDisk(ed), 1)
+    }
+
+    func testInsertDocumentsFinishingAfterCloseDoesNotTouchNotebook() async throws {
+        let ed = try makeEditor()
+        let src = tempDir("src").appendingPathComponent("p.pdf")
+        try Fixtures.pdf(pages: 2).write(to: src)
+        let task = Task { await ed.insertDocuments([src], after: 0) }
+        ed.close()
+        await task.value
+        XCTAssertEqual(ed.notebook.pages.count, 1)
+        XCTAssertFalse(ed.isDirty)
+        XCTAssertEqual(try NotebookIO.read(from: ed.folder).pages.count, 1)
+        XCTAssertNil(ed.busyMessage)
+    }
+
+    func testEditDuringEraseGestureDoesNotDuplicateStrokesOnUndo() throws {
+        let ed = try makeEditor()
+        let pid = ed.notebook.pages[0].id
+        for i in 0..<3 { ed.addStroke(Fixtures.line(from: 0, to: 100, y: CGFloat(20 * i + 10)), to: pid) }
+        let before = Fixtures.canonical(ed.notebook.pages[0])
+        ed.eraserMode = .stroke
+        ed.beginGesture(on: pid)
+        XCTAssertNotNil(ed.erase(on: pid, samples: [CGPoint(x: 50, y: 10)], radius: 3))
+        // Xoá nét thứ hai bằng thao tác khác (như ⌫) giữa lúc đang tẩy.
+        let victim = ed.notebook.pages[0].strokes[0].id
+        ed.mutatePage(pid) { $0.strokes.removeAll { $0.id == victim } }
+        XCTAssertNotNil(ed.erase(on: pid, samples: [CGPoint(x: 50, y: 50)], radius: 3))
+        ed.endGesture()
+        XCTAssertTrue(ed.notebook.pages[0].strokes.isEmpty)
+        for _ in 0..<3 { ed.undo() }   // tẩy lần 2, thao tác xen giữa, tẩy lần 1
+        let ids = ed.notebook.pages[0].strokes.map(\.id)
+        XCTAssertEqual(Set(ids).count, ids.count, "không trùng id")
+        XCTAssertEqual(Fixtures.canonical(ed.notebook.pages[0]), before)
+    }
+
+    func testEraseMarksDirtyImmediately() throws {
+        let ed = try makeEditor()
+        let pid = ed.notebook.pages[0].id
+        ed.addStroke(Fixtures.line(from: 0, to: 100, y: 10), to: pid)
+        ed.saveNow(sync: true)
+        XCTAssertFalse(ed.isDirty)
+        ed.beginGesture(on: pid)
+        XCTAssertNotNil(ed.erase(on: pid, samples: [CGPoint(x: 50, y: 10)], radius: 3))
+        XCTAssertTrue(ed.isDirty)
+    }
+}

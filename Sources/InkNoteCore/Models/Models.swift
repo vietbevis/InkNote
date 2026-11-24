@@ -211,7 +211,7 @@ public struct Notebook: Identifiable, Codable, Sendable {
         created = try c.decode(Date.self, forKey: .created)
         modified = try c.decode(Date.self, forKey: .modified)
         pages = try c.decode([Page].self, forKey: .pages)
-        kind = try c.decodeIfPresent(NotebookKind.self, forKey: .kind) ?? .notebook
+        kind = (try? c.decodeIfPresent(NotebookKind.self, forKey: .kind)) ?? .notebook
     }
 }
 
@@ -234,7 +234,7 @@ public struct NotebookMeta: Identifiable, Codable, Hashable, Sendable {
         title = try c.decode(String.self, forKey: .title)
         modified = try c.decode(Date.self, forKey: .modified)
         pageCount = try c.decode(Int.self, forKey: .pageCount)
-        kind = try c.decodeIfPresent(NotebookKind.self, forKey: .kind) ?? .notebook
+        kind = (try? c.decodeIfPresent(NotebookKind.self, forKey: .kind)) ?? .notebook
     }
 }
 

@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import InkNoteCore
 
@@ -100,5 +101,17 @@ final class NotebookIOTests: XCTestCase {
     func testReadMissingFileThrows() {
         XCTAssertThrowsError(try NotebookIO.read(from: tempDir()))
         XCTAssertThrowsError(try NotebookIO.readMeta(from: tempDir()))
+    }
+}
+
+final class WhiteboardThumbnailTests: XCTestCase {
+    func testTallNarrowContentThumbnailIsBounded() throws {
+        var page = Page(size: Page.whiteboardNominalSize, background: .paper(.dotted))
+        page.strokes = [Fixtures.stroke([(0, 0), (10, 100_000)])]
+        let nb = Notebook(id: UUID(), title: "w", created: Date(), modified: Date(), pages: [page], kind: .whiteboard)
+        let data = try XCTUnwrap(PageRenderer.thumbnailPNG(for: nb, assets: nil, width: 320))
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: data))
+        XCTAssertLessThanOrEqual(rep.pixelsHigh, 330)
+        XCTAssertLessThanOrEqual(rep.pixelsWide, 330)
     }
 }

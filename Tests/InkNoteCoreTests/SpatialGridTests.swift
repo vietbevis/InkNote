@@ -26,7 +26,7 @@ final class SpatialGridTests: XCTestCase {
 
     func testQueryMatchesBruteForceOn5kStrokes() {
         let strokes = randomStrokes(5000, seed: 11)
-        let grid = SpatialGrid()
+        var grid = SpatialGrid()
         grid.build(from: strokes)
         XCTAssertEqual(grid.count, 5000)
         var rng = SeededRNG(seed: 12)
@@ -42,9 +42,9 @@ final class SpatialGridTests: XCTestCase {
 
     func testIncrementalAppendEqualsBuild() {
         let strokes = randomStrokes(800, seed: 21)
-        let built = SpatialGrid()
+        var built = SpatialGrid()
         built.build(from: strokes)
-        let inc = SpatialGrid()
+        var inc = SpatialGrid()
         inc.build(from: Array(strokes.prefix(300)))
         for i in 300..<strokes.count { inc.append(index: i, bounds: strokes[i].bounds) }
         var rng = SeededRNG(seed: 22)
@@ -57,7 +57,7 @@ final class SpatialGridTests: XCTestCase {
     func testHugeStrokeAndHugeQueryRect() {
         var strokes = randomStrokes(100, seed: 31)
         strokes.append(Fixtures.stroke([(-50_000, -50_000), (50_000, 50_000)]))   // phủ cực nhiều ô
-        let grid = SpatialGrid()
+        var grid = SpatialGrid()
         grid.build(from: strokes)
         XCTAssertTrue(grid.query(CGRect(x: 100, y: 100, width: 5, height: 5)).contains(100))
         let all = grid.query(CGRect(x: -1e7, y: -1e7, width: 2e7, height: 2e7))
@@ -68,14 +68,14 @@ final class SpatialGridTests: XCTestCase {
 
     func testEmptyStrokesAreIgnoredButCounted() {
         let strokes = [Stroke(kind: .pen, color: .ink, width: 2, points: []), Fixtures.stroke([(10, 10), (20, 20)])]
-        let grid = SpatialGrid()
+        var grid = SpatialGrid()
         grid.build(from: strokes)
         XCTAssertEqual(grid.count, 2)
         XCTAssertEqual(grid.query(CGRect(x: 0, y: 0, width: 100, height: 100)), [1])
     }
 
     func testEmptyGrid() {
-        let grid = SpatialGrid()
+        var grid = SpatialGrid()
         grid.build(from: [])
         XCTAssertEqual(grid.query(CGRect(x: 0, y: 0, width: 10, height: 10)), [])
     }
@@ -85,11 +85,57 @@ final class SpatialGridTests: XCTestCase {
         var rng = SeededRNG(seed: 42)
         let rects = (0..<200).map { _ in randomRect(&rng, extent: 20_000) }
         measure {
-            let grid = SpatialGrid()
+            var grid = SpatialGrid()
             grid.build(from: strokes)
             var total = 0
             for r in rects { total += grid.query(r).count }
             XCTAssertGreaterThan(total, 0)
         }
     }
+
+    func testSnapshotQueriedConcurrentlyWhileOwnerAppends() {
+        let strokes = randomStrokes(5000, seed: 41)
+        var owner = SpatialGrid()
+        owner.build(from: strokes)
+        let snapshot = owner                      // bản sao giá trị
+        var rng = SeededRNG(seed: 42)
+        let rects = (0..<200).map { _ in randomRect(&rng) }
+        let expected = rects.map { bruteForce(strokes, $0) }
+        let failures = LockedCounter()
+        let done = expectation(description: "queries")
+        done.expectedFulfillmentCount = 8
+        for t in 0..<8 {
+            DispatchQueue.global().async {
+                for round in 0..<5 {
+                    for (i, r) in rects.enumerated() where (i + t + round) % 2 == 0 {
+                        let got = snapshot.query(r)
+                        let want = expected[i]
+                        // snapshot là ứng viên: phải chứa mọi nét thật sự giao, tăng dần, không trùng
+                        if !Set(want).isSubset(of: Set(got)) || got != got.sorted() || Set(got).count != got.count {
+                            failures.increment()
+                        }
+                    }
+                }
+                done.fulfill()
+            }
+        }
+        // Trong lúc đó chủ sở hữu thêm nét vào bản của mình.
+        var extra = strokes
+        for _ in 0..<2000 {
+            let s = Fixtures.randomStroke(&rng)
+            owner.append(index: extra.count, bounds: s.bounds)
+            extra.append(s)
+        }
+        wait(for: [done], timeout: 30)
+        XCTAssertEqual(failures.value, 0)
+        XCTAssertEqual(snapshot.count, 5000)
+        XCTAssertEqual(owner.count, 7000)
+    }
+}
+
+final class LockedCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    func increment() { lock.lock(); n += 1; lock.unlock() }
+    var value: Int { lock.lock(); defer { lock.unlock() }; return n }
 }
