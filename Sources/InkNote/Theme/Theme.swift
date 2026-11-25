@@ -4,8 +4,9 @@ import SwiftUI
 /// Hệ thống thiết kế của InkNote: màu ngữ nghĩa (tự đổi sáng/tối), khoảng cách, bo góc, bóng, font.
 /// Màu được định nghĩa một lần bằng NSColor động (`Theme.NS`) để cả AppKit (canvas) lẫn SwiftUI dùng chung.
 enum Theme {
-    /// Dải phía trên canvas bị bảng công cụ nổi che (12 pt lề + ~46 pt bảng + khoảng thở).
-    static let paletteInset: CGFloat = 64
+    /// Dải phía trên canvas bị bảng công cụ nổi hai tầng che: 12 pt lề + viên công cụ 42 + 8 + viên tuỳ chọn 42
+    /// + 10 pt khoảng thở. Dùng cho content inset / cuộn tới trang của sổ tay và `fit` của bảng trắng.
+    static let paletteInset: CGFloat = 114
 
     // MARK: Màu SwiftUI
     static let accent = Color(nsColor: NS.accent)

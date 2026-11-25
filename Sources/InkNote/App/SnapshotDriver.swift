@@ -112,6 +112,12 @@ enum SnapshotDriver {
             e.select(on: pid, strokes: [], elements: [el.id])
             try? await Task.sleep(for: .seconds(0.8))
             capture("\(prefix)-lasso-text.png", dir: dir)
+            // Viên tuỳ chọn rộng nhất (lasso + hộp chữ) trong cửa sổ hẹp 1024 pt: không được bị cắt.
+            window?.setContentSize(NSSize(width: 1024, height: 768))
+            try? await Task.sleep(for: .seconds(0.8))
+            capture("\(prefix)-lasso-text-1024.png", dir: dir)
+            window?.setContentSize(NSSize(width: 1280, height: 800))
+            try? await Task.sleep(for: .seconds(0.5))
             e.clearSelection()
             return
         }
