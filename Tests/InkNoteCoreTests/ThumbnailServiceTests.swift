@@ -66,3 +66,48 @@ final class ThumbnailNeverHangsTests: XCTestCase {
         XCTAssertNotNil(img, "vẫn trả thumbnail (nền trắng) thay vì treo")
     }
 }
+
+/// Thanh bên cuộn qua: SwiftUI huỷ `.task` của ô → yêu cầu PDF `.thumbnail` đang chờ phải được bỏ, không render nữa.
+final class ThumbnailCancellationTests: XCTestCase {
+    func testCancelledThumbnailDropsItsQueuedPDFRender() async throws {
+        let dir = tempDir()
+        let assets = AssetStore(notebookFolder: dir)
+        let name = try assets.add(data: Fixtures.pdf(pages: 1, size: CGSize(width: 300, height: 400)), ext: "pdf")
+        let p = Page(size: CGSize(width: 300, height: 400), background: .pdf(asset: name, index: 0))
+        let pdf = PDFRenderService(concurrency: 1)
+        pdf.isSuspended = true
+        let svc = ThumbnailService(pdf: pdf)
+        let task = Task { await svc.thumbnail(for: p, revision: 0, assets: assets, width: 100) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        task.cancel()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        pdf.isSuspended = false
+        let img = await task.value
+        pdf.waitUntilIdle()
+        XCTAssertNil(img, "đã huỷ: không trả thumbnail")
+        XCTAssertEqual(pdf.renderCount, 0, "việc render PDF đang chờ đã bị bỏ")
+        // Không cache thumbnail trắng của lần bị huỷ: lần sau render thật.
+        let again = await svc.thumbnail(for: p, revision: 0, assets: assets, width: 100)
+        XCTAssertEqual(again?.width, 200)
+        XCTAssertEqual(pdf.renderCount, 1)
+    }
+
+    func testCancellingOneOfTwoWaitersKeepsTheRender() async throws {
+        let dir = tempDir()
+        let assets = AssetStore(notebookFolder: dir)
+        let name = try assets.add(data: Fixtures.pdf(pages: 1, size: CGSize(width: 300, height: 400)), ext: "pdf")
+        let p = Page(size: CGSize(width: 300, height: 400), background: .pdf(asset: name, index: 0))
+        let pdf = PDFRenderService(concurrency: 1)
+        pdf.isSuspended = true
+        let svc = ThumbnailService(pdf: pdf)
+        let a = Task { await svc.thumbnail(for: p, revision: 0, assets: assets, width: 100) }
+        let b = Task { await svc.thumbnail(for: p, revision: 0, assets: assets, width: 100) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        a.cancel()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        pdf.isSuspended = false
+        let kept = await b.value
+        XCTAssertEqual(kept?.width, 200)
+        XCTAssertEqual(pdf.renderCount, 1)
+    }
+}
