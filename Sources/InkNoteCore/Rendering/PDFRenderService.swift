@@ -118,9 +118,19 @@ public final class PDFRenderService: @unchecked Sendable {
             return token
         }
         let op = BlockOperation()
+        #if DEBUG || INKNOTE_PROBE
+        let enq = RenderProbe.now()
+        #endif
         op.addExecutionBlock { [weak self, unowned op] in
             guard let self, !op.isCancelled else { return }
+            #if DEBUG || INKNOTE_PROBE
+            let t0 = RenderProbe.now()
+            #endif
             self.run(flight, pageSize: pageSize, assets: assets, op: op)
+            #if DEBUG || INKNOTE_PROBE
+            RenderProbe.record(priority: priority, bucket: bucket, enqueued: enq, started: t0, finished: RenderProbe.now(),
+                               pixels: Int(pageSize.width * bucket * pageSize.height * bucket))
+            #endif
         }
         switch priority {
         case .visible: op.queuePriority = .high; op.qualityOfService = .userInitiated

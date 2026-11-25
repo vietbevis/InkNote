@@ -26,6 +26,10 @@ final class PagesContainerView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        #if DEBUG || INKNOTE_PROBE
+        let probeStart = RenderProbe.now()
+        defer { ScrollBench.containerDrew(ms: RenderProbe.now() - probeStart) }
+        #endif
         for f in pageFrames where f.insetBy(dx: -16, dy: -16).intersects(dirtyRect) {
             ctx.saveGState()
             ctx.setShadow(offset: CGSize(width: 0, height: -2), blur: 12,

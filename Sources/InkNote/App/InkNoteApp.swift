@@ -159,6 +159,9 @@ struct InkNoteApp: App {
                 #if DEBUG
                 .task { SnapshotDriver.runIfRequested(state: state, library: library) }
                 #endif
+                #if DEBUG || INKNOTE_PROBE
+                .task { ScrollBench.runIfRequested(state: state, library: library) }
+                #endif
         }
         .windowStyle(.hiddenTitleBar)
         .commands { InkNoteCommands(state: state, library: library) }

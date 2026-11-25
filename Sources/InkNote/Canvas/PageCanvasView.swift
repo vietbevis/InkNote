@@ -70,6 +70,12 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let editor, let page, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        #if DEBUG || INKNOTE_PROBE
+        let probeStart = RenderProbe.now()
+        var probeBackground: CGFloat?
+        defer { ScrollBench.pageDrew(pageID, ms: RenderProbe.now() - probeStart, background: probeBackground,
+                                    dirtyFraction: Double(dirtyRect.width * dirtyRect.height / max(bounds.width * bounds.height, 1))) }
+        #endif
 
         var opts = RenderOptions()
         opts.clip = dirtyRect
@@ -88,6 +94,9 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         case .pdf(let asset, let index):
             let key = PDFPageKey(folder: editor.assets.folder, asset: asset, index: index)
             opts.pdfBitmap = backgroundImage(for: key, page: page, assets: editor.assets)
+            #if DEBUG || INKNOTE_PROBE
+            probeBackground = opts.pdfBitmap.map { CGFloat($0.width) / max(page.size.width, 1) }
+            #endif
         case .image(let asset):
             ensureImageBackground(asset, page: page, assets: editor.assets, scale: opts.scale)
         case .paper:
@@ -249,6 +258,9 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     /// Tái sử dụng view cho trang khác: xoá mọi trạng thái tạm. Gọi khi view không busy.
     func prepareForReuse(pageID newID: UUID) {
         cancelRenders()   // chỉ token của view này; lần gọi thứ hai là no-op
+        #if DEBUG || INKNOTE_PROBE
+        ScrollBench.pageViewRecycled(pageID)
+        #endif
         pageID = newID
         interaction.reset(pageID: newID)
         panLast = nil
