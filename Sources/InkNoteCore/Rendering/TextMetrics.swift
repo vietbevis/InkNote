@@ -107,17 +107,18 @@ public enum TextMetrics {
 
     /// Gốc (baseline) từng dòng, tính từ góc trên-trái khung chữ (y hướng xuống) — để so với NSTextView.
     public static func lineOrigins(_ tc: TextContent, width: CGFloat) -> [CGPoint] {
-        let frame = layout(tc, width: width).frame
-        let n = CFArrayGetCount(CTFrameGetLines(frame))
-        var origins = [CGPoint](repeating: .zero, count: n)
-        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
-        let base = CTFrameGetPath(frame).boundingBoxOfPath.origin
-        return origins.map { CGPoint(x: $0.x + base.x, y: -($0.y + base.y)) }
+        layout(tc, width: width).withFrame { frame in
+            let n = CFArrayGetCount(CTFrameGetLines(frame))
+            var origins = [CGPoint](repeating: .zero, count: n)
+            CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
+            let base = CTFrameGetPath(frame).boundingBoxOfPath.origin
+            return origins.map { CGPoint(x: $0.x + base.x, y: -($0.y + base.y)) }
+        }
     }
 
     /// Số dòng sau khi ngắt dòng ở bề rộng `width`.
     public static func lineCount(_ tc: TextContent, width: CGFloat) -> Int {
-        CFArrayGetCount(CTFrameGetLines(layout(tc, width: width).frame))
+        layout(tc, width: width).withFrame { CFArrayGetCount(CTFrameGetLines($0)) }
     }
 
     /// Vẽ chữ vào `frame` trong context có gốc trên-trái (y hướng xuống). Không dùng AppKit → gọi được trên mọi luồng.
@@ -142,7 +143,7 @@ public enum TextMetrics {
             ctx.addPath(p)
             ctx.fillPath()
         }
-        CTFrameDraw(lay.frame, ctx)
+        lay.drawFrame(in: ctx)
         ctx.restoreGState()
     }
 
@@ -209,36 +210,68 @@ public final class TextLayout: @unchecked Sendable {
     /// Chiều cao đường dẫn bố cục (y từ 0 xuống −pathHeight); khung chữ cao hơn thì dựng riêng.
     static let pathHeight: CGFloat = 100_000
     public let height: CGFloat
-    let frame: CTFrame
+    private let frame: CTFrame
     let highlights: [(CGColor, CGPath)]
     let isEmpty: Bool
 
     init(height: CGFloat, frame: CTFrame, highlights: [(CGColor, CGPath)], isEmpty: Bool) {
         self.height = height; self.frame = frame; self.highlights = highlights; self.isEmpty = isEmpty
     }
+
+    private let statsLock = NSLock()
+    private var activeDraws = 0
+    private var peak = 0
+    /// Số lần vẽ đồng thời lớn nhất từng thấy trên bố cục này (kiểm thử).
+    var peakConcurrentDraws: Int { statsLock.lock(); defer { statsLock.unlock() }; return peak }
+
+    /// Tài liệu Core Text không cam kết vẽ một CTFrame từ nhiều luồng cùng lúc là an toàn (CTFrame/CTLine có thể
+    /// giữ bộ đệm nội bộ dựng lười khi vẽ). Một hộp chữ nằm vắt qua nhiều tile được vẽ song song → khoá theo bố cục:
+    /// chỉ các lần vẽ CÙNG một hộp chờ nhau, các hộp khác vẫn vẽ song song.
+    private let drawLock = NSLock()
+
+    func drawFrame(in ctx: CGContext) {
+        drawLock.lock()
+        defer { drawLock.unlock() }
+        statsLock.lock(); activeDraws += 1; peak = max(peak, activeDraws); statsLock.unlock()
+        CTFrameDraw(frame, ctx)
+        statsLock.lock(); activeDraws -= 1; statsLock.unlock()
+    }
+
+    /// Đọc CTFrame (dòng, gốc dòng) dưới cùng khoá với lần vẽ.
+    func withFrame<T>(_ body: (CTFrame) -> T) -> T {
+        drawLock.lock()
+        defer { drawLock.unlock() }
+        return body(frame)
+    }
 }
 
-/// Cache bố cục chữ an toàn đa luồng (NSCache tự khoá) theo khoá nội dung + bề rộng. Vị trí khung không thuộc
-/// khoá → kéo/di chuyển hộp, vẽ lại tile, đo chiều cao lặp lại đều không dựng lại framesetter.
+/// Cache bố cục chữ an toàn đa luồng theo khoá nội dung; mỗi nội dung giữ vài bề rộng gần nhất. Vị trí khung không
+/// thuộc khoá → kéo/di chuyển hộp, vẽ lại tile, đo chiều cao lặp lại đều không dựng lại framesetter.
+///
+/// Kéo đổi cỡ một hộp tạo một bề rộng mới ở mỗi bước chuột: các bề rộng đó chỉ thay nhau trong ô của chính hộp ấy
+/// (tối đa `widthsPerContent`), không chiếm thêm mục của NSCache → không đẩy bố cục các hộp khác ra ngoài.
 public final class TextLayoutCache: @unchecked Sendable {
     public static let shared = TextLayoutCache(countLimit: 512)
+    /// Số bề rộng giữ lại cho mỗi nội dung (bề rộng đang vẽ + một bề rộng trước đó).
+    static let widthsPerContent = 2
 
     private final class Key: NSObject {
         let content: TextContent
-        let width: CGFloat
         private let h: Int
-        init(_ c: TextContent, _ w: CGFloat) {
-            content = c; width = w
-            var hasher = Hasher(); hasher.combine(c); hasher.combine(w); h = hasher.finalize()
-        }
+        init(_ c: TextContent) { content = c; h = c.hashValue }
         override var hash: Int { h }
         override func isEqual(_ object: Any?) -> Bool {
             guard let o = object as? Key else { return false }
-            return o.h == h && o.width == width && o.content == content
+            return o.h == h && o.content == content
         }
     }
 
-    private let cache = NSCache<Key, TextLayout>()
+    /// Các bề rộng của một nội dung, mới dùng nhất đứng đầu. Chỉ đọc/ghi khi giữ `lock`.
+    private final class Slots {
+        var items: [(width: CGFloat, layout: TextLayout)] = []
+    }
+
+    private let cache = NSCache<Key, Slots>()
     private let lock = NSLock()
     private var builds = 0
 
@@ -248,11 +281,25 @@ public final class TextLayoutCache: @unchecked Sendable {
     public var framesetterBuilds: Int { lock.lock(); defer { lock.unlock() }; return builds }
 
     func layout(_ tc: TextContent, width: CGFloat) -> TextLayout {
-        let key = Key(tc, max(width, 1))
-        if let hit = cache.object(forKey: key) { return hit }
-        let built = TextMetrics.buildLayout(tc, width: width)
-        lock.lock(); builds += 1; lock.unlock()
-        cache.setObject(built, forKey: key)
+        let w = max(width, 1)
+        let key = Key(tc)
+        lock.lock()
+        if let slots = cache.object(forKey: key), let i = slots.items.firstIndex(where: { $0.width == w }) {
+            let hit = slots.items[i]
+            if i > 0 { slots.items.remove(at: i); slots.items.insert(hit, at: 0) }
+            lock.unlock()
+            return hit.layout
+        }
+        lock.unlock()
+        let built = TextMetrics.buildLayout(tc, width: w)
+        lock.lock()
+        defer { lock.unlock() }
+        builds += 1
+        let slots: Slots
+        if let s = cache.object(forKey: key) { slots = s } else { slots = Slots(); cache.setObject(slots, forKey: key) }
+        slots.items.removeAll { $0.width == w }   // luồng khác vừa dựng cùng bề rộng
+        slots.items.insert((w, built), at: 0)
+        if slots.items.count > Self.widthsPerContent { slots.items.removeLast(slots.items.count - Self.widthsPerContent) }
         return built
     }
 

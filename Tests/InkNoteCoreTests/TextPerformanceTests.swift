@@ -63,6 +63,37 @@ final class TextLayoutCacheTests: XCTestCase {
         XCTAssertEqual(results.value.count, 1, "mọi luồng ra cùng ảnh")
         XCTAssertLessThanOrEqual(cache.framesetterBuilds, 4, "tối đa mỗi luồng dựng một lần khi cùng trượt cache")
     }
+
+    /// Kéo đổi cỡ một hộp (mỗi bước chuột một bề rộng) không được đẩy bố cục của các hộp khác ra khỏi cache.
+    func testResizeDragDoesNotEvictOtherBoxes() {
+        let cache = TextLayoutCache(countLimit: 4)
+        let others = ["Hộp B", "Hộp C", "Hộp D"].map { box($0) }
+        for o in others { _ = TextMetrics.contentHeight(o, width: 200, cache: cache) }
+        let dragged = box()
+        for w in stride(from: CGFloat(120), through: 320, by: 1) {
+            _ = TextMetrics.contentHeight(dragged, width: w, cache: cache)
+            TextMetrics.draw(dragged, in: CGRect(x: 0, y: 0, width: w, height: 90), ctx(), cache: cache)
+        }
+        let before = cache.framesetterBuilds
+        for o in others { _ = TextMetrics.contentHeight(o, width: 200, cache: cache) }
+        XCTAssertEqual(cache.framesetterBuilds, before, "bố cục các hộp khác vẫn còn trong cache")
+        // Bề rộng vừa thả tay vẫn còn (vẽ lại tile sau khi kéo không dựng lại).
+        _ = TextMetrics.contentHeight(dragged, width: 320, cache: cache)
+        XCTAssertEqual(cache.framesetterBuilds, before)
+    }
+
+    /// Một CTFrame trong cache được vẽ từ nhiều luồng tile; Core Text không cam kết CTFrameDraw an toàn đồng thời
+    /// trên cùng một frame → mỗi lần vẽ một bố cục chung phải tuần tự.
+    func testSharedLayoutIsNeverDrawnConcurrently() {
+        let cache = TextLayoutCache(countLimit: 64)
+        let tc = box(String(repeating: "Câu 1. Tính giá trị của biểu thức 2x + 3 khi x = 2 👍 ", count: 6))
+        let frame = CGRect(x: 10, y: 10, width: 260, height: 400)
+        let layout = TextMetrics.layout(tc, width: frame.width, cache: cache)
+        DispatchQueue.concurrentPerform(iterations: 8) { _ in
+            for _ in 0..<30 { TextMetrics.draw(tc, in: frame, ctx(), cache: cache) }
+        }
+        XCTAssertEqual(layout.peakConcurrentDraws, 1)
+    }
 }
 
 @MainActor
