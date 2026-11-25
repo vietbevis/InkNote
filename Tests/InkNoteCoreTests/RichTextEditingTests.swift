@@ -92,4 +92,44 @@ final class RichTextEditingTests: XCTestCase {
         h.apply(.bold)
         XCTAssertEqual(h.current.normalized(), sample().normalized())
     }
+    // MARK: Tô nền ở con trỏ (không bôi đen)
+
+    private func caretAtEnd(_ h: Host) {
+        h.tv.setSelectedRange(NSRange(location: (h.tv.string as NSString).length, length: 0))
+    }
+
+    private func typedStyle(_ h: Host) -> MixedTextStyle {
+        h.tv.insertText("X", replacementRange: h.tv.selectedRange())
+        let c = h.current
+        return c.styles(in: NSRange(location: (c.string as NSString).length - 1, length: 1))
+    }
+
+    func testCaretHighlightTogglesOnAndShowsInToolbar() {
+        let h = Host(sample(), zoom: 1.5)
+        caretAtEnd(h)
+        h.apply(.highlight(yellow))
+        XCTAssertEqual(RichTextEditing.mixedStyle(of: h.tv, box: h.box, zoom: h.zoom).highlight, .uniform(yellow),
+                       "thanh tuỳ chọn phải thấy màu tô của chữ gõ tiếp")
+        XCTAssertEqual(typedStyle(h).highlight, .uniform(yellow))
+    }
+
+    func testCaretHighlightSecondPressTogglesOff() {
+        let h = Host(sample(), zoom: 1.5)
+        caretAtEnd(h)
+        h.apply(.highlight(yellow))
+        h.apply(.highlight(yellow))
+        XCTAssertEqual(RichTextEditing.mixedStyle(of: h.tv, box: h.box, zoom: h.zoom).highlight, .off)
+        XCTAssertEqual(typedStyle(h).highlight, .off)
+    }
+
+    func testCaretBoldKeepsHighlight() {
+        let h = Host(sample(), zoom: 1)
+        caretAtEnd(h)
+        h.apply(.highlight(yellow))
+        for change: TextStyleChange in [.bold, .italic, .underline, .fontSizeStep(1), .color(red)] { h.apply(change) }
+        XCTAssertEqual(RichTextEditing.mixedStyle(of: h.tv, box: h.box, zoom: h.zoom).highlight, .uniform(yellow))
+        let typed = typedStyle(h)
+        XCTAssertTrue(typed.bold)
+        XCTAssertEqual(typed.highlight, .uniform(yellow), "B/I/U/cỡ/màu ở con trỏ không được làm mất màu tô")
+    }
 }

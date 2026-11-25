@@ -281,7 +281,8 @@ public enum RichTextEditing {
         }
         var s = typingStyle(of: tv, box: box, zoom: zoom)
         s.fontSize = snap(s.fontSize)
-        return MixedTextStyle(fontSize: s.fontSize, bold: s.bold, italic: s.italic, underline: s.underline, color: s.color)
+        return MixedTextStyle(fontSize: s.fontSize, bold: s.bold, italic: s.italic, underline: s.underline, color: s.color,
+                              highlight: MixedHighlight(s.highlight))
     }
 
     private static func typingStyle(of tv: NSTextView, box: TextContent, zoom: CGFloat) -> TextStyle {
@@ -340,8 +341,9 @@ public enum RichTextEditing {
         } else {
             // Không bôi đen: đổi kiểu cho chữ gõ tiếp.
             let style = typingStyle(of: tv, box: box, zoom: zoom)
+            // Mang cả màu tô hiện tại: bấm lại đúng màu đó = bỏ tô, và B/I/U/cỡ/màu không làm mất màu tô.
             let one = TextContent(string: "x", fontSize: style.fontSize, color: style.color, bold: style.bold,
-                                  italic: style.italic, underline: style.underline)
+                                  italic: style.italic, underline: style.underline, highlight: style.highlight)
             let next = scaled(one.applying(change, to: nil), by: zoom).baseStyle
             tv.typingAttributes = TextMetrics.typingAttributes(next, align: box.align)
         }
