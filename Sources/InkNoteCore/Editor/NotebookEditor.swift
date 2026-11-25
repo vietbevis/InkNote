@@ -580,7 +580,7 @@ public final class NotebookEditor: ObservableObject {
             return
         }
         let frame = content.fittedFrame(frame)
-        if let existing, case .text(let old) = existing.content, old == content, existing.frame == frame { return }
+        if let existing, case .text(let old) = existing.content, old.normalized() == content.normalized(), existing.frame == frame { return }
         mutatePage(pageID) { page in
             let el = PageElement(id: elementID, frame: frame, content: .text(content))
             if let k = page.elements.firstIndex(where: { $0.id == elementID }) {

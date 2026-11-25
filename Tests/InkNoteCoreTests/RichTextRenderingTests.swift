@@ -73,6 +73,40 @@ final class RichTextRenderingTests: XCTestCase {
         XCTAssertEqual(pixel(ctx, Int(frame.minX) - 12, Int(frame.midY)).a, 0)
     }
 
+    func testDrawElementClipTouchingOnlyFillOutsetStillDrawsFill() {
+        var tc = TextContent(string: "", fontSize: 16, color: .ink)
+        tc.fill = red
+        let w = 300, h = 120
+        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 1, y: -1)
+        let frame = CGRect(x: 50, y: 30, width: 200, height: 60)
+        let el = PageElement(frame: frame, content: .text(tc))
+        // Clip chỉ chạm dải nền nới ra (cách frame 4-7pt), không chạm frame.
+        let clip = CGRect(x: frame.minX - 7, y: frame.midY, width: 3, height: 3)
+        ctx.clip(to: clip)
+        PageRenderer.drawElement(el, frame: frame, in: ctx, assets: nil, clip: clip)
+        let p = pixel(ctx, Int(frame.minX) - 6, Int(frame.midY) + 1)
+        XCTAssertEqual(p.r, 255); XCTAssertEqual(p.a, 255)
+    }
+
+    func testEmojiInBoldItalicRunSurvivesFontFallback() {
+        var box = TextContent(string: "a👍b", fontSize: 16, color: .ink, bold: true)
+        box.italic = true
+        let storage = NSTextStorage(attributedString: TextMetrics.attributedString(box))
+        storage.fixAttributes(in: NSRange(location: 0, length: storage.length))
+        let back = TextContent(attributed: storage, keeping: box)
+        XCTAssertEqual(back.normalized(), box.normalized())
+        XCTAssertEqual(back.effectiveRuns().count, 1)
+    }
+
+    func testMarkedTextUnderlineIsNotSaved() {
+        var attrs = TextMetrics.typingAttributes(TextStyle(fontSize: 16, bold: false, italic: false, underline: false, color: .ink), align: .left)
+        attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+        attrs[.markedClauseSegment] = 0
+        XCTAssertFalse(TextMetrics.style(from: attrs, fallback: TextContent(string: "x", fontSize: 16, color: .ink).baseStyle).underline)
+    }
+
     func testVisualBoundsIncludesFill() {
         let frame = CGRect(x: 10, y: 10, width: 100, height: 40)
         var tc = TextContent(string: "a", fontSize: 16, color: .ink)

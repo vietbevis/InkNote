@@ -6,7 +6,7 @@ final class RichTextView: NSTextView {
     var styleHandler: ((TextStyleChange) -> Void)?
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask).intersection([.command, .shift, .option, .control]) == .command,
            let key = event.charactersIgnoringModifiers?.lowercased() {
             switch key {
             case "b": styleHandler?(.bold); return true
@@ -16,6 +16,27 @@ final class RichTextView: NSTextView {
             }
         }
         return super.performKeyEquivalent(with: event)
+    }
+
+    // Kiểu chữ chỉ đi qua `applyTextStyle` (khớp mô hình: cỡ, đậm, nghiêng, gạch chân, màu). Chặn mọi đường khác.
+    /// NSColorPanel gửi `changeColor:` lên responder chain; màu nền hộp / màu chữ đã đi qua ColorPanelBridge.
+    override func changeColor(_ sender: Any?) {}
+    override func changeFont(_ sender: Any?) {}
+    override func changeAttributes(_ sender: Any?) {}
+    override func changeDocumentBackgroundColor(_ sender: Any?) {}
+    override func underline(_ sender: Any?) {}
+    override func pasteAsRichText(_ sender: Any?) { pasteAsPlainText(sender) }
+    /// Dán luôn dạng chữ thường theo typing attributes → không mang font/cỡ/màu lạ từ nơi khác.
+    override func paste(_ sender: Any?) { pasteAsPlainText(sender) }
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] { [.string] }
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] { [.string] }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let m = NSMenu()
+        m.addItem(withTitle: "Cắt", action: #selector(NSText.cut(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Sao chép", action: #selector(NSText.copy(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Dán", action: #selector(NSText.paste(_:)), keyEquivalent: "")
+        return m
     }
 }
 
@@ -77,6 +98,7 @@ enum RichTextEditing {
     static func configure(_ tv: NSTextView, content: TextContent, zoom: CGFloat, paper: NSColor) {
         tv.appearance = NSAppearance(named: .aqua)
         tv.isRichText = true
+        tv.usesFontPanel = false
         tv.importsGraphics = false
         tv.allowsUndo = true
         tv.isAutomaticQuoteSubstitutionEnabled = false
@@ -117,7 +139,7 @@ enum RichTextEditing {
 
     private static func typingStyle(of tv: NSTextView, box: TextContent, zoom: CGFloat) -> TextStyle {
         var s = TextMetrics.style(from: tv.typingAttributes, fallback: box.baseStyle)
-        s.fontSize /= zoom
+        s.fontSize = TextContent.logicalSize(screenSize: s.fontSize, zoom: zoom)
         return s
     }
 

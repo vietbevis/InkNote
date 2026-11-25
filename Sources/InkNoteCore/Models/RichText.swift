@@ -105,6 +105,18 @@ extension TextContent {
             color: picked.allSatisfy { $0.color == f.color } ? f.color : nil)
     }
 
+    /// Cỡ chữ gốc (đơn vị trang) từ cỡ hiển thị `screenSize` ở hệ số `zoom`, làm tròn 0.01 để tránh sai số float
+    /// (14·0.3/0.3 = 14.000000000000002 làm nút cỡ chữ −/+ đứng yên).
+    public static func logicalSize(screenSize: CGFloat, zoom: CGFloat) -> CGFloat {
+        guard zoom > 0 else { return screenSize }
+        return (screenSize / zoom * 100).rounded() / 100
+    }
+
+    /// Cỡ hiển thị sau một bước −/+ (cho chữ gõ tiếp khi không bôi đen).
+    public static func steppedScreenSize(screenSize: CGFloat, zoom: CGFloat, direction: Int) -> CGFloat {
+        step(logicalSize(screenSize: screenSize, zoom: zoom), direction) * zoom
+    }
+
     private static func step(_ size: CGFloat, _ d: Int) -> CGFloat {
         let s = fontSizeSteps
         if d > 0 { return s.first(where: { $0 > size }) ?? size }

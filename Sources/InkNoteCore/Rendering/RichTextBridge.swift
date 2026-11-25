@@ -1,5 +1,11 @@
 import AppKit
 
+extension NSAttributedString.Key {
+    /// Kiểu in đậm/nghiêng theo mô hình (bit 1 = đậm, bit 2 = nghiêng). NSTextStorage có thể thay `.font` bằng font dự phòng
+    /// (emoji…) làm mất trait, nên khi đọc lại ưu tiên khoá này.
+    static let inkNoteTraits = NSAttributedString.Key("InkNoteTraits")
+}
+
 /// Cầu nối giữa `TextContent` (value type, vẽ bằng CoreText) và NSAttributedString của NSTextView. Chỉ dùng trên main thread.
 extension TextMetrics {
     public static func typingAttributes(_ style: TextStyle, align: TextAlign) -> [NSAttributedString.Key: Any] {
@@ -7,6 +13,7 @@ extension TextMetrics {
         p.alignment = align == .left ? .left : (align == .center ? .center : .right)
         var a: [NSAttributedString.Key: Any] = [
             .font: font(style), .foregroundColor: style.color.nsColor, .paragraphStyle: p,
+            .inkNoteTraits: (style.bold ? 1 : 0) | (style.italic ? 2 : 0),
         ]
         if style.underline { a[.underlineStyle] = NSUnderlineStyle.single.rawValue }
         return a
@@ -30,10 +37,15 @@ extension TextMetrics {
         var s = fallback
         if let f = attrs[.font] as? NSFont {
             s.fontSize = f.pointSize
-            let t = f.fontDescriptor.symbolicTraits
-            s.bold = t.contains(.bold); s.italic = t.contains(.italic)
+            if let bits = attrs[.inkNoteTraits] as? Int {
+                s.bold = bits & 1 != 0; s.italic = bits & 2 != 0
+            } else {
+                let t = f.fontDescriptor.symbolicTraits
+                s.bold = t.contains(.bold); s.italic = t.contains(.italic)
+            }
         }
-        s.underline = ((attrs[.underlineStyle] as? Int) ?? 0) != 0
+        // Gạch chân của IME (marked text) không phải gạch chân của người dùng.
+        s.underline = attrs[.markedClauseSegment] == nil && ((attrs[.underlineStyle] as? Int) ?? 0) != 0
         if let c = attrs[.foregroundColor] as? NSColor { s.color = RGBA(nsColor: c) }
         return s
     }

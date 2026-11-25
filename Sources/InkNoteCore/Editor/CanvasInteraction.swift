@@ -232,16 +232,24 @@ public final class CanvasInteraction {
 
     /// Khung vùng chọn để vẽ (đã cộng lề, theo độ dời/đổi kích thước đang kéo); nil nếu không có chọn trên trang này.
     public func selectionDisplayBounds() -> CGRect? {
-        guard let editor, let sel = editor.selection, sel.pageID == pageID, var b = editor.selectionBounds() else { return nil }
+        guard let editor, let sel = editor.selection, sel.pageID == pageID, var b = editor.selectionVisualBounds() else { return nil }
         if case .move = phase { b = b.offsetBy(dx: moveOffset.width, dy: moveOffset.height) }
-        if let r = resizeOverride { b = r.frame }
+        if let r = resizeOverride {
+            // Nền hộp chữ nới ra ngoài frame → viền chọn phải nằm ngoài phần nền.
+            var f = r.frame
+            if sel.elementIDs.count == 1, let id = sel.elementIDs.first,
+               let el = editor.page(pageID)?.elements.first(where: { $0.id == id }), el.visualBounds != el.frame {
+                f = f.insetBy(dx: -TextMetrics.fillOutset.width, dy: -TextMetrics.fillOutset.height)
+            }
+            b = f
+        }
         return b.insetBy(dx: -4, dy: -4)
     }
 
     private func lassoDown(at p: CGPoint, clickCount: Int) -> CGRect? {
         guard let editor, let page = editor.page(pageID) else { return nil }
         if let sel = editor.selection, sel.pageID == pageID,
-           let b = editor.selectionBounds()?.insetBy(dx: -4, dy: -4) {
+           let b = editor.selectionVisualBounds()?.insetBy(dx: -4, dy: -4) {
             if let h = resizeHandleRect(for: b),
                h.insetBy(dx: -4 / viewScale, dy: -4 / viewScale).contains(p),
                let eid = sel.elementIDs.first,

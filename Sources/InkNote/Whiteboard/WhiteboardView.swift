@@ -684,6 +684,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
 
     func applyTextStyle(_ change: TextStyleChange) -> Bool {
         guard let tv = textView else { return false }
+        tv.unmarkText()
         RichTextEditing.apply(change, to: tv, box: &editingContent, zoom: camera.zoom)
         syncTextBox()
         return true
@@ -727,11 +728,14 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
     func commitTextEditing() {
         persistCamera()   // editor gọi hàm này trước khi đóng/lưu đồng bộ
         guard let tv = textView, let id = editingID else { return }
+        tv.unmarkText()   // chốt chữ IME đang soạn (Telex…) trước khi đọc storage
         textView = nil
         editingID = nil
         let content = RichTextEditing.content(of: tv, box: editingContent, zoom: camera.zoom)
         let frame = content.fittedFrame(editingFrame)
         tv.delegate = nil
+        if let ts = tv.textStorage { tv.undoManager?.removeAllActions(withTarget: ts) }
+        tv.undoManager?.removeAllActions(withTarget: tv)
         tv.removeFromSuperview()
         editor?.textStyle.isEditing = false
         editor?.commitText(on: pageID, id: id, content: content, frame: frame)

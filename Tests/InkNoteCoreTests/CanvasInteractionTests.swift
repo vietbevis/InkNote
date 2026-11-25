@@ -188,6 +188,23 @@ final class CanvasInteractionTests: XCTestCase {
         XCTAssertEqual(ed.page(pid)?.elements.first, el)
     }
 
+    func testCommitSameContentAfterNormalisationIsNoOp() throws {
+        let (ed, pid, _) = try board()
+        var tc = TextContent(string: "a👍b", fontSize: 16, color: .ink, bold: true)
+        let id = UUID()
+        let frame = CGRect(x: 0, y: 0, width: 200, height: 60)
+        ed.commitText(on: pid, id: id, content: tc, frame: frame)
+        ed.saveNow(sync: true)
+        XCTAssertFalse(ed.isDirty)
+        // Cùng nội dung nhưng ở dạng runs rời (như bridge đọc lại từ NSTextStorage).
+        tc.runs = [TextRun(length: 1, style: tc.baseStyle), TextRun(length: 2, style: tc.baseStyle), TextRun(length: 1, style: tc.baseStyle)]
+        let stored = try XCTUnwrap(ed.page(pid)?.elements.first?.frame)
+        ed.commitText(on: pid, id: id, content: tc, frame: stored)
+        XCTAssertFalse(ed.isDirty, "mở/đóng không sửa không được đánh dấu dirty")
+        ed.undo()
+        XCTAssertEqual(ed.page(pid)?.elements.count, 0, "chỉ có đúng một bước undo (lần thêm đầu)")
+    }
+
     func testCommitKeepsTallerUserHeight() throws {
         let (ed, pid, _) = try board()
         let tc = TextContent(string: "ngắn", fontSize: 16, color: .ink)

@@ -89,4 +89,24 @@ final class RichTextTests: XCTestCase {
         XCTAssertEqual(out.effectiveRuns().last?.length, 4)
         XCTAssertEqual(out.effectiveRuns().last?.style.color, RGBA(1, 0, 0))
     }
+
+    func testSizeStepChangesSizeAtEveryZoom() {
+        let sizes = TextContent.fontSizeSteps
+        var zoom: CGFloat = 0.25
+        while zoom <= 4.0 {
+            for (i, size) in sizes.enumerated() {
+                let screen = size * zoom
+                XCTAssertEqual(TextContent.logicalSize(screenSize: screen, zoom: zoom), size, "size \(size) zoom \(zoom)")
+                if i < sizes.count - 1 {
+                    let up = TextContent.logicalSize(screenSize: TextContent.steppedScreenSize(screenSize: screen, zoom: zoom, direction: 1), zoom: zoom)
+                    XCTAssertEqual(up, sizes[i + 1], "+ size \(size) zoom \(zoom)")
+                }
+                if i > 0 {
+                    let down = TextContent.logicalSize(screenSize: TextContent.steppedScreenSize(screenSize: screen, zoom: zoom, direction: -1), zoom: zoom)
+                    XCTAssertEqual(down, sizes[i - 1], "- size \(size) zoom \(zoom)")
+                }
+            }
+            zoom += 0.01
+        }
+    }
 }
