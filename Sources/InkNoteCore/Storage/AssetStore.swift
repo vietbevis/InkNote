@@ -16,35 +16,118 @@ public final class AssetStore: @unchecked Sendable {
     public let folder: URL
     /// Số bản `CGPDFDocument` tối đa mở cùng lúc cho một tệp (≥ số luồng render của `PDFRenderService`).
     public static let pdfInstancesPerFile = 4
+    /// Nhóm rảnh (không bản nào đang mượn) quá chừng này giây thì thả các bản thừa, chỉ giữ một.
+    public static let pdfIdleTrimDelay: TimeInterval = 10
 
     /// Các bản mở của một tệp PDF: lấy bản rảnh, chưa đủ `limit` thì mở thêm, đủ rồi thì chờ bản được trả.
-    /// Chỉ mở thêm khi thật sự có tranh chấp, nên dùng tuần tự vẫn chỉ tốn một bản.
-    private final class PDFPool {
+    /// Chỉ mở thêm khi thật sự có tranh chấp, nên dùng tuần tự vẫn chỉ tốn một bản. Các bản thừa được thả khi
+    /// `trim()` (đóng sổ, áp lực bộ nhớ) hoặc khi cả nhóm rảnh `idleDelay` giây; bản đang mượn không bao giờ bị đóng.
+    /// Người chờ `urgent` (render trang đang thấy) được giao bản trả về trước người chờ thường (xuất, nhập…).
+    private final class PDFPool: @unchecked Sendable {
         let url: URL
         let limit: Int
+        let idleDelay: TimeInterval
         private let cond = NSCondition()
         private var idle: [CGPDFDocument]
         private var opened = 1
+        private var inUse = 0
+        private var urgentWaiting = 0
+        private var lastUse = ProcessInfo.processInfo.systemUptime
+        private var trimScheduled = false
 
-        init(url: URL, first: CGPDFDocument, limit: Int) {
-            self.url = url; self.limit = max(1, limit); idle = [first]
+        init(url: URL, first: CGPDFDocument, limit: Int, idleDelay: TimeInterval) {
+            self.url = url; self.limit = max(1, limit); self.idleDelay = idleDelay; idle = [first]
         }
 
-        func checkout() -> CGPDFDocument? {
+        var openCount: Int { cond.lock(); defer { cond.unlock() }; return opened }
+
+        func checkout(urgent: Bool) -> CGPDFDocument? {
             cond.lock()
-            while idle.isEmpty && opened >= limit { cond.wait() }
+            if urgent { urgentWaiting += 1 }
+            while (idle.isEmpty && opened >= limit) || (!urgent && urgentWaiting > 0) { cond.wait() }
+            if urgent {
+                urgentWaiting -= 1
+                if urgentWaiting == 0 { cond.broadcast() }   // người chờ thường được thử lại
+            }
+            inUse += 1
             if let d = idle.popLast() { cond.unlock(); return d }
             opened += 1
             cond.unlock()
             if let d = AssetStore.openPDF(url) { return d }
-            cond.lock(); opened -= 1; cond.signal(); cond.unlock()
+            cond.lock(); opened -= 1; inUse -= 1; cond.broadcast(); cond.unlock()
             return nil
         }
 
         func checkin(_ d: CGPDFDocument) {
-            cond.lock(); idle.append(d); cond.signal(); cond.unlock()
+            cond.lock()
+            idle.append(d)
+            inUse -= 1
+            lastUse = ProcessInfo.processInfo.systemUptime
+            let schedule = opened > 1 && !trimScheduled
+            if schedule { trimScheduled = true }
+            cond.broadcast()
+            cond.unlock()
+            if schedule { scheduleIdleTrim(after: idleDelay) }
+        }
+
+        /// Thả các bản đang rảnh cho tới khi chỉ còn một bản mở (bản đang mượn vẫn được tính và giữ nguyên).
+        func trim() {
+            cond.lock()
+            let dropped = trimLocked()
+            cond.unlock()
+            _ = dropped   // giải phóng ngoài khoá
+        }
+
+        private func trimLocked() -> [CGPDFDocument] {
+            var dropped: [CGPDFDocument] = []
+            while opened > 1, let d = idle.popLast() { dropped.append(d); opened -= 1 }
+            return dropped
+        }
+
+        private func scheduleIdleTrim(after delay: TimeInterval) {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + max(delay, 0.01)) { [weak self] in
+                self?.idleTick()
+            }
+        }
+
+        private func idleTick() {
+            cond.lock()
+            let quiet = ProcessInfo.processInfo.systemUptime - lastUse
+            var dropped: [CGPDFDocument] = []
+            var again: TimeInterval?
+            if opened <= 1 {
+                trimScheduled = false
+            } else if inUse == 0 && quiet >= idleDelay - 0.001 {
+                dropped = trimLocked()
+                trimScheduled = false
+            } else {
+                again = inUse > 0 ? idleDelay : idleDelay - quiet
+            }
+            cond.unlock()
+            _ = dropped
+            if let again { scheduleIdleTrim(after: again) }
         }
     }
+
+    /// Mọi AssetStore đã mở PDF (tham chiếu yếu): áp lực bộ nhớ → thả bản thừa của tất cả.
+    private final class Registry: @unchecked Sendable {
+        private let lock = NSLock()
+        private let stores = NSHashTable<AssetStore>.weakObjects()
+        private var pressure: DispatchSourceMemoryPressure?
+
+        func add(_ store: AssetStore) {
+            lock.lock(); defer { lock.unlock() }
+            stores.add(store)
+            guard pressure == nil else { return }
+            let src = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
+            src.setEventHandler { AssetStore.trimAllPDFs() }
+            src.activate()
+            pressure = src
+        }
+
+        var all: [AssetStore] { lock.lock(); defer { lock.unlock() }; return stores.allObjects }
+    }
+    private static let registry = Registry()
 
     private let lock = NSLock()
     private var pdfs: [String: PDFPool] = [:]
@@ -54,7 +137,13 @@ public final class AssetStore: @unchecked Sendable {
         return c
     }()
 
-    public init(notebookFolder: URL) {
+    private let pdfLimit: Int
+    private let pdfIdleDelay: TimeInterval
+
+    public init(notebookFolder: URL, pdfInstancesPerFile: Int = AssetStore.pdfInstancesPerFile,
+                pdfIdleTrimDelay: TimeInterval = AssetStore.pdfIdleTrimDelay) {
+        pdfLimit = pdfInstancesPerFile
+        pdfIdleDelay = pdfIdleTrimDelay
         folder = notebookFolder.appendingPathComponent("assets", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
@@ -88,17 +177,36 @@ public final class AssetStore: @unchecked Sendable {
         if let p = pdfs[name] { return p }
         let u = url(for: name)
         guard let d = Self.openPDF(u) else { return nil }
-        let p = PDFPool(url: u, first: d, limit: Self.pdfInstancesPerFile)
+        let p = PDFPool(url: u, first: d, limit: pdfLimit, idleDelay: pdfIdleDelay)
+        if pdfs.isEmpty { Self.registry.add(self) }
         pdfs[name] = p
         return p
     }
 
     /// Chạy `body` với một bản `CGPDFDocument` của riêng lời gọi này (không ai khác dùng bản đó cùng lúc).
     /// nil nếu không mở được file. Không được gọi lồng nhau cho cùng một tệp trên cùng luồng.
-    public func withPDF<T>(_ name: String, _ body: (CGPDFDocument) -> T) -> T? {
-        guard let pool = pdfPool(name), let doc = pool.checkout() else { return nil }
+    /// `urgent`: đang render trang người dùng thấy — khi phải chờ, được giao bản trả về trước các lời gọi thường.
+    public func withPDF<T>(_ name: String, urgent: Bool = false, _ body: (CGPDFDocument) -> T) -> T? {
+        guard let pool = pdfPool(name), let doc = pool.checkout(urgent: urgent) else { return nil }
         defer { pool.checkin(doc) }
         return body(doc)
+    }
+
+    /// Thả các bản `CGPDFDocument` thừa đang rảnh của mọi tệp, mỗi tệp giữ tối đa một bản (gọi khi đóng sổ).
+    public func trimPDFs() {
+        lock.lock(); let pools = Array(pdfs.values); lock.unlock()
+        for p in pools { p.trim() }
+    }
+
+    /// Áp lực bộ nhớ: `trimPDFs()` trên mọi AssetStore còn sống.
+    static func trimAllPDFs() {
+        for store in registry.all { store.trimPDFs() }
+    }
+
+    /// Số bản đang mở (rảnh + đang mượn) của một tệp (test).
+    func openPDFCount(_ name: String) -> Int {
+        lock.lock(); let p = pdfs[name]; lock.unlock()
+        return p?.openCount ?? 0
     }
 
     // MARK: Images

@@ -966,6 +966,7 @@ public final class NotebookEditor: ObservableObject {
         guard !isClosed else { return !isDirty }
         let ok = flushAll()
         isClosed = true
+        assets.trimPDFs()   // các bản PDF mở thêm khi cuộn: không giữ sau khi đóng sổ
         return ok
     }
 

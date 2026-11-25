@@ -284,7 +284,7 @@ public final class PDFRenderService: @unchecked Sendable {
         #if DEBUG || INKNOTE_PROBE
         let t0 = RenderProbe.now()
         #endif
-        let image = job.assets.withPDF(flight.key.asset) { doc -> CGImage? in
+        let image = job.assets.withPDF(flight.key.asset, urgent: job.priority == .visible) { doc -> CGImage? in
             guard let page = doc.page(at: flight.key.index + 1) else { return nil }
             return PDFUtil.bitmap(page, size: job.pageSize, scale: flight.bucket)
         } ?? nil

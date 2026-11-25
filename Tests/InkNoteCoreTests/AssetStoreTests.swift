@@ -112,3 +112,132 @@ final class AssetStoreAsyncImageTests: XCTestCase {
         XCTAssertEqual(assets.cachedImage(name, maxPixel: 1024)?.exact, false)
     }
 }
+
+/// Nhóm `CGPDFDocument` của một tệp: mở thêm khi tranh chấp, nhưng các bản thừa đang rảnh phải được thả
+/// (đóng sổ, áp lực bộ nhớ, rảnh một lúc) — chỉ giữ lại tối đa một bản.
+final class AssetStorePDFPoolTests: XCTestCase {
+    /// `n` luồng cùng giữ một bản tới khi `release` được gọi; trả về sau khi cả `n` đã mượn được.
+    private final class Holders: @unchecked Sendable {
+        let entered = DispatchSemaphore(value: 0)
+        let gate = DispatchSemaphore(value: 0)
+        let done = DispatchGroup()
+        var n = 0
+        func hold(_ assets: AssetStore, _ name: String, count: Int) {
+            n += count
+            for _ in 0..<count {
+                done.enter()
+                Thread.detachNewThread { [self] in
+                    _ = assets.withPDF(name) { _ in self.entered.signal(); self.gate.wait() }
+                    self.done.leave()
+                }
+            }
+            for _ in 0..<count { entered.wait() }
+        }
+        func release(_ count: Int) { for _ in 0..<count { gate.signal() } }
+        func releaseAllAndWait() { release(n); done.wait(); n = 0 }
+    }
+
+    private func pdfStore(idleTrimDelay: TimeInterval = 3600) throws -> (AssetStore, String) {
+        let assets = AssetStore(notebookFolder: tempDir("nb"), pdfIdleTrimDelay: idleTrimDelay)
+        return (assets, try assets.add(data: Fixtures.pdf(pages: 3), ext: "pdf"))
+    }
+
+    func testTrimDropsIdleExtrasButKeepsOne() throws {
+        let (assets, name) = try pdfStore()
+        let h = Holders()
+        h.hold(assets, name, count: 3)
+        XCTAssertEqual(assets.openPDFCount(name), 3)
+        h.releaseAllAndWait()
+        XCTAssertEqual(assets.openPDFCount(name), 3, "chưa trim: các bản rảnh vẫn mở")
+        assets.trimPDFs()
+        XCTAssertEqual(assets.openPDFCount(name), 1)
+        XCTAssertEqual(assets.withPDF(name) { $0.numberOfPages }, 3, "bản còn lại vẫn dùng được")
+    }
+
+    func testTrimNeverClosesCheckedOutDocuments() throws {
+        let (assets, name) = try pdfStore()
+        let h = Holders()
+        h.hold(assets, name, count: 2)
+        assets.trimPDFs()
+        XCTAssertEqual(assets.openPDFCount(name), 2, "hai bản đang được mượn: không đóng bản nào")
+        h.releaseAllAndWait()
+        XCTAssertEqual(assets.openPDFCount(name), 2)
+        assets.trimPDFs()
+        XCTAssertEqual(assets.openPDFCount(name), 1)
+    }
+
+    func testIdlePoolTrimsItselfAfterDelay() throws {
+        let (assets, name) = try pdfStore(idleTrimDelay: 0.1)
+        let h = Holders()
+        h.hold(assets, name, count: 3)
+        h.releaseAllAndWait()
+        let deadline = Date().addingTimeInterval(3)
+        while assets.openPDFCount(name) > 1 && Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+        XCTAssertEqual(assets.openPDFCount(name), 1)
+    }
+
+    func testIdleTrimWaitsWhileThePoolIsBusy() throws {
+        let (assets, name) = try pdfStore(idleTrimDelay: 0.3)
+        let h = Holders()
+        h.hold(assets, name, count: 2)
+        h.release(1)
+        Thread.sleep(forTimeInterval: 0.5)
+        XCTAssertEqual(assets.openPDFCount(name), 2, "còn bản đang mượn: nhóm chưa rảnh, không thả")
+        h.releaseAllAndWait()
+    }
+
+    func testMemoryPressureTrimsEveryStore() throws {
+        let (a, na) = try pdfStore()
+        let (b, nb) = try pdfStore()
+        let h = Holders()
+        h.hold(a, na, count: 2)
+        h.hold(b, nb, count: 3)
+        h.releaseAllAndWait()
+        AssetStore.trimAllPDFs()
+        XCTAssertEqual(a.openPDFCount(na), 1)
+        XCTAssertEqual(b.openPDFCount(nb), 1)
+    }
+
+    /// Bản trả về được giao cho luồng render trang đang thấy trước, dù luồng xuất/nhập đã chờ trước đó.
+    func testUrgentCheckoutIsServedBeforeEarlierNormalWaiter() throws {
+        let assets = AssetStore(notebookFolder: tempDir("nb"), pdfInstancesPerFile: 1)
+        let name = try assets.add(data: Fixtures.pdf(pages: 1), ext: "pdf")
+        let h = Holders()
+        h.hold(assets, name, count: 1)
+        let order = NSLock(); var served: [String] = []
+        let done = DispatchGroup()
+        for (label, urgent, delay) in [("normal", false, 0.0), ("urgent", true, 0.1)] {
+            done.enter()
+            Thread.detachNewThread {
+                Thread.sleep(forTimeInterval: delay)
+                _ = assets.withPDF(name, urgent: urgent) { _ in order.lock(); served.append(label); order.unlock() }
+                done.leave()
+            }
+        }
+        Thread.sleep(forTimeInterval: 0.3)
+        h.releaseAllAndWait()
+        done.wait()
+        XCTAssertEqual(served, ["urgent", "normal"])
+    }
+}
+
+@MainActor
+final class EditorClosePDFPoolTests: XCTestCase {
+    func testClosingTheNotebookReleasesExtraPDFCopies() throws {
+        let lib = LibraryStore(root: tempDir("lib"), moveToTrash: false)
+        let id = try lib.createNotebook(title: "t", style: .lined, size: .a4Portrait, paperColor: .white)
+        let editor = try NotebookEditor(id: id, library: lib)
+        let name = try editor.assets.add(data: Fixtures.pdf(pages: 2), ext: "pdf")
+        let assets = editor.assets
+        let entered = DispatchSemaphore(value: 0), gate = DispatchSemaphore(value: 0), done = DispatchGroup()
+        for _ in 0..<2 {
+            done.enter()
+            Thread.detachNewThread { _ = assets.withPDF(name) { _ in entered.signal(); gate.wait() }; done.leave() }
+        }
+        entered.wait(); entered.wait()
+        gate.signal(); gate.signal(); done.wait()
+        XCTAssertEqual(assets.openPDFCount(name), 2)
+        editor.close()
+        XCTAssertEqual(assets.openPDFCount(name), 1)
+    }
+}
