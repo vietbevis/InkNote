@@ -128,6 +128,13 @@ public enum RichTextEditing {
         return ceil(lm.usedRect(for: tcn).height) + 4 * scale
     }
 
+    /// Khung chữ sau một phím gõ / đổi kiểu (toạ độ superview, đơn vị text view): giữ gốc và bề rộng, chỉ cao
+    /// thêm theo layout manager — rẻ hơn `content(of:).fittedFrame` (chạy khi chốt) nên dùng được mỗi phím.
+    public static func typingFrame(_ tv: NSTextView, current: CGRect, scale: CGFloat) -> CGRect {
+        let w = max(24 * scale, current.width)
+        return CGRect(x: current.minX, y: current.minY, width: w, height: max(current.height, measuredContentHeight(tv, scale: scale)))
+    }
+
     /// Kéo tay nắm khi đang soạn: chỉ bố cục lại text view (không đọc/ghi nội dung, không phát textDidChange).
     /// Trả khung chữ mới (toạ độ superview): rộng theo chuột, cao kẹp theo chiều cao nội dung ở bề rộng mới.
     @discardableResult

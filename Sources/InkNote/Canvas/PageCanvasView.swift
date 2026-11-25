@@ -501,7 +501,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         textView = tv
         window?.makeFirstResponder(tv)
         tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
-        pushTextStyleState()
+        styleSync.flush()
         setNeedsDisplay(tv.frame.insetBy(dx: -chromeSlop, dy: -chromeSlop))
     }
 
@@ -515,19 +515,21 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         tv.unmarkText()
         editingContent = RichTextEditing.apply(change, to: tv, box: editingContent, zoom: 1)
         syncTextBox()
+        styleSync.flush()
         return true
     }
 
-    /// Đồng bộ khung hộp theo nội dung (chỉ cao thêm), nền và trạng thái nút sau mỗi lần gõ / đổi kiểu.
+    /// Đồng bộ khung hộp theo nội dung (chỉ cao thêm, đo bằng layout manager) sau mỗi lần gõ / đổi kiểu.
     private func syncTextBox() {
         guard let tv = textView else { return }
         let old = tv.frame
-        let content = RichTextEditing.content(of: tv, box: editingContent, zoom: 1)
-        editingFrame = content.fittedFrame(editingFrame)
+        editingFrame = RichTextEditing.typingFrame(tv, current: editingFrame, scale: 1)
         RichTextEditing.layout(tv, textFrame: editingFrame, scale: 1, pointSize: 1 / magnification)
-        pushTextStyleState()
         setNeedsDisplay(old.union(tv.frame).insetBy(dx: -chromeSlop, dy: -chromeSlop))
     }
+
+    /// Thanh tuỳ chọn: tính kiểu trộn ngay khi đổi vùng chọn, gom lại (debounce) khi đang gõ.
+    private lazy var styleSync = EditingStyleSync { [weak self] in self?.pushTextStyleState() }
 
     private func pushTextStyleState() {
         guard let tv = textView, let editor else { return }
@@ -536,8 +538,11 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
                                       align: editingContent.align)
     }
 
-    func textDidChange(_ notification: Notification) { syncTextBox() }
-    func textViewDidChangeSelection(_ notification: Notification) { pushTextStyleState() }
+    func textDidChange(_ notification: Notification) {
+        syncTextBox()
+        styleSync.textChanged()
+    }
+    func textViewDidChangeSelection(_ notification: Notification) { styleSync.selectionChanged() }
 
     /// `layer.borderColor` là CGColor đã phân giải một lần → phải gán lại khi giao diện sáng/tối đổi.
     private func applyTextBorderColor(_ tv: NSTextView? = nil) {

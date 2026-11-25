@@ -85,3 +85,30 @@ Người dùng (soạn nội dung kiểu đề trắc nghiệm) cần: đổi r�
 
 ## Để người làm tự quyết
 Bảng màu nền nhạt cụ thể, icon, thứ tự nút, cách hiển thị "hỗn hợp" (vd. cỡ "—"), số bước dãy cỡ chữ.
+
+## Bản sửa 2 (2026-11-25)
+Sau khi dùng thử, năm điểm được sửa:
+
+- **Tô nền theo đoạn thay cho nền cả hộp.** `TextStyle.highlight: RGBA?` (decodeIfPresent) và `TextStyleChange.highlight(RGBA?)`:
+  bấm đúng màu đang phủ cả vùng chọn thì bỏ tô, `nil` thì xoá. `MixedTextStyle.highlight` là `.off` / `.uniform(màu)` / `.mixed`.
+  Cầu nối NSTextView dùng `.backgroundColor` để vẽ khi soạn, kèm khoá riêng `.inkNoteHighlight` để mô hình vẫn là nguồn đúng.
+  CoreText tự tô các dải nền trước khi vẽ chữ: mỗi dòng phủ ascent + descent, ranh giới giữa hai dòng đặt ở giữa
+  khoảng hở, cùng màu thì gộp một path → không hở, không chồng, an toàn ngoài main thread.
+  `TextContent.fill` vẫn đọc và vẽ cho sổ cũ, nhưng không còn nút nào tạo ra nó.
+- **Lề trong.** `TextMetrics.boxPadding = 10×8` pt (bảng trắng nhân zoom) chỉ là phần trang trí:
+  `frame` lưu trong sổ không đổi. Ô soạn nới ra đúng lề đó (`textContainerInset`). Viền/tay nắm lasso, `visualBounds`,
+  hit-test và dirty rect đều tính cả lề → chốt không nhảy (có test so gốc dòng NSTextView với CoreText).
+- **Tay nắm khi đang soạn.** Ô vuông ở góc dưới-phải (giống lasso, cỡ 10 pt màn hình bất kể zoom) được hit-test trước khi chốt.
+  Kéo thì đổi rộng/cao ngay, cao kẹp theo nội dung (`TextContent.resizedFrame`, dùng chung với lasso). Chỉ bố cục lại
+  text view và vẽ lại vùng cũ ∪ mới.
+  Bảng trắng soạn trong `TextEditingHostView` có bounds = vùng thế giới đang thấy: NSTextView bố cục ở cỡ thật,
+  không nhân cỡ chữ theo zoom (SF đổi optical size làm ngắt dòng khác).
+- **Thanh công cụ hai tầng.** Viên công cụ cố định ở giữa, viên tuỳ chọn cách 8 pt bên dưới.
+  Đổi nội dung bằng lò xo 0,22 s (rộng co giãn, nội dung mờ chéo); công cụ không có tuỳ chọn thì trượt/mờ ra.
+  Reduce Motion thì đổi tức thì. Cửa sổ hẹp thì cuộn ngang. `Theme.paletteInset = 114` dùng cho lề trên sổ,
+  `goToPage` và khung vừa bảng trắng.
+- **Hiệu năng.**
+  - `TextLayoutCache`: NSCache an toàn đa luồng, khoá = nội dung + bề rộng. Lưu chiều cao, CTFrame và path tô nền,
+    đều bất biến; framesetter dựng xong là bỏ, không chia sẻ.
+  - Khi gõ, khung hộp đo bằng `usedRect` của layout manager (`RichTextEditing.typingFrame`); `fittedFrame` chỉ chạy lúc chốt.
+  - `EditingStyleSync` tính kiểu trộn ngay khi chỉ đổi vùng chọn, gom lại 0,15 s khi đang gõ, và đẩy ngay khi áp kiểu.

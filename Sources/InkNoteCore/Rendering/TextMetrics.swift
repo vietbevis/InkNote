@@ -81,44 +81,47 @@ public enum TextMetrics {
     /// Khoá thuộc tính CoreText mang màu tô nền (CGColor) của một đoạn.
     static let highlightKey = NSAttributedString.Key("InkNoteHighlightCG")
 
-    private static func framesetter(_ tc: TextContent, empty: Bool = false) -> CTFramesetter {
-        CTFramesetterCreateWithAttributedString(ctAttributedString(tc, empty: empty))
+    /// Dựng bố cục (framesetter dùng một lần rồi bỏ — không bao giờ chia sẻ giữa các luồng). Kết quả
+    /// (CTFrame, chiều cao, hình tô nền) là bất biến nên lưu vào cache và vẽ song song được.
+    static func buildLayout(_ tc: TextContent, width: CGFloat) -> TextLayout {
+        let w = max(width, 1)
+        let fs = CTFramesetterCreateWithAttributedString(ctAttributedString(tc, empty: true))
+        let size = CTFramesetterSuggestFrameSizeWithConstraints(
+            fs, CFRange(location: 0, length: 0), nil, CGSize(width: w, height: CGFloat.greatestFiniteMagnitude), nil)
+        let path = CGPath(rect: CGRect(x: 0, y: -TextLayout.pathHeight, width: w, height: TextLayout.pathHeight), transform: nil)
+        let frame = CTFramesetterCreateFrame(fs, CFRange(location: 0, length: 0), path, nil)
+        return TextLayout(height: ceil(size.height) + 4, frame: frame, highlights: highlightPaths(frame), isEmpty: tc.string.isEmpty)
+    }
+
+    /// Bố cục của `tc` ở bề rộng `width`, lấy từ cache nếu có.
+    public static func layout(_ tc: TextContent, width: CGFloat, cache: TextLayoutCache = .shared) -> TextLayout {
+        cache.layout(tc, width: width)
     }
 
     /// Chiều cao nội dung ở bề rộng `width` (đã cộng lề dưới 4pt).
-    public static func contentHeight(_ tc: TextContent, width: CGFloat) -> CGFloat {
-        let fs = framesetter(tc, empty: true)
-        let size = CTFramesetterSuggestFrameSizeWithConstraints(
-            fs, CFRange(location: 0, length: 0), nil,
-            CGSize(width: max(width, 1), height: CGFloat.greatestFiniteMagnitude), nil)
-        return ceil(size.height) + 4
+    public static func contentHeight(_ tc: TextContent, width: CGFloat, cache: TextLayoutCache = .shared) -> CGFloat {
+        layout(tc, width: width, cache: cache).height
     }
 
     public static func height(_ tc: TextContent, width: CGFloat) -> CGFloat { contentHeight(tc, width: width) }
 
     /// Gốc (baseline) từng dòng, tính từ góc trên-trái khung chữ (y hướng xuống) — để so với NSTextView.
     public static func lineOrigins(_ tc: TextContent, width: CGFloat) -> [CGPoint] {
-        let fs = framesetter(tc, empty: true)
-        let h: CGFloat = 100_000
-        let path = CGPath(rect: CGRect(x: 0, y: -h, width: max(width, 1), height: h), transform: nil)
-        let frame = CTFramesetterCreateFrame(fs, CFRange(location: 0, length: 0), path, nil)
+        let frame = layout(tc, width: width).frame
         let n = CFArrayGetCount(CTFrameGetLines(frame))
         var origins = [CGPoint](repeating: .zero, count: n)
         CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
-        let base = path.boundingBoxOfPath.origin
+        let base = CTFrameGetPath(frame).boundingBoxOfPath.origin
         return origins.map { CGPoint(x: $0.x + base.x, y: -($0.y + base.y)) }
     }
 
     /// Số dòng sau khi ngắt dòng ở bề rộng `width`.
     public static func lineCount(_ tc: TextContent, width: CGFloat) -> Int {
-        let fs = framesetter(tc, empty: true)
-        let path = CGPath(rect: CGRect(x: 0, y: 0, width: max(width, 1), height: 100_000), transform: nil)
-        let frame = CTFramesetterCreateFrame(fs, CFRange(location: 0, length: 0), path, nil)
-        return CFArrayGetCount(CTFrameGetLines(frame))
+        CFArrayGetCount(CTFrameGetLines(layout(tc, width: width).frame))
     }
 
     /// Vẽ chữ vào `frame` trong context có gốc trên-trái (y hướng xuống). Không dùng AppKit → gọi được trên mọi luồng.
-    public static func draw(_ tc: TextContent, in frame: CGRect, _ ctx: CGContext) {
+    public static func draw(_ tc: TextContent, in frame: CGRect, _ ctx: CGContext, cache: TextLayoutCache = .shared) {
         if let fill = tc.fill {
             let r = frame.insetBy(dx: -fillOutset.width, dy: -fillOutset.height)
             ctx.saveGState()
@@ -128,21 +131,26 @@ public enum TextMetrics {
             ctx.restoreGState()
         }
         guard !tc.string.isEmpty else { return }
-        let fs = framesetter(tc)
-        let h = max(frame.height, 10_000)
+        // Khung cao hơn đường dẫn cache (hiếm) → bố cục riêng, không cache.
+        let lay = frame.height > TextLayout.pathHeight ? tallLayout(tc, frame: frame) : layout(tc, width: frame.width, cache: cache)
         ctx.saveGState()
         ctx.translateBy(x: frame.minX, y: frame.minY)
         ctx.scaleBy(x: 1, y: -1)               // CoreText vẽ theo y hướng lên
         ctx.textMatrix = .identity
-        let path = CGPath(rect: CGRect(x: 0, y: -h, width: frame.width, height: h), transform: nil)
-        let ctFrame = CTFramesetterCreateFrame(fs, CFRange(location: 0, length: 0), path, nil)
-        for (color, p) in highlightPaths(ctFrame) {
+        for (color, p) in lay.highlights {
             ctx.setFillColor(color)
             ctx.addPath(p)
             ctx.fillPath()
         }
-        CTFrameDraw(ctFrame, ctx)
+        CTFrameDraw(lay.frame, ctx)
         ctx.restoreGState()
+    }
+
+    private static func tallLayout(_ tc: TextContent, frame: CGRect) -> TextLayout {
+        let fs = CTFramesetterCreateWithAttributedString(ctAttributedString(tc))
+        let path = CGPath(rect: CGRect(x: 0, y: -frame.height, width: frame.width, height: frame.height), transform: nil)
+        let f = CTFramesetterCreateFrame(fs, CFRange(location: 0, length: 0), path, nil)
+        return TextLayout(height: frame.height, frame: f, highlights: highlightPaths(f), isEmpty: false)
     }
 
     /// Hình tô nền theo đoạn (toạ độ của path CTFrame, y hướng lên), gộp theo màu.
@@ -194,6 +202,61 @@ public enum TextMetrics {
         }
         return out
     }
+}
+
+/// Bố cục đã dựng của một hộp chữ ở một bề rộng. Bất biến → dùng chung giữa các luồng vẽ tile.
+public final class TextLayout: @unchecked Sendable {
+    /// Chiều cao đường dẫn bố cục (y từ 0 xuống −pathHeight); khung chữ cao hơn thì dựng riêng.
+    static let pathHeight: CGFloat = 100_000
+    public let height: CGFloat
+    let frame: CTFrame
+    let highlights: [(CGColor, CGPath)]
+    let isEmpty: Bool
+
+    init(height: CGFloat, frame: CTFrame, highlights: [(CGColor, CGPath)], isEmpty: Bool) {
+        self.height = height; self.frame = frame; self.highlights = highlights; self.isEmpty = isEmpty
+    }
+}
+
+/// Cache bố cục chữ an toàn đa luồng (NSCache tự khoá) theo khoá nội dung + bề rộng. Vị trí khung không thuộc
+/// khoá → kéo/di chuyển hộp, vẽ lại tile, đo chiều cao lặp lại đều không dựng lại framesetter.
+public final class TextLayoutCache: @unchecked Sendable {
+    public static let shared = TextLayoutCache(countLimit: 512)
+
+    private final class Key: NSObject {
+        let content: TextContent
+        let width: CGFloat
+        private let h: Int
+        init(_ c: TextContent, _ w: CGFloat) {
+            content = c; width = w
+            var hasher = Hasher(); hasher.combine(c); hasher.combine(w); h = hasher.finalize()
+        }
+        override var hash: Int { h }
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let o = object as? Key else { return false }
+            return o.h == h && o.width == width && o.content == content
+        }
+    }
+
+    private let cache = NSCache<Key, TextLayout>()
+    private let lock = NSLock()
+    private var builds = 0
+
+    public init(countLimit: Int) { cache.countLimit = countLimit }
+
+    /// Số lần đã dựng framesetter (cache trượt) — để kiểm thử.
+    public var framesetterBuilds: Int { lock.lock(); defer { lock.unlock() }; return builds }
+
+    func layout(_ tc: TextContent, width: CGFloat) -> TextLayout {
+        let key = Key(tc, max(width, 1))
+        if let hit = cache.object(forKey: key) { return hit }
+        let built = TextMetrics.buildLayout(tc, width: width)
+        lock.lock(); builds += 1; lock.unlock()
+        cache.setObject(built, forKey: key)
+        return built
+    }
+
+    public func removeAll() { cache.removeAllObjects() }
 }
 
 extension PageElement {
