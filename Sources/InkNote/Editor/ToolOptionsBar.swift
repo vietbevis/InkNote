@@ -2,16 +2,17 @@ import AppKit
 import InkNoteCore
 import SwiftUI
 
-/// Tuỳ chọn theo ngữ cảnh của công cụ đang chọn; nhóm nào hiện do `ToolOptionsModel` (Core) quyết định.
+/// Tuỳ chọn theo ngữ cảnh của một công cụ; nhóm nào hiện do `ToolOptionsModel` (Core) quyết định và được truyền
+/// vào (thanh công cụ cũng dựng bản ẩn của mọi bộ để đo bộ rộng nhất).
 struct ToolOptionsBar: View {
     @ObservedObject var editor: NotebookEditor
+    let tool: Tool
+    let sections: [ToolOptionSection]
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let tool = editor.tool
         HStack(spacing: 4) {
-            ForEach(ToolOptionsModel.sections(for: tool, hasSelection: editor.selection != nil,
-                                                  selectionHasText: !editor.selectedTextElements().isEmpty), id: \.self) { section in
+            ForEach(sections, id: \.self) { section in
                 view(for: section, tool: tool)
             }
         }
@@ -62,12 +63,12 @@ struct ToolOptionsBar: View {
                     ColorSwatch(color: Color(nsColor: c.nsColor), help: "Đổi màu vùng chọn") { editor.recolorSelection(c) }
                 }
             }
+        // Chỉ biểu tượng (tên ở tooltip/trợ năng): giữ bộ lasso + hộp chữ — bộ rộng nhất — vừa một hàng ở 1280 pt.
         case .duplicate:
-            PillButton(title: "Nhân bản", symbol: "plus.square.on.square", kind: .subtle) { editor.duplicateSelection() }
-                .help("Nhân bản vùng chọn (⌘D)")
+            IconButton(symbol: "plus.square.on.square", size: 28, help: "Nhân bản vùng chọn (⌘D)") { editor.duplicateSelection() }
+                .padding(.leading, 4)
         case .delete:
-            PillButton(title: "Xoá", symbol: "trash", kind: .danger) { editor.deleteSelection() }
-                .help("Xoá vùng chọn (⌫)")
+            IconButton(symbol: "trash", role: .destructive, size: 28, help: "Xoá vùng chọn (⌫)") { editor.deleteSelection() }
         }
     }
 

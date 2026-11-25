@@ -6,9 +6,17 @@ import SwiftUI
 /// Bảng trắng vô hạn trong SwiftUI.
 struct WhiteboardCanvas: NSViewRepresentable {
     let editor: NotebookEditor
+    /// Dải trên cùng bị thanh công cụ nổi che (theo số hàng của thanh).
+    var topInset: CGFloat
 
-    func makeNSView(context: Context) -> WhiteboardView { WhiteboardView(editor: editor) }
-    func updateNSView(_ nsView: WhiteboardView, context: Context) {}
+    func makeNSView(context: Context) -> WhiteboardView {
+        let v = WhiteboardView(editor: editor)
+        v.topInset = topInset
+        return v
+    }
+    func updateNSView(_ nsView: WhiteboardView, context: Context) {
+        if nsView.topInset != topInset { nsView.topInset = topInset }
+    }
     static func dismantleNSView(_ nsView: WhiteboardView, coordinator: ()) { nsView.detach() }
 }
 
@@ -28,6 +36,16 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
     private var seenRevision: Int
     private var cameraReady = false
     private var savedCamera: Camera?
+    /// Camera vừa được `fit` theo nội dung (chưa bị người dùng cuộn/phóng) — dải trên đổi thì fit lại.
+    private var fittedCamera: Camera?
+    /// Dải trên cùng bị thanh công cụ che; đổi khi thanh chuyển một ↔ hai hàng (đổi cỡ cửa sổ).
+    var topInset: CGFloat = ToolbarLayout.topInset(.two) {
+        didSet {
+            guard topInset != oldValue, cameraReady, let fitted = fittedCamera, fitted == camera else { return }
+            // Chưa ai đụng vào camera từ lần fit trước (thường là lúc mở bảng): fit lại theo dải mới.
+            if fitToContent() { publishViewport(); scheduleTileUpdate(); needsDisplay = true }
+        }
+    }
     private var tileUpdateScheduled = false
     private var lastZoomPercent = -1
     private var cancellable: AnyCancellable?
@@ -135,9 +153,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         cameraReady = true
         if let saved = savedCamera {
             camera = saved
-        } else if let page, let b = PageRenderer.contentBounds(of: page) {
-            camera.fit(b, viewSize: bounds.size, topInset: Theme.paletteInset)
-        } else {
+        } else if !fitToContent() {
             camera = Camera(offset: CGPoint(x: -40, y: -40), zoom: 1)
         }
         tileLevel = TileMath.level(forZoom: camera.zoom, backingScale: backingScale)
@@ -208,12 +224,17 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         }
     }
 
+    /// Fit camera theo khung nội dung, chừa dải trên cho thanh công cụ. false = trang trống.
+    @discardableResult
+    private func fitToContent() -> Bool {
+        guard let page, let b = PageRenderer.contentBounds(of: page) else { return false }
+        camera.fit(b, viewSize: bounds.size, topInset: topInset)
+        fittedCamera = camera
+        return true
+    }
+
     private func fitContent() {
-        if let page, let b = PageRenderer.contentBounds(of: page) {
-            camera.fit(b, viewSize: bounds.size, topInset: Theme.paletteInset)
-        } else {
-            camera = Camera(offset: CGPoint(x: -40, y: -40), zoom: 1)
-        }
+        if !fitToContent() { camera = Camera(offset: CGPoint(x: -40, y: -40), zoom: 1) }
         cameraChanged(zoomed: true)
     }
 

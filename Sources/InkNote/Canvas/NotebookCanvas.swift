@@ -66,6 +66,8 @@ final class PagesContainerView: NSView {
 
 struct NotebookCanvas: NSViewRepresentable {
     @ObservedObject var editor: NotebookEditor
+    /// Dải trên cùng bị thanh công cụ nổi che (theo số hàng của thanh).
+    var topInset: CGFloat
 
     func makeCoordinator() -> CanvasCoordinator { CanvasCoordinator(editor: editor) }
 
@@ -80,7 +82,8 @@ struct NotebookCanvas: NSViewRepresentable {
         sv.maxMagnification = 4
         sv.borderType = .noBorder
         sv.automaticallyAdjustsContentInsets = false
-        sv.contentInsets = NSEdgeInsets(top: Theme.paletteInset, left: 0, bottom: 0, right: 0)
+        sv.contentInsets = NSEdgeInsets(top: topInset, left: 0, bottom: 0, right: 0)
+        context.coordinator.topInset = topInset
         sv.drawsBackground = true
         sv.backgroundColor = Theme.NS.canvasBackground
         let doc = PagesContainerView(frame: NSRect(x: 0, y: 0, width: 800, height: 1000))
@@ -90,6 +93,11 @@ struct NotebookCanvas: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSScrollView, context: Context) {
+        // Chỉ đổi khi số hàng của thanh đổi (đổi cỡ cửa sổ), không bao giờ khi đổi công cụ.
+        if nsView.contentInsets.top != topInset {
+            nsView.contentInsets = NSEdgeInsets(top: topInset, left: 0, bottom: 0, right: 0)
+            context.coordinator.topInset = topInset
+        }
         context.coordinator.sync()
     }
 
@@ -101,6 +109,8 @@ struct NotebookCanvas: NSViewRepresentable {
 @MainActor
 final class CanvasCoordinator: NSObject {
     let editor: NotebookEditor
+    /// = contentInsets.top của scroll view (dải bị thanh công cụ che).
+    var topInset = ToolbarLayout.topInset(.two)
     private weak var scrollView: NSScrollView?
     private weak var container: PagesContainerView?
     /// Chỉ các trang đang thấy (± một khung nhìn) + trang bận mới có view.
@@ -376,7 +386,7 @@ final class CanvasCoordinator: NSObject {
         let f = layout.frames[i]
         let clip = sv.contentView
         // Đỉnh trang cách mép trên khung nhìn ~72 pt màn hình (dưới bảng công cụ nổi), tính theo toạ độ tài liệu.
-        let lead = (Theme.paletteInset + 8) / max(sv.magnification, 0.01)
+        let lead = (topInset + 8) / max(sv.magnification, 0.01)
         let target = NSRect(origin: CGPoint(x: clip.bounds.origin.x, y: f.minY - lead), size: clip.bounds.size)
         clip.scroll(to: clip.constrainBoundsRect(target).origin)
         sv.reflectScrolledClipView(clip)
