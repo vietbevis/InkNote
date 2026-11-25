@@ -231,7 +231,8 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
                 }
             }
         }
-        fullToken = service.request(key, pageSize: page.size, assets: assets, density: target, priority: .visible) { [weak self] img, _ in
+        fullToken = service.request(key, pageSize: page.size, assets: assets, density: target,
+                                    maxPixels: PDFRenderService.pixelCap(scrolling: isScrolling), priority: .visible) { [weak self] img, _ in
             guard let self, self.renderEpoch == epoch else { return }
             self.fullToken = nil
             self.renderFinished(success: img != nil)

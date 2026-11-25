@@ -173,3 +173,43 @@ final class Counter: @unchecked Sendable {
     func inc() { l.lock(); n += 1; l.unlock() }
     var value: Int { l.lock(); defer { l.unlock() }; return n }
 }
+
+/// Giới hạn điểm ảnh lúc cuộn phải giữ nguyên tới bitmap thật, và bucket bị giới hạn phải khớp đúng flight đang chạy.
+final class PDFRenderScrollCapTests: XCTestCase {
+    private let a4 = CGSize(width: 595, height: 842)
+
+    private func pdfAssets() throws -> (AssetStore, PDFPageKey) {
+        let dir = tempDir()
+        let assets = AssetStore(notebookFolder: dir)
+        let name = try assets.add(data: Fixtures.pdf(pages: 1, size: a4), ext: "pdf")
+        return (assets, PDFPageKey(folder: dir, asset: name, index: 0))
+    }
+
+    func testScrollCappedRequestStaysUnderScrollingPixelLimit() async throws {
+        let (assets, key) = try pdfAssets()
+        let svc = PDFRenderService()
+        // Độ phóng 2.51 trên retina: cần 5.02, lúc cuộn bị giới hạn còn ~4.11 (không phải một bucket chuẩn).
+        let target = PDFRenderService.targetBucket(needed: 5.02, pageSize: a4, scrolling: true)
+        let (img, bucket): (CGImage?, CGFloat) = await withCheckedContinuation { c in
+            svc.request(key, pageSize: a4, assets: assets, density: target,
+                        maxPixels: PDFRenderService.scrollingMaxPixels, priority: .visible) { i, b in c.resume(returning: (i, b)) }
+        }
+        let image = try XCTUnwrap(img)
+        XCTAssertEqual(bucket, target, "không được snap lại lên bucket lớn hơn")
+        XCTAssertLessThanOrEqual(image.width * image.height, PDFRenderService.scrollingMaxPixels)
+    }
+
+    func testVisibleRequestJoinsScrollCappedPrefetchInsteadOfDuplicating() throws {
+        let (assets, key) = try pdfAssets()
+        let svc = PDFRenderService(concurrency: 1)
+        svc.isSuspended = true
+        let target = PDFRenderService.targetBucket(needed: 5.02, pageSize: a4, scrolling: true)
+        let cap = PDFRenderService.scrollingMaxPixels
+        svc.request(key, pageSize: a4, assets: assets, density: target, maxPixels: cap, priority: .prefetch) { _, _ in }
+        XCTAssertTrue(svc.isRendering(key, bucket: target), "view hỏi đúng bucket đích → phải thấy prefetch đang bay")
+        svc.request(key, pageSize: a4, assets: assets, density: target, maxPixels: cap, priority: .visible) { _, _ in }
+        svc.isSuspended = false
+        svc.waitUntilIdle()
+        XCTAssertEqual(svc.renderCount, 1, "một trang, một flight")
+    }
+}

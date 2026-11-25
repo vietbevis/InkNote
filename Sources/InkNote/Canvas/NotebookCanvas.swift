@@ -288,6 +288,7 @@ final class CanvasCoordinator: NSObject {
             prefetchSerial += 1
             let serial = prefetchSerial
             let token = service.request(key, pageSize: w.size, assets: editor.assets, density: w.bucket,
+                                        maxPixels: PDFRenderService.pixelCap(scrolling: isScrolling),
                                         priority: .prefetch) { [weak self] img, _ in
                 guard let self, self.prefetches[key]?.serial == serial else { return }
                 let pageID = self.prefetches[key]?.pageID

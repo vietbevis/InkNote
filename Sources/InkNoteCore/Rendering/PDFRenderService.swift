@@ -164,9 +164,15 @@ public final class PDFRenderService: @unchecked Sendable {
         return max((sqrt(CGFloat(maxPixels) / area) * 100).rounded(.down) / 100, 0.01)
     }
 
+    /// Giới hạn điểm ảnh của bitmap trang: nhỏ hơn khi đang cuộn.
+    public static func pixelCap(scrolling: Bool) -> Int {
+        scrolling ? min(scrollingMaxPixels, maxPixels) : maxPixels
+    }
+
     /// Bucket nên xin cho mật độ `needed` (= độ phóng × backing scale). Khi đang cuộn, giới hạn số điểm ảnh.
+    /// Xin render bucket này thì truyền cùng giới hạn (`request(…, maxPixels: pixelCap(scrolling:))`) để nó không bị snap lại.
     public static func targetBucket(needed: CGFloat, pageSize: CGSize, scrolling: Bool) -> CGFloat {
-        bucket(forDensity: needed, pageSize: pageSize, maxPixels: scrolling ? min(scrollingMaxPixels, maxPixels) : maxPixels)
+        bucket(forDensity: needed, pageSize: pageSize, maxPixels: pixelCap(scrolling: scrolling))
     }
 
     /// Có cần render bitmap khác thay cho bitmap đang có (`displayed`, nil = chưa có gì) không.
@@ -201,13 +207,17 @@ public final class PDFRenderService: @unchecked Sendable {
     // MARK: Request
 
     /// Mỗi `completion` chạy đúng một lần trên main: ảnh khi thành công, `nil` khi huỷ hoặc render thất bại.
+    /// `maxPixels`: giới hạn điểm ảnh khi snap `density` (nil = giới hạn của service). Bucket đã chọn bằng
+    /// `targetBucket(…, scrolling: true)` phải đi kèm `pixelCap(scrolling: true)`, nếu không nó bị snap lên bucket lớn hơn.
     @discardableResult
-    public func request(_ key: PDFPageKey, pageSize: CGSize, assets: AssetStore, density: CGFloat,
+    public func request(_ key: PDFPageKey, pageSize: CGSize, assets: AssetStore, density: CGFloat, maxPixels: Int? = nil,
                         priority: RenderPriority, completion: @escaping @MainActor (CGImage?, CGFloat) -> Void) -> RenderToken {
-        let bucket = Self.bucket(forDensity: density, pageSize: pageSize, maxPixels: pixelLimit)
+        let limit = min(maxPixels ?? pixelLimit, pixelLimit)
+        let bucket = Self.bucket(forDensity: density, pageSize: pageSize, maxPixels: limit)
         let flight = Flight(key: key, bucket: bucket)
-        let hit = cached(key, bucket: bucket)
         lock.lock()
+        // Tra cache khi đang giữ khoá: việc vừa xong (vào cache rồi mới gỡ job, cũng dưới khoá này) luôn được thấy là trúng.
+        let hit = cached(key, bucket: bucket)
         nextWaiter += 1
         let waiter = Waiter(id: nextWaiter, completion: completion)
         let token = RenderToken(id: waiter.id, key: hit == nil ? key : nil, bucket: bucket)
