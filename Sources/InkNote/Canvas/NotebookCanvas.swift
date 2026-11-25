@@ -116,6 +116,16 @@ final class CanvasCoordinator: NSObject {
     private var cancellable: AnyCancellable?
     private var didInitialFit = false
     private var updateScheduled = false
+    /// Render sẵn nền PDF của các trang trong cửa sổ ±1 khung nhìn (chưa thấy), tối đa vài yêu cầu cùng lúc.
+    private var prefetches: [PDFPageKey: (token: RenderToken, bucket: CGFloat, serial: Int, pageID: UUID)] = [:]
+    private var prefetchSerial = 0
+    /// Trang render thất bại khi đọc trước: không thử lại liên tục (view tự thử lại có lùi khi trang hiện ra).
+    private var prefetchFailed: Set<PDFPageKey> = []
+    private static let maxPrefetchInFlight = 3
+    private var lastScrollY: CGFloat?
+    private var scrollDirection = 0
+    private var isScrolling = false
+    private lazy var scrollIdle = Debouncer(delay: 0.15) { [weak self] in self?.scrollEnded() }
 
     init(editor: NotebookEditor) {
         self.editor = editor
@@ -137,6 +147,8 @@ final class CanvasCoordinator: NSObject {
         if !editor.isClosed { editor.endAllTextEditing() }   // chốt chữ đang nhập trước khi thu hồi view
         NotificationCenter.default.removeObserver(self)
         cancellable = nil
+        for p in prefetches.values { PDFRenderService.shared.cancel(p.token) }
+        prefetches.removeAll()
         for (id, v) in pageViews { editor.unregister(pageID: id); v.recycleForPool(); v.removeFromSuperview() }
         pageViews.removeAll()
         pool.removeAll()
@@ -160,6 +172,7 @@ final class CanvasCoordinator: NSObject {
         for (id, v) in pageViews { if let i = indexByID[id] { v.frame = layout.frames[i]; v.needsDisplay = true } }
         container.pageFrames = layout.frames
         container.assets = editor.assets
+        prefetchFailed.removeAll()
         container.pdfKeys = pages.map { p in
             if case .pdf(let a, let i) = p.background { return PDFPageKey(folder: editor.assets.folder, asset: a, index: i) }
             return nil
@@ -208,12 +221,89 @@ final class CanvasCoordinator: NSObject {
                 v = PageCanvasView(pageID: id, editor: editor)
             }
             v.frame = layout.frames[i]
+            v.isScrolling = isScrolling
             container.addSubview(v)
             pageViews[id] = v
             editor.register(v)
         }
         let live = Set(pageViews.keys.compactMap { indexByID[$0] })
-        if live != container.liveIndices { container.liveIndices = live; container.needsDisplay = true }
+        if live != container.liveIndices {
+            // Trang vừa có view được view (đục) che; chỉ trang vừa mất view mới cần container vẽ ảnh xem trước.
+            let gone = container.liveIndices.subtracting(live)
+            container.liveIndices = live
+            for i in gone where layout.frames.indices.contains(i) { container.setNeedsDisplay(layout.frames[i]) }
+        }
+        if let y = lastScrollY, y != visible.minY { scrollDirection = visible.minY > y ? 1 : -1 }
+        lastScrollY = visible.minY
+        // Đang cuộn: đọc trước thêm một khung nhìn nữa về phía đang tới (trang PDF nặng render mất vài trăm ms).
+        var ahead = expanded
+        if isScrolling && scrollDirection != 0 {
+            ahead = scrollDirection > 0 ? CGRect(x: expanded.minX, y: expanded.minY, width: expanded.width, height: expanded.height + visible.height)
+                                        : CGRect(x: expanded.minX, y: expanded.minY - visible.height, width: expanded.width, height: expanded.height + visible.height)
+        }
+        updatePrefetch(visible: layout.indices(intersecting: visible), window: layout.indices(intersecting: ahead))
+    }
+
+    /// Đọc trước: render nền PDF (đúng bucket của độ phóng × backing scale) cho các trang trong cửa sổ
+    /// (±1 khung nhìn, +1 nữa về phía đang cuộn) mà chưa thấy, phía đang cuộn tới trước. Huỷ trang ra khỏi cửa sổ; tối đa `maxPrefetchInFlight` yêu cầu cùng lúc.
+    private func updatePrefetch(visible: Range<Int>, window: Range<Int>) {
+        guard let sv = scrollView else { return }
+        let service = PDFRenderService.shared
+        let pages = editor.notebook.pages
+        let needed = max(sv.magnification, 0.01) * (sv.window?.backingScaleFactor ?? 2)
+        var wanted: [PDFPageKey: (size: CGSize, bucket: CGFloat, pageID: UUID)] = [:]
+        var order: [PDFPageKey] = []
+        for i in window where pages.indices.contains(i) {
+            guard case .pdf(let asset, let index) = pages[i].background else { continue }
+            let key = PDFPageKey(folder: editor.assets.folder, asset: asset, index: index)
+            let target = PDFRenderService.targetBucket(needed: needed, pageSize: pages[i].size, scrolling: isScrolling)
+            wanted[key] = (pages[i].size, target, pages[i].id)
+        }
+        // Giữ yêu cầu của trang còn trong cửa sổ (kể cả vừa hiện ra: view sẽ gộp vào và nâng lên `.visible`).
+        for (key, p) in prefetches where wanted[key]?.bucket != p.bucket {
+            service.cancel(p.token)
+            prefetches[key] = nil
+        }
+        guard prefetches.count < Self.maxPrefetchInFlight else { return }
+        for i in RenderScheduler.pagesToPrefetch(visible: visible, window: window, direction: scrollDirection, limit: window.count) {
+            guard pages.indices.contains(i), case .pdf(let asset, let index) = pages[i].background else { continue }
+            let key = PDFPageKey(folder: editor.assets.folder, asset: asset, index: index)
+            order.append(key)
+        }
+        for key in order {
+            guard prefetches.count < Self.maxPrefetchInFlight else { break }
+            guard prefetches[key] == nil, !prefetchFailed.contains(key), let w = wanted[key] else { continue }
+            let best = service.bestAvailable(key, density: w.bucket)?.scale
+            guard PDFRenderService.needsRender(displayed: best, needed: needed, target: w.bucket) else { continue }
+            prefetchSerial += 1
+            let serial = prefetchSerial
+            let token = service.request(key, pageSize: w.size, assets: editor.assets, density: w.bucket,
+                                        priority: .prefetch) { [weak self] img, _ in
+                guard let self, self.prefetches[key]?.serial == serial else { return }
+                let pageID = self.prefetches[key]?.pageID
+                self.prefetches[key] = nil
+                if img == nil { self.prefetchFailed.insert(key) }
+                else if let id = pageID { self.pageViews[id]?.refreshBackground() }
+                self.scheduleUpdate()   // xin trang kế tiếp
+            }
+            prefetches[key] = (token, w.bucket, serial, w.pageID)
+        }
+    }
+
+    /// Có cuộn: các trang dùng bucket giới hạn điểm ảnh; yên 150 ms thì nâng các trang đang có view lên bucket thật.
+    private func noteScrolling() {
+        if !isScrolling {
+            isScrolling = true
+            for v in pageViews.values { v.isScrolling = true }
+        }
+        scrollIdle.trigger()
+    }
+
+    private func scrollEnded() {
+        guard isScrolling else { return }
+        isScrolling = false
+        for v in pageViews.values { v.scrollingEnded() }
+        scheduleUpdate()
     }
 
     private func recycle(_ v: PageCanvasView, id: UUID) {
@@ -304,6 +394,7 @@ final class CanvasCoordinator: NSObject {
                 self.editor.currentPageIndex = best
             }
         }
+        noteScrolling()
         scheduleUpdate()
     }
 }

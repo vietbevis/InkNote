@@ -177,11 +177,6 @@ public final class PDFRenderService: @unchecked Sendable {
         return needed < d * 0.5
     }
 
-    /// Ngưỡng cũ (trễ 25%) — chỉ còn cho canvas cũ, bỏ ở bước sau.
-    public static func shouldRerender(displayed: CGFloat, needed: CGFloat) -> Bool {
-        needed > displayed * 1.25 || needed < displayed * 0.5
-    }
-
     // MARK: Cache
 
     /// Cache: bucket nhỏ nhất ≥ `density` → bucket lớn nhất có sẵn → xem trước. Không bao giờ render.

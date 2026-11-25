@@ -20,15 +20,19 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     private var trackingArea: NSTrackingArea?
 
     // Nền PDF: bitmap lấy từ PDFRenderService (placeholder → rõ nét), không bao giờ render đồng bộ.
-    private var bgPendingBucket: CGFloat?
     /// Mỗi loại yêu cầu (xem trước / bucket đầy đủ) chỉ có một token đang chờ trên mỗi view.
     private var previewToken: RenderToken?
     private var fullToken: RenderToken?
+    /// Bitmap nền kém nhất đã vẽ lên view kể từ lần vô hiệu toàn bộ gần nhất (nil = có lần vẽ đang chờ / chưa vẽ;
+    /// 0 = đã vẽ trang trắng). Bitmap mới chỉ gây vẽ lại khi nó thật sự khác thứ đang hiện.
+    private var drawnBackgroundScale: CGFloat?
+    /// Đang cuộn (do canvas báo): bucket bị giới hạn điểm ảnh; dừng cuộn thì nâng lên bucket thật.
+    var isScrolling = false
     /// Tăng mỗi lần reset: completion của yêu cầu cũ (đã huỷ) bị bỏ qua.
     private var renderEpoch = 0
     private var failureCount = 0
     private var retryAfter = Date.distantPast
-    private lazy var zoomDebounce = Debouncer(delay: 0.25) { [weak self] in self?.needsDisplay = true }
+    private lazy var zoomDebounce = Debouncer(delay: 0.25) { [weak self] in self?.redrawBackground() }
     // Nền ảnh: giải mã nền, hiện màu giấy trong lúc chờ.
     private var bgImageDecoding = false
 
@@ -185,51 +189,92 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         }
     }
 
-    /// Trả về bitmap tốt nhất đang có (kéo giãn nếu chưa đủ nét) và yêu cầu bản nét hơn khi cần.
-    /// Chỉ tra cache + đặt yêu cầu; việc render chạy trên queue nền của PDFRenderService.
-    private func backgroundImage(for key: PDFPageKey, page: Page, assets: AssetStore) -> CGImage? {
-        let service = PDFRenderService.shared
+    /// Mật độ cần (độ phóng × backing scale) và bucket nên hiện lúc này (giới hạn điểm ảnh khi đang cuộn).
+    private func backgroundDensities(_ page: Page) -> (needed: CGFloat, target: CGFloat) {
         let needed = magnification * (window?.backingScaleFactor ?? 2)
-        let best = service.bestAvailable(key, density: needed)
-        let wantsBetter = best.map { PDFRenderService.shouldRerender(displayed: $0.scale, needed: needed) } ?? true
-        guard wantsBetter else { return best?.image }
-        if Date() < retryAfter { return best?.image }   // đang lùi sau lỗi: không lặp nóng
-        let epoch = renderEpoch
-        if best == nil {
-            // Chưa có gì: xin ngay bản xem trước nhỏ (một token mỗi view) để hiện sớm.
-            if previewToken == nil {
-                previewToken = service.request(key, pageSize: page.size, assets: assets, density: 0.25, priority: .visible) { [weak self] img, _ in
-                    guard let self, self.renderEpoch == epoch else { return }
-                    self.previewToken = nil
-                    self.renderFinished(success: img != nil)
-                }
-            }
-        } else if !zoomDebounce.isIdle {
-            // Đang phóng to/thu nhỏ: chỉ giãn bitmap sẵn có; Debouncer vẽ lại khi yên 250 ms.
-            return best?.image
-        }
-        let bucket = PDFRenderService.bucket(forDensity: needed, pageSize: page.size, maxPixels: 16_000_000)
-        if best?.scale == bucket || fullToken != nil { return best?.image }
-        bgPendingBucket = bucket
-        fullToken = service.request(key, pageSize: page.size, assets: assets, density: needed, priority: .visible) { [weak self] img, _ in
-            guard let self, self.renderEpoch == epoch else { return }
-            self.fullToken = nil
-            self.bgPendingBucket = nil
-            self.renderFinished(success: img != nil)
-        }
+        return (needed, PDFRenderService.targetBucket(needed: needed, pageSize: page.size, scrolling: isScrolling))
+    }
+
+    /// Trả về bitmap tốt nhất đang có (kéo giãn nếu chưa đủ nét) và yêu cầu bản nét hơn khi cần.
+    /// Chỉ tra cache + đặt yêu cầu; việc render chạy trên luồng nền của PDFRenderService.
+    private func backgroundImage(for key: PDFPageKey, page: Page, assets: AssetStore) -> CGImage? {
+        let (needed, target) = backgroundDensities(page)
+        let best = PDFRenderService.shared.bestAvailable(key, density: target)
+        drawnBackgroundScale = min(drawnBackgroundScale ?? .greatestFiniteMagnitude, best?.scale ?? 0)
+        requestBackground(key, page: page, assets: assets, displayed: best?.scale, needed: needed, target: target)
         return best?.image
     }
 
-    /// Thành công → xoá backoff. Thất bại → lùi (2 s, 4 s … tối đa 30 s) rồi vẽ lại để thử lại.
+    /// Xin bitmap nét hơn nếu cần — không vẽ gì; khi bitmap tới, `refreshBackground` quyết định có vẽ lại không.
+    private func requestBackground(_ key: PDFPageKey, page: Page, assets: AssetStore,
+                                   displayed: CGFloat?, needed: CGFloat, target: CGFloat) {
+        guard PDFRenderService.needsRender(displayed: displayed, needed: needed, target: target) else { return }
+        if Date() < retryAfter { return }   // đang lùi sau lỗi: không lặp nóng
+        // Đang phóng to/thu nhỏ: chỉ giãn bitmap sẵn có; Debouncer vẽ lại khi yên 250 ms.
+        if displayed != nil && !zoomDebounce.isIdle { return }
+        guard fullToken == nil else { return }
+        let service = PDFRenderService.shared
+        let epoch = renderEpoch
+        // Chưa có gì và trang chưa được đọc trước: xin bản xem trước nhỏ để khỏi trắng trong lúc chờ.
+        // Có prefetch đang chạy cho đúng bucket thì chỉ việc nâng nó lên `.visible` (yêu cầu dưới) và chờ.
+        if displayed == nil, previewToken == nil, !service.isRendering(key, bucket: target) {
+            previewToken = service.request(key, pageSize: page.size, assets: assets, density: PDFRenderService.previewBucket,
+                                           priority: .visible) { [weak self] img, _ in
+                guard let self, self.renderEpoch == epoch else { return }
+                self.previewToken = nil
+                guard img != nil else { self.renderFinished(success: false); return }
+                // Chờ một nhịp: nếu bản nét tới ngay sau thì chỉ vẽ một lần (bỏ bước xem trước).
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.012) { [weak self] in
+                    guard let self, self.renderEpoch == epoch, let d = self.drawnBackgroundScale,
+                          d < PDFRenderService.previewBucket else { return }
+                    self.redrawBackground()
+                }
+            }
+        }
+        fullToken = service.request(key, pageSize: page.size, assets: assets, density: target, priority: .visible) { [weak self] img, _ in
+            guard let self, self.renderEpoch == epoch else { return }
+            self.fullToken = nil
+            self.renderFinished(success: img != nil)
+        }
+    }
+
+    /// Bitmap trong cache có thể đã tốt hơn thứ đang hiện (prefetch xong, render xong, dừng cuộn):
+    /// vẽ lại khi bitmap tốt nhất khác bitmap đã vẽ và (nét hơn hoặc đã đạt yêu cầu); ngược lại xin bản cần.
+    func refreshBackground() {
+        guard let editor, let page, case .pdf(let asset, let index) = page.background else { return }
+        guard let drawn = drawnBackgroundScale else { return }   // đang có lần vẽ chờ: nó sẽ tự lấy bản tốt nhất
+        let key = PDFPageKey(folder: editor.assets.folder, asset: asset, index: index)
+        let (needed, target) = backgroundDensities(page)
+        let best = PDFRenderService.shared.bestAvailable(key, density: target)
+        if let b = best?.scale, abs(b - drawn) > 1e-3,
+           b > drawn || !PDFRenderService.needsRender(displayed: b, needed: needed, target: target) {
+            redrawBackground()
+            return
+        }
+        requestBackground(key, page: page, assets: editor.assets, displayed: best?.scale, needed: needed, target: target)
+    }
+
+    /// Canvas báo hết cuộn: bucket đích trở lại không giới hạn.
+    func scrollingEnded() {
+        isScrolling = false
+        refreshBackground()
+    }
+
+    private func redrawBackground() {
+        drawnBackgroundScale = nil
+        needsDisplay = true
+    }
+
+    /// Thành công → xoá backoff, vẽ lại nếu đáng. Thất bại → lùi (2 s, 4 s … tối đa 30 s) rồi vẽ lại để thử lại.
     private func renderFinished(success: Bool) {
-        if success { failureCount = 0; retryAfter = .distantPast; needsDisplay = true; return }
+        if success { failureCount = 0; retryAfter = .distantPast; refreshBackground(); return }
         failureCount += 1
         let delay = min(2.0 * pow(2, Double(failureCount - 1)), 30)
         retryAfter = Date().addingTimeInterval(delay)
         let epoch = renderEpoch
         DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.02) { [weak self] in
             guard let self, self.renderEpoch == epoch else { return }
-            self.needsDisplay = true
+            self.redrawBackground()
         }
     }
 
@@ -247,7 +292,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         // Viền đứt / tay nắm của ô đang soạn giữ đúng cỡ trên màn hình.
         if let tv = textView { RichTextEditing.layout(tv, textFrame: editingFrame, scale: 1, pointSize: 1 / magnification) }
         zoomDebounce.trigger()
-        needsDisplay = true
+        redrawBackground()
     }
 
     /// Đang soạn chữ hoặc đang kéo (vẽ, tẩy, di chuyển…): không được thu hồi view này.
@@ -266,7 +311,8 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         panLast = nil
         penIsEraser = false
         spaceHeld = false
-        bgPendingBucket = nil
+        drawnBackgroundScale = nil
+        isScrolling = false
         bgImageDecoding = false
         failureCount = 0
         retryAfter = .distantPast
