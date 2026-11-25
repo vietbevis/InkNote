@@ -434,6 +434,15 @@ public final class NotebookEditor: ObservableObject {
         return r.isNull ? nil : r
     }
 
+    /// Như `selectionBounds` nhưng gồm cả phần nền hộp chữ nới ra — dùng để làm bẩn/vẽ lại tile.
+    public func selectionVisualBounds() -> CGRect? {
+        guard let sel = selection, let p = page(sel.pageID) else { return nil }
+        var r = CGRect.null
+        for s in p.strokes where sel.strokeIDs.contains(s.id) { r = r.union(s.bounds) }
+        for e in p.elements where sel.elementIDs.contains(e.id) { r = r.union(e.visualBounds) }
+        return r.isNull ? nil : r
+    }
+
     public func deleteSelection() {
         guard let sel = selection else { return }
         mutatePage(sel.pageID) { p in

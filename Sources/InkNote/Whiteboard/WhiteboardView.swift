@@ -399,7 +399,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
     private func liveRegions(editor: NotebookEditor, page: Page) -> [CGRect] {
         var out: [CGRect] = []
         let pad = 6 / camera.zoom
-        if case .move = interaction.phase, let b = editor.selectionBounds() {
+        if case .move = interaction.phase, let b = editor.selectionVisualBounds() {
             let d = interaction.moveOffset
             out.append(b.union(b.offsetBy(dx: d.width, dy: d.height)).insetBy(dx: -pad, dy: -pad))
         }
@@ -408,7 +408,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
             out.append(old.union(r.frame).insetBy(dx: -pad, dy: -pad))
         }
         if let editingID, let el = page.elements.first(where: { $0.id == editingID }) {
-            out.append(el.frame.insetBy(dx: -pad, dy: -pad))
+            out.append(el.visualBounds.insetBy(dx: -pad, dy: -pad))
         }
         return out
     }

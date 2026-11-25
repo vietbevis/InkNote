@@ -312,7 +312,7 @@ public enum PageRenderer {
     public static func contentBounds(of page: Page) -> CGRect? {
         var r = CGRect.null
         for s in page.strokes where !s.bounds.isNull { r = r.union(s.bounds) }
-        for e in page.elements { r = r.union(e.frame) }
+        for e in page.elements { r = r.union(e.visualBounds) }
         return r.isNull ? nil : r
     }
 

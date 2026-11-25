@@ -59,8 +59,8 @@ public struct PageDiff: Sendable {
         var r = CGRect.null
         for s in removedStrokes where !s.stroke.bounds.isNull { r = r.union(s.stroke.bounds) }
         for s in addedStrokes where !s.stroke.bounds.isNull { r = r.union(s.stroke.bounds) }
-        for e in removedElements { r = r.union(e.element.frame.insetBy(dx: -4, dy: -4)) }
-        for e in addedElements { r = r.union(e.element.frame.insetBy(dx: -4, dy: -4)) }
+        for e in removedElements { r = r.union(e.element.visualBounds.insetBy(dx: -4, dy: -4)) }
+        for e in addedElements { r = r.union(e.element.visualBounds.insetBy(dx: -4, dy: -4)) }
         return r.isNull ? nil : r
     }
 

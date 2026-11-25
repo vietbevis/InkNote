@@ -83,7 +83,7 @@ public final class CanvasInteraction {
         case .text:
             editor.clearSelection()
             let el = editor.page(pageID)?.elements.last { el in
-                if case .text = el.content { return el.frame.contains(p) }
+                if case .text = el.content { return el.visualBounds.contains(p) }
                 return false
             }
             onBeginTextEditing?(el, p)
@@ -263,7 +263,7 @@ public final class CanvasInteraction {
                 return nil
             }
         }
-        if let el = page.elements.last(where: { $0.frame.contains(p) }) {
+        if let el = page.elements.last(where: { $0.visualBounds.contains(p) }) {
             editor.select(on: pageID, strokes: [], elements: [el.id])
             moveOffset = .zero
             phase = .move(start: p)
