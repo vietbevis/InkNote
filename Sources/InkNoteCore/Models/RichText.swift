@@ -170,22 +170,59 @@ extension TextContent {
         case .align(let a): out.align = a; return out.normalized()
         default: break
         }
-        let whole = range == nil
         let r = clamp(range)
-        if !whole && r.length == 0 { return normalized() }
+        if range != nil && r.length == 0 { return normalized() }
+        let current = toggleState(in: range)
         let on: Bool = {
             switch change {
-            case .bold: return !styles(in: r).bold
-            case .italic: return !styles(in: r).italic
-            case .underline: return !styles(in: r).underline
+            case .bold: return !current.bold
+            case .italic: return !current.italic
+            case .underline: return !current.underline
             default: return true
             }
         }()
         // Tô nền: cùng màu đang phủ cả vùng → bỏ tô; nil → bỏ tô; còn lại → tô màu đó.
         let newHighlight: RGBA? = {
             guard case .highlight(let c) = change, let c else { return nil }
-            return styles(in: whole && (string as NSString).length == 0 ? nil : r).highlight == .uniform(c) ? nil : c
+            return current.highlight == .uniform(c) ? nil : c
         }()
+        return applying(change, to: range, on: on, highlight: newHighlight)
+    }
+
+    /// Trạng thái mà các lệnh bật/tắt (B/I/U, tô nền) dựa vào để quyết định bật hay tắt.
+    private func toggleState(in range: NSRange?) -> MixedTextStyle {
+        let r = clamp(range)
+        return styles(in: range == nil && (string as NSString).length == 0 ? nil : r)
+    }
+
+    /// Áp một lệnh cho nhiều hộp cùng lúc (lasso chọn nhiều hộp chữ): bật/tắt quyết định MỘT lần cho cả nhóm —
+    /// mọi hộp đều đang bật → tắt hết, còn lại → bật hết; tô nền: mọi hộp đều tô đúng màu c → bỏ tô, còn lại → tô c.
+    /// (Quyết định riêng từng hộp thì hộp đang bật bị tắt, hộp đang tắt bị bật → các hộp đổi chỗ kiểu cho nhau.)
+    public static func applying(_ change: TextStyleChange, toAll boxes: [TextContent]) -> [TextContent] {
+        let states = boxes.map { $0.toggleState(in: nil) }
+        let on: Bool = {
+            switch change {
+            case .bold: return !states.allSatisfy(\.bold)
+            case .italic: return !states.allSatisfy(\.italic)
+            case .underline: return !states.allSatisfy(\.underline)
+            default: return true
+            }
+        }()
+        let highlight: RGBA? = {
+            guard case .highlight(let c) = change, let c else { return nil }
+            return states.allSatisfy { $0.highlight == .uniform(c) } ? nil : c
+        }()
+        return boxes.map { box in
+            if case .align = change { return box.applying(change, to: nil) }
+            return box.applying(change, to: nil, on: on, highlight: highlight)
+        }
+    }
+
+    /// Áp `change` với giá trị bật/tắt (`on`) và màu tô (`highlight`) đã quyết định sẵn.
+    private func applying(_ change: TextStyleChange, to range: NSRange?, on: Bool, highlight newHighlight: RGBA?) -> TextContent {
+        var out = self
+        let whole = range == nil
+        let r = clamp(range)
         func mutate(_ s: inout TextStyle) {
             switch change {
             case .fontSize(let v): s.fontSize = v

@@ -125,4 +125,67 @@ final class TextStyleRoutingTests: XCTestCase {
         ed.recolorSelection(RGBA(1, 0, 0))
         XCTAssertTrue(try XCTUnwrap(content(ed, pid)).effectiveRuns().allSatisfy { $0.style.color == RGBA(1, 0, 0) })
     }
+    // MARK: Nhiều hộp chọn cùng lúc: bật/tắt quyết định một lần cho cả nhóm
+
+    /// Hai hộp: A đã có kiểu (`prepare`), B chưa. Trả editor, trang và id theo thứ tự A, B.
+    private func twoBoxes(prepare: (TextContent) -> TextContent) throws -> (NotebookEditor, UUID, [UUID]) {
+        let (ed, pid, a) = try setup(text: "Hộp A")
+        let b = PageElement(frame: CGRect(x: 100, y: 300, width: 200, height: 60),
+                            content: .text(TextContent(string: "Hộp B", fontSize: 16, color: .ink)))
+        ed.mutatePage(pid) { p in
+            p.elements.append(b)
+            if case .text(let tc) = p.elements[0].content { p.elements[0].content = .text(prepare(tc)) }
+        }
+        ed.register(StyleHost(pid, accepts: false))
+        ed.select(on: pid, strokes: [], elements: [a.id, b.id])
+        return (ed, pid, [a.id, b.id])
+    }
+
+    private func styles(_ ed: NotebookEditor, _ pid: UUID, _ ids: [UUID]) -> [MixedTextStyle] {
+        ids.compactMap { id in
+            guard case .text(let tc) = ed.page(pid)?.elements.first(where: { $0.id == id })?.content else { return nil }
+            return tc.styles(in: nil)
+        }
+    }
+
+    func testHighlightOnSeveralBoxesTurnsAllOnThenAllOff() throws {
+        let y = RGBA(1, 0.95, 0.6)
+        let (ed, pid, ids) = try twoBoxes { $0.applying(.highlight(y), to: nil) }
+        XCTAssertEqual(ed.textStyle.current.highlight, .mixed)
+        ed.applyTextStyle(.highlight(y))
+        XCTAssertEqual(styles(ed, pid, ids).map(\.highlight), [.uniform(y), .uniform(y)], "không được đổi chỗ màu giữa các hộp")
+        XCTAssertEqual(ed.textStyle.current.highlight, .uniform(y))
+        ed.applyTextStyle(.highlight(y))
+        XCTAssertEqual(styles(ed, pid, ids).map(\.highlight), [.off, .off])
+        // Một hộp khác màu → bấm màu mới phủ cả hai.
+        let blue = RGBA(0.8, 0.9, 1)
+        ed.applyTextStyle(.highlight(y))
+        ed.applyTextStyle(.highlight(blue))
+        XCTAssertEqual(styles(ed, pid, ids).map(\.highlight), [.uniform(blue), .uniform(blue)])
+    }
+
+    func testBoldItalicUnderlineOnSeveralBoxesTurnAllOnThenAllOff() throws {
+        for (change, flag) in [(TextStyleChange.bold, \MixedTextStyle.bold), (.italic, \.italic), (.underline, \.underline)] {
+            let (ed, pid, ids) = try twoBoxes { $0.applying(change, to: nil) }
+            ed.applyTextStyle(change)
+            XCTAssertEqual(styles(ed, pid, ids).map { $0[keyPath: flag] }, [true, true], "\(change)")
+            ed.applyTextStyle(change)
+            XCTAssertEqual(styles(ed, pid, ids).map { $0[keyPath: flag] }, [false, false], "\(change)")
+        }
+    }
+    func testSelectionHasTextFollowsSelection() throws {
+        let (ed, pid, el) = try setup()
+        XCTAssertFalse(ed.selectionHasText)
+        ed.select(on: pid, strokes: [], elements: [el.id])
+        XCTAssertTrue(ed.selectionHasText)
+        ed.select(on: pid, strokes: [UUID()], elements: [])
+        XCTAssertFalse(ed.selectionHasText)
+        ed.select(on: pid, strokes: [], elements: [el.id])
+        ed.deleteSelection()
+        XCTAssertFalse(ed.selectionHasText)
+        ed.undo()
+        ed.select(on: pid, strokes: [], elements: [el.id])
+        ed.mutatePage(pid) { $0.elements.removeAll() }
+        XCTAssertFalse(ed.selectionHasText, "hộp chữ bị xoá (vd. hoàn tác) thì không còn chữ trong vùng chọn")
+    }
 }

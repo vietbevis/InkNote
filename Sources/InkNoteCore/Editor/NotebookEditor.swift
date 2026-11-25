@@ -65,6 +65,9 @@ public final class NotebookEditor: ObservableObject {
             refreshTextStyleState()
         }
     }
+    /// Vùng chọn có hộp chữ không (thanh tuỳ chọn của lasso) — tính lại khi vùng chọn hoặc trang của nó đổi,
+    /// không quét phần tử ở mỗi lần editor phát thay đổi.
+    @Published public private(set) var selectionHasText = false
     @Published public private(set) var canUndo = false
     @Published public private(set) var canRedo = false
     @Published public var errorMessage: String? = nil
@@ -222,6 +225,7 @@ public final class NotebookEditor: ObservableObject {
     /// `dirty`: vùng thay đổi (nil = cả trang; `.null` = không có gì cần vẽ lại).
     private func pageDidChange(_ id: UUID, dirty: CGRect? = nil) {
         revisions[id, default: 0] += 1
+        if selection?.pageID == id { refreshSelectionHasText() }
         revisionChanges.send(id)
         // Host luôn được báo khi nội dung đổi: `.null`/không rõ → cả nội dung trang (nil).
         let d = (dirty?.isNull ?? false) ? nil : dirty
@@ -491,6 +495,11 @@ public final class NotebookEditor: ObservableObject {
 
     // MARK: - Text style
 
+    private func refreshSelectionHasText() {
+        let has = !selectedTextElements().isEmpty
+        if selectionHasText != has { selectionHasText = has }
+    }
+
     public func selectedTextElements() -> [(pageID: UUID, element: PageElement)] {
         guard let sel = selection, let p = page(sel.pageID) else { return [] }
         return p.elements.compactMap { e in
@@ -506,9 +515,13 @@ public final class NotebookEditor: ObservableObject {
         if let pid = targets.first?.pageID {
             let ids = Set(targets.map(\.element.id))
             mutatePage(pid) { p in
-                for k in p.elements.indices where ids.contains(p.elements[k].id) {
-                    guard case .text(let tc) = p.elements[k].content else { continue }
-                    let n = tc.applying(change, to: nil)
+                let ks = p.elements.indices.filter { k in
+                    guard ids.contains(p.elements[k].id), case .text = p.elements[k].content else { return false }
+                    return true
+                }
+                let boxes: [TextContent] = ks.compactMap { if case .text(let tc) = p.elements[$0].content { return tc }; return nil }
+                // Bật/tắt quyết định một lần cho cả nhóm hộp (không đổi chỗ kiểu giữa các hộp).
+                for (k, n) in zip(ks, TextContent.applying(change, toAll: boxes)) {
                     p.elements[k].content = .text(n)
                     p.elements[k].frame = n.fittedFrame(p.elements[k].frame)
                 }
@@ -521,6 +534,7 @@ public final class NotebookEditor: ObservableObject {
 
     /// Cập nhật `textStyle` từ hộp đang chọn hoặc mặc định (khi đang soạn thì host tự đẩy trạng thái).
     public func refreshTextStyleState() {
+        refreshSelectionHasText()
         if textStyle.isEditing { return }
         let els = selectedTextElements().compactMap { e -> TextContent? in
             if case .text(let tc) = e.element.content { return tc }
