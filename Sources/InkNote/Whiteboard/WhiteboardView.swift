@@ -60,6 +60,9 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         seenRevision = editor.revision(of: pid)
         savedCamera = editor.boardCamera
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        // macOS 14: NSView mặc định KHÔNG cắt theo bounds — vùng vẽ lại lấn ra ngoài sẽ vẽ giấy đè lên
+        // thanh trên cùng (che nút "Thư viện"). Bảng không nằm trong scroll view nên phải tự cắt.
+        clipsToBounds = true
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
         interaction.onBeginTextEditing = { [weak self] el, p in self?.beginTextEditing(existing: el, at: p) }
@@ -303,8 +306,11 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
 
     // MARK: - Drawing
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let editor, let page, let ctx = NSGraphicsContext.current?.cgContext else { return }
+    override func draw(_ rawDirtyRect: NSRect) {
+        // AppKit có thể đưa dirtyRect lấn ra ngoài bounds (vd. cả cửa sổ, gồm 48 pt thanh trên cùng): luôn cắt.
+        let dirtyRect = rawDirtyRect.intersection(bounds)
+        guard !dirtyRect.isEmpty, let editor, let page, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.clip(to: dirtyRect)
         syncRevision(dirty: nil)   // đổi mà không qua setNeedsRedraw (hiếm): coi cả bảng là cũ
         let style: PaperStyle
         if case .paper(let s) = page.background { style = s } else { style = .blank }
@@ -548,18 +554,28 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         super.updateTrackingAreas()
         if let t = trackingArea { removeTrackingArea(t) }
         let t = NSTrackingArea(rect: .zero,
-                               options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                               options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
                                owner: self, userInfo: nil)
         addTrackingArea(t)
         trackingArea = t
     }
 
+    override func cursorUpdate(with event: NSEvent) {
+        applyCanvasCursor(currentCursor(), atWindowPoint: event.locationInWindow)
+    }
+
     override func mouseMoved(with event: NSEvent) {
         interaction.viewScale = camera.zoom
+        // Chuột ở trên thanh công cụ/viên thu phóng nổi: con trỏ mũi tên, không vẽ vòng tẩy/hover dưới chrome.
+        guard applyCanvasCursor(currentCursor(), atWindowPoint: event.locationInWindow) != .other else {
+            redraw(interaction.hover(at: nil, tool: activeTool))
+            return
+        }
         redraw(interaction.hover(at: camera.viewToWorld(viewPoint(event)), tool: activeTool))
     }
 
     override func mouseExited(with event: NSEvent) {
+        if panLast == nil { NSCursor.arrow.set() }
         redraw(interaction.hover(at: nil, tool: activeTool))
     }
 
@@ -572,15 +588,21 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         return NSCursor(image: img, hotSpot: NSPoint(x: 4, y: 4))
     }()
 
-    override func resetCursorRects() {
-        let c: NSCursor
+    private func currentCursor() -> NSCursor {
         switch activeTool {
-        case .pen, .highlighter, .lasso: c = .crosshair
-        case .eraser: c = Self.dotCursor
-        case .text: c = .iBeam
-        case .hand: c = .openHand
+        case .pen, .highlighter, .lasso: return .crosshair
+        case .eraser: return Self.dotCursor
+        case .text: return .iBeam
+        case .hand: return .openHand
         }
-        addCursorRect(bounds, cursor: c)
+    }
+
+    /// Không đăng ký cursor rect (xem CanvasCursor.swift). `invalidateCursorRects` (đổi công cụ, giữ Space,
+    /// đầu tẩy của bút) vẫn gọi tới đây → cập nhật con trỏ ngay theo vị trí chuột hiện tại.
+    override func resetCursorRects() {
+        guard panLast == nil, let p = currentMouseWindowPoint,
+              bounds.contains(convert(p, from: nil)) else { return }
+        applyCanvasCursor(currentCursor(), atWindowPoint: p)
     }
 
     override func tabletProximity(with event: NSEvent) {

@@ -42,6 +42,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         self.editor = editor
         self.interaction = CanvasInteraction(editor: editor, pageID: pageID)
         super.init(frame: .zero)
+        clipsToBounds = true   // macOS 14 không cắt mặc định; trang không được vẽ lấn sang trang/chrome bên cạnh
         interaction.onBeginTextEditing = { [weak self] el, p in self?.beginTextEditing(existing: el, at: p) }
         registerForDraggedTypes([.fileURL, .png, .tiff])
     }
@@ -337,14 +338,23 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         super.updateTrackingAreas()
         if let t = trackingArea { removeTrackingArea(t) }
         let t = NSTrackingArea(rect: .zero,
-                               options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                               options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
                                owner: self, userInfo: nil)
         addTrackingArea(t)
         trackingArea = t
     }
 
+    override func cursorUpdate(with event: NSEvent) {
+        applyCanvasCursor(currentCursor(), atWindowPoint: event.locationInWindow)
+    }
+
     override func mouseMoved(with event: NSEvent) {
         interaction.viewScale = magnification
+        // Chuột ở trên thanh công cụ/viên số trang nổi: con trỏ mũi tên, không vẽ hover dưới chrome.
+        guard applyCanvasCursor(currentCursor(), atWindowPoint: event.locationInWindow) != .other else {
+            redraw(interaction.hover(at: nil, tool: activeTool))
+            return
+        }
         redraw(interaction.hover(at: convert(event.locationInWindow, from: nil), tool: activeTool))
     }
 
@@ -370,8 +380,11 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         }
     }
 
+    /// Không đăng ký cursor rect (xem CanvasCursor.swift): chỉ cập nhật con trỏ ngay khi đổi công cụ/Space.
     override func resetCursorRects() {
-        addCursorRect(visibleRect, cursor: currentCursor())
+        guard panLast == nil, let p = currentMouseWindowPoint,
+              visibleRect.contains(convert(p, from: nil)) else { return }
+        applyCanvasCursor(currentCursor(), atWindowPoint: p)
     }
 
     func setNeedsRedraw(_ rect: CGRect?) {
