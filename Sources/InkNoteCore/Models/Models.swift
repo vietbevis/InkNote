@@ -142,11 +142,51 @@ public enum PageBackground: Codable, Hashable, Sendable {
 
 public struct TextContent: Codable, Hashable, Sendable {
     public var string: String
+    /// `fontSize`, `color`, `bold`, `italic`, `underline` = kiểu cơ sở (vẫn ghi ra để bản cũ đọc được).
     public var fontSize: CGFloat
     public var color: RGBA
     public var bold: Bool = false
-    public init(string: String, fontSize: CGFloat, color: RGBA, bold: Bool = false) {
+    public var italic: Bool = false
+    public var underline: Bool = false
+    /// Kiểu theo đoạn (độ dài UTF-16). nil = cả chuỗi một kiểu cơ sở.
+    public var runs: [TextRun]?
+    public var fill: RGBA?
+    public var align: TextAlign = .left
+
+    public init(string: String, fontSize: CGFloat, color: RGBA, bold: Bool = false,
+                italic: Bool = false, underline: Bool = false,
+                runs: [TextRun]? = nil, fill: RGBA? = nil, align: TextAlign = .left) {
         self.string = string; self.fontSize = fontSize; self.color = color; self.bold = bold
+        self.italic = italic; self.underline = underline
+        self.runs = runs; self.fill = fill; self.align = align
+    }
+
+    private enum CodingKeys: String, CodingKey { case string, fontSize, color, bold, italic, underline, runs, fill, align }
+
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        string = try c.decode(String.self, forKey: .string)
+        fontSize = try c.decode(CGFloat.self, forKey: .fontSize)
+        color = try c.decode(RGBA.self, forKey: .color)
+        bold = try c.decodeIfPresent(Bool.self, forKey: .bold) ?? false
+        italic = try c.decodeIfPresent(Bool.self, forKey: .italic) ?? false
+        underline = try c.decodeIfPresent(Bool.self, forKey: .underline) ?? false
+        runs = try c.decodeIfPresent([TextRun].self, forKey: .runs)
+        fill = try c.decodeIfPresent(RGBA.self, forKey: .fill)
+        align = try c.decodeIfPresent(TextAlign.self, forKey: .align) ?? .left
+    }
+
+    public func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encode(string, forKey: .string)
+        try c.encode(fontSize, forKey: .fontSize)
+        try c.encode(color, forKey: .color)
+        try c.encode(bold, forKey: .bold)
+        if italic { try c.encode(italic, forKey: .italic) }
+        if underline { try c.encode(underline, forKey: .underline) }
+        try c.encodeIfPresent(runs, forKey: .runs)
+        try c.encodeIfPresent(fill, forKey: .fill)
+        if align != .left { try c.encode(align, forKey: .align) }
     }
 }
 

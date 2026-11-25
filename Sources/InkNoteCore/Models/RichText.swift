@@ -1,0 +1,164 @@
+import Foundation
+
+public struct TextStyle: Codable, Hashable, Sendable {
+    public var fontSize: CGFloat
+    public var bold: Bool
+    public var italic: Bool
+    public var underline: Bool
+    public var color: RGBA
+    public init(fontSize: CGFloat, bold: Bool = false, italic: Bool = false, underline: Bool = false, color: RGBA) {
+        self.fontSize = fontSize; self.bold = bold; self.italic = italic; self.underline = underline; self.color = color
+    }
+}
+
+public struct TextRun: Codable, Hashable, Sendable {
+    public var length: Int
+    public var style: TextStyle
+    public init(length: Int, style: TextStyle) { self.length = length; self.style = style }
+}
+
+public enum TextAlign: String, Codable, Sendable, CaseIterable { case left, center, right }
+
+public enum TextStyleChange: Equatable, Sendable {
+    case fontSize(CGFloat), fontSizeStep(Int), bold, italic, underline, color(RGBA), fill(RGBA?), align(TextAlign)
+}
+
+public struct MixedTextStyle: Equatable, Sendable {
+    public var fontSize: CGFloat?
+    public var bold: Bool
+    public var italic: Bool
+    public var underline: Bool
+    public var color: RGBA?
+    public init(fontSize: CGFloat? = nil, bold: Bool = false, italic: Bool = false, underline: Bool = false, color: RGBA? = nil) {
+        self.fontSize = fontSize; self.bold = bold; self.italic = italic; self.underline = underline; self.color = color
+    }
+}
+
+extension TextContent {
+    public static let fontSizeSteps: [CGFloat] = [10, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64]
+
+    public var baseStyle: TextStyle {
+        get { TextStyle(fontSize: fontSize, bold: bold, italic: italic, underline: underline, color: color) }
+        set { fontSize = newValue.fontSize; bold = newValue.bold; italic = newValue.italic
+              underline = newValue.underline; color = newValue.color }
+    }
+
+    public func effectiveRuns() -> [TextRun] {
+        let n = (string as NSString).length
+        if n == 0 { return [] }
+        return runs ?? [TextRun(length: n, style: baseStyle)]
+    }
+
+    /// Đưa runs về bất biến: tổng độ dài == UTF-16 của chuỗi, không run rỗng, run liền nhau khác kiểu.
+    /// Một run duy nhất trùng kiểu cơ sở được thu về `nil` (dạng file cũ).
+    public func normalized() -> TextContent {
+        var out = self
+        let n = (string as NSString).length
+        var rs = effectiveRuns().filter { $0.length > 0 }
+        if n == 0 { out.runs = nil; return out }
+        var total = rs.reduce(0) { $0 + $1.length }
+        if rs.isEmpty { rs = [TextRun(length: n, style: baseStyle)]; total = n }
+        while total > n, let last = rs.last {
+            let cut = min(last.length, total - n)
+            rs[rs.count - 1].length -= cut; total -= cut
+            if rs[rs.count - 1].length == 0 { rs.removeLast() }
+        }
+        if total < n { rs[rs.count - 1].length += n - total }
+        var merged: [TextRun] = []
+        for r in rs {
+            if let l = merged.last, l.style == r.style { merged[merged.count - 1].length += r.length } else { merged.append(r) }
+        }
+        out.runs = (merged.count == 1 && merged[0].style == baseStyle) ? nil : merged
+        return out
+    }
+
+    private func clamp(_ r: NSRange?) -> NSRange {
+        let n = (string as NSString).length
+        guard let r, r.location != NSNotFound else { return NSRange(location: 0, length: n) }
+        let loc = min(max(r.location, 0), n)
+        return NSRange(location: loc, length: min(max(r.length, 0), n - loc))
+    }
+
+    public func styles(in range: NSRange?) -> MixedTextStyle {
+        let rs = effectiveRuns()
+        guard !rs.isEmpty else {
+            let b = baseStyle
+            return MixedTextStyle(fontSize: b.fontSize, bold: b.bold, italic: b.italic, underline: b.underline, color: b.color)
+        }
+        let r = clamp(range)
+        var picked: [TextStyle] = []
+        if r.length == 0 {   // con trỏ: lấy kiểu của ký tự đứng trước
+            let probe = max(r.location - 1, 0)
+            var pos = 0
+            for run in rs { if probe < pos + run.length { picked = [run.style]; break }; pos += run.length }
+        } else {
+            var pos = 0
+            for run in rs {
+                if pos < NSMaxRange(r) && pos + run.length > r.location { picked.append(run.style) }
+                pos += run.length
+            }
+        }
+        guard let f = picked.first else { return styles(in: NSRange(location: 0, length: 0)) }
+        return MixedTextStyle(
+            fontSize: picked.allSatisfy { $0.fontSize == f.fontSize } ? f.fontSize : nil,
+            bold: picked.allSatisfy(\.bold), italic: picked.allSatisfy(\.italic), underline: picked.allSatisfy(\.underline),
+            color: picked.allSatisfy { $0.color == f.color } ? f.color : nil)
+    }
+
+    private static func step(_ size: CGFloat, _ d: Int) -> CGFloat {
+        let s = fontSizeSteps
+        if d > 0 { return s.first(where: { $0 > size }) ?? size }
+        if d < 0 { return s.last(where: { $0 < size }) ?? size }
+        return size
+    }
+
+    public func applying(_ change: TextStyleChange, to range: NSRange?) -> TextContent {
+        var out = self
+        switch change {
+        case .fill(let c): out.fill = c; return out.normalized()
+        case .align(let a): out.align = a; return out.normalized()
+        default: break
+        }
+        let whole = range == nil
+        let r = clamp(range)
+        if !whole && r.length == 0 { return normalized() }
+        let on: Bool = {
+            switch change {
+            case .bold: return !styles(in: r).bold
+            case .italic: return !styles(in: r).italic
+            case .underline: return !styles(in: r).underline
+            default: return true
+            }
+        }()
+        func mutate(_ s: inout TextStyle) {
+            switch change {
+            case .fontSize(let v): s.fontSize = v
+            case .fontSizeStep(let d): s.fontSize = Self.step(s.fontSize, d)
+            case .bold: s.bold = on
+            case .italic: s.italic = on
+            case .underline: s.underline = on
+            case .color(let c): s.color = c
+            case .fill, .align: break
+            }
+        }
+        // tách run tại biên vùng chọn rồi áp kiểu
+        var result: [TextRun] = []
+        var pos = 0
+        for run in effectiveRuns() {
+            let a = pos, b = pos + run.length
+            pos = b
+            let lo = max(a, r.location), hi = min(b, NSMaxRange(r))
+            if lo >= hi { result.append(run); continue }
+            if lo > a { result.append(TextRun(length: lo - a, style: run.style)) }
+            var s = run.style; mutate(&s)
+            result.append(TextRun(length: hi - lo, style: s))
+            if hi < b { result.append(TextRun(length: b - hi, style: run.style)) }
+        }
+        out.runs = result
+        if whole {
+            var b = baseStyle; mutate(&b)
+            out.baseStyle = b
+        }
+        return out.normalized()
+    }
+}
