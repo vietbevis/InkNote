@@ -10,7 +10,17 @@ public struct PDFPageKey: Hashable, Sendable {
     }
 }
 
-public enum RenderPriority: Sendable { case visible, prefetch, thumbnail }
+/// Thứ tự ưu tiên: trang đang thấy > đọc trước khi cuộn > thumbnail thanh bên.
+public enum RenderPriority: Sendable {
+    case visible, prefetch, thumbnail
+    var rank: Int {
+        switch self {
+        case .visible: return 0
+        case .prefetch: return 1
+        case .thumbnail: return 2
+        }
+    }
+}
 
 /// Thẻ huỷ của MỘT yêu cầu. `cancel(token)` chỉ bỏ waiter này.
 public struct RenderToken: Hashable, Sendable {
@@ -19,81 +29,187 @@ public struct RenderToken: Hashable, Sendable {
     fileprivate let bucket: CGFloat
 }
 
-/// Rasteriser PDF bất đồng bộ: bucket theo luỹ thừa 2 của mật độ điểm ảnh, cache theo dung lượng,
-/// gộp các yêu cầu trùng, ảnh xem trước nhỏ (bucket 0.25) luôn sẵn để làm placeholder.
-/// Luồng chính KHÔNG được gọi `AssetStore.withPDF`; chỉ các queue render ở đây gọi.
+/// Trang nào cần đọc trước (render sẵn) khi cuộn: các trang trong cửa sổ ±1 khung nhìn mà chưa thấy,
+/// ưu tiên phía đang cuộn tới, gần trước xa sau. Hàm thuần để test được.
+public enum RenderScheduler {
+    /// - Parameters:
+    ///   - visible: các trang đang giao với khung nhìn (có thể rỗng khi khung nhìn nằm giữa hai trang).
+    ///   - window: các trang trong vùng mở rộng (thường là khung nhìn ± một khung nhìn).
+    ///   - direction: > 0 đang cuộn xuống, < 0 đang cuộn lên, 0 đứng yên (xen kẽ hai phía theo khoảng cách).
+    ///   - limit: số trang tối đa trả về.
+    public static func pagesToPrefetch(visible: Range<Int>, window: Range<Int>, direction: Int, limit: Int) -> [Int] {
+        guard limit > 0 else { return [] }
+        let ahead = Array(max(visible.upperBound, window.lowerBound)..<max(window.upperBound, visible.upperBound))
+        let behind = Array((window.lowerBound..<max(min(visible.lowerBound, window.upperBound), window.lowerBound)).reversed())
+        var out: [Int] = []
+        out.reserveCapacity(min(limit, ahead.count + behind.count))
+        if direction > 0 {
+            out = ahead + behind
+        } else if direction < 0 {
+            out = behind + ahead
+        } else {
+            for i in 0..<max(ahead.count, behind.count) {
+                if i < ahead.count { out.append(ahead[i]) }
+                if i < behind.count { out.append(behind[i]) }
+            }
+        }
+        return Array(out.prefix(limit))
+    }
+}
+
+/// Rasteriser PDF bất đồng bộ: bucket mật độ điểm ảnh (bước ≤ 1/3), cache LRU theo dung lượng,
+/// gộp các yêu cầu trùng, ảnh xem trước nhỏ (bucket 0.25) để làm placeholder.
+/// Lập lịch riêng (không dùng OperationQueue): yêu cầu `.visible` luôn chạy trước, và luôn chừa một luồng
+/// cho chúng — prefetch/thumbnail chỉ dùng tối đa `concurrency − 1` luồng nên không bao giờ chặn trang đang thấy.
+/// Mỗi luồng render mượn một `CGPDFDocument` riêng từ `AssetStore` nên các trang của CÙNG một tài liệu render song song.
+/// Luồng chính KHÔNG được gọi `AssetStore.withPDF`; chỉ các luồng render ở đây gọi.
 public final class PDFRenderService: @unchecked Sendable {
     public static let shared = PDFRenderService()
-    static let buckets: [CGFloat] = [0.25, 0.5, 1, 2, 4, 8]
+    static let buckets: [CGFloat] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4, 5, 6, 8]
+    public static let previewBucket: CGFloat = 0.25
+    /// Giới hạn điểm ảnh của một bitmap trang (lúc đứng yên).
+    public static let maxPixels = 16_000_000
+    /// Giới hạn khi đang cuộn: đủ cho A4/Letter vừa chiều rộng trên màn retina (bucket 4), nhỏ hơn khi phóng lớn;
+    /// dừng cuộn thì trang thấy được nâng lên bucket thật.
+    public static let scrollingMaxPixels = 8_500_000
 
-    private final class KeyBox: NSObject {
-        let key: PDFPageKey; let bucket: CGFloat
-        init(_ k: PDFPageKey, _ b: CGFloat) { key = k; bucket = b }
-        override var hash: Int { var h = Hasher(); h.combine(key); h.combine(bucket); return h.finalize() }
-        override func isEqual(_ o: Any?) -> Bool { (o as? KeyBox).map { $0.key == key && $0.bucket == bucket } ?? false }
-    }
-    private final class ImageBox { let image: CGImage; init(_ i: CGImage) { image = i } }
     fileprivate struct Flight: Hashable { let key: PDFPageKey; let bucket: CGFloat }
     fileprivate struct Waiter { let id: Int; let completion: @MainActor (CGImage?, CGFloat) -> Void }
+    private struct Job {
+        var waiters: [Waiter]
+        var priority: RenderPriority
+        var started = false
+        /// Đang chiếm một luồng "ưu tiên thấp" (bắt đầu khi còn là prefetch/thumbnail).
+        var low = false
+        let pageSize: CGSize
+        let assets: AssetStore
+        let enqueued: Double
+    }
 
-    private let cache = NSCache<KeyBox, ImageBox>()
-    private let previews = NSCache<KeyBox, ImageBox>()
-    let queue: OperationQueue
-    private let maxPixels: Int
+    private let cache: PageImageCache
+    private let previews: PageImageCache
+    private let pixelLimit: Int
+    private let concurrency: Int
     private let lock = NSLock()
-    private var flights: [Flight: (op: Operation, waiters: [Waiter])] = [:]
+    private var jobs: [Flight: Job] = [:]
+    /// Hàng đợi FIFO theo mức ưu tiên (chỉ số = `rank`).
+    private var pending: [[Flight]] = [[], [], []]
+    private var running = 0
+    private var runningLow = 0
     private var rendered = 0
     private var nextWaiter = 0
     /// Waiter của yêu cầu trúng cache (giao ở lượt main kế tiếp, vẫn huỷ được).
     private var hitWaiters: [Int: Waiter] = [:]
+    private let active = DispatchGroup()
+    private var pressure: DispatchSourceMemoryPressure?
+    private var suspended = false
 
-    public init(cacheBytes: Int = 384 << 20, maxPixels: Int = 16_000_000, concurrency: Int = 3) {
-        self.maxPixels = maxPixels
-        cache.totalCostLimit = cacheBytes
-        previews.totalCostLimit = 48 << 20
-        queue = OperationQueue()
-        queue.name = "inknote.pdf-render"
-        queue.maxConcurrentOperationCount = concurrency
+    /// Mặc định: cache tỉ lệ với RAM (256–640 MB), tối đa 4 luồng render.
+    public init(cacheBytes: Int = PDFRenderService.defaultCacheBytes, maxPixels: Int = PDFRenderService.maxPixels,
+                concurrency: Int = PDFRenderService.defaultConcurrency) {
+        pixelLimit = maxPixels
+        self.concurrency = max(1, concurrency)
+        cache = PageImageCache(costLimit: cacheBytes)
+        previews = PageImageCache(costLimit: 48 << 20)
+        let src = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
+        src.setEventHandler { [weak self, weak src] in
+            guard let self, let src else { return }
+            if src.data.contains(.critical) {
+                self.cache.trim(toCost: 0)
+                self.previews.trim(toCost: self.previews.costLimit / 2)
+            } else {
+                self.cache.trim(toCost: self.cache.costLimit / 2)
+            }
+        }
+        src.activate()
+        pressure = src
     }
+
+    deinit { pressure?.cancel() }
+
+    public static var defaultCacheBytes: Int {
+        let ram = Int(min(ProcessInfo.processInfo.physicalMemory, UInt64(Int.max)))
+        return min(max(ram / 32, 256 << 20), 640 << 20)
+    }
+
+    public static var defaultConcurrency: Int { min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2)) }
 
     /// Số lần thực sự render (dùng cho test).
     public var renderCount: Int { lock.lock(); defer { lock.unlock() }; return rendered }
 
-    public static func bucket(forDensity d: CGFloat, pageSize: CGSize, maxPixels: Int) -> CGFloat {
-        var idx = buckets.firstIndex(where: { $0 >= d }) ?? buckets.count - 1
-        let area = max(pageSize.width * pageSize.height, 1)
-        while idx > 0 && area * buckets[idx] * buckets[idx] > CGFloat(maxPixels) { idx -= 1 }
-        return buckets[idx]
+    /// Test: tạm không khởi chạy việc mới (việc đang chạy vẫn chạy tiếp).
+    var isSuspended: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return suspended }
+        set { lock.lock(); suspended = newValue; lock.unlock(); pump() }
     }
 
+    /// Test: chờ tới khi không còn việc đang chờ hay đang chạy.
+    func waitUntilIdle() {
+        while true {
+            active.wait()
+            lock.lock(); let busy = running > 0 || pending.contains { !$0.isEmpty }; lock.unlock()
+            if !busy { return }
+            Thread.sleep(forTimeInterval: 0.001)
+        }
+    }
+
+    // MARK: Bucket
+
+    /// Bucket nhỏ nhất ≥ `d`. Nếu nó vượt `maxPixels` thì dùng đúng mật độ trần của khổ trang này
+    /// (√(maxPixels / diện tích), làm tròn xuống 0.01) — nét nhất có thể, thay vì tụt hẳn xuống bucket dưới.
+    public static func bucket(forDensity d: CGFloat, pageSize: CGSize, maxPixels: Int) -> CGFloat {
+        let b = buckets.first(where: { $0 >= d - 1e-6 }) ?? buckets[buckets.count - 1]
+        let area = max(pageSize.width * pageSize.height, 1)
+        guard area * b * b > CGFloat(maxPixels) else { return b }
+        return max((sqrt(CGFloat(maxPixels) / area) * 100).rounded(.down) / 100, 0.01)
+    }
+
+    /// Bucket nên xin cho mật độ `needed` (= độ phóng × backing scale). Khi đang cuộn, giới hạn số điểm ảnh.
+    public static func targetBucket(needed: CGFloat, pageSize: CGSize, scrolling: Bool) -> CGFloat {
+        bucket(forDensity: needed, pageSize: pageSize, maxPixels: scrolling ? min(scrollingMaxPixels, maxPixels) : maxPixels)
+    }
+
+    /// Có cần render bitmap khác thay cho bitmap đang có (`displayed`, nil = chưa có gì) không.
+    /// Thiếu nét so với min(mật độ cần, bucket đích) → cần; dư quá 2× mật độ cần (sau khi thu nhỏ) → cần bản nhỏ hơn.
+    public static func needsRender(displayed: CGFloat?, needed: CGFloat, target: CGFloat) -> Bool {
+        guard let d = displayed, d > previewBucket else { return true }
+        if d + 1e-3 < min(needed, target) { return true }
+        return needed < d * 0.5
+    }
+
+    /// Ngưỡng cũ (trễ 25%) — chỉ còn cho canvas cũ, bỏ ở bước sau.
     public static func shouldRerender(displayed: CGFloat, needed: CGFloat) -> Bool {
         needed > displayed * 1.25 || needed < displayed * 0.5
     }
 
-    /// Cache: bucket đúng → cao hơn gần nhất → thấp hơn gần nhất (cao nhất có sẵn) → xem trước. Không bao giờ render.
-    /// Không truyền `density` → trả bản chi tiết nhất đang có.
+    // MARK: Cache
+
+    /// Cache: bucket nhỏ nhất ≥ `density` → bucket lớn nhất có sẵn → xem trước. Không bao giờ render.
+    /// Không truyền `density` → trả bản chi tiết nhất đang có. Không cấp phát; đánh dấu "vừa dùng" cho LRU.
     public func bestAvailable(_ key: PDFPageKey, density: CGFloat? = nil) -> (image: CGImage, scale: CGFloat)? {
-        let full = Self.buckets.filter { $0 > 0.25 }
-        let target = density.flatMap { d in full.first(where: { $0 >= d }) } ?? full.last!
-        let higher = full.filter { $0 >= target }
-        let lower = full.filter { $0 < target }.reversed()
-        for b in (density == nil ? full.reversed() : higher + lower) {
-            if let i = cache.object(forKey: KeyBox(key, b)) { return (i.image, b) }
-        }
-        if let i = previews.object(forKey: KeyBox(key, 0.25)) { return (i.image, 0.25) }
+        if let hit = cache.best(key, density: density) { return hit }
+        if let i = previews.image(key, bucket: Self.previewBucket) { return (i, Self.previewBucket) }
         return nil
     }
 
     /// Ảnh đã cache cho đúng bucket cần (không render).
     func cached(_ key: PDFPageKey, bucket: CGFloat) -> CGImage? {
-        (bucket <= 0.25 ? previews : cache).object(forKey: KeyBox(key, bucket))?.image
+        (bucket <= Self.previewBucket ? previews : cache).image(key, bucket: bucket)
     }
+
+    /// Đang có yêu cầu render (đang chờ hoặc đang chạy) cho đúng bucket này.
+    public func isRendering(_ key: PDFPageKey, bucket: CGFloat) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return jobs[Flight(key: key, bucket: bucket)] != nil
+    }
+
+    // MARK: Request
 
     /// Mỗi `completion` chạy đúng một lần trên main: ảnh khi thành công, `nil` khi huỷ hoặc render thất bại.
     @discardableResult
     public func request(_ key: PDFPageKey, pageSize: CGSize, assets: AssetStore, density: CGFloat,
                         priority: RenderPriority, completion: @escaping @MainActor (CGImage?, CGFloat) -> Void) -> RenderToken {
-        let bucket = Self.bucket(forDensity: density, pageSize: pageSize, maxPixels: maxPixels)
+        let bucket = Self.bucket(forDensity: density, pageSize: pageSize, maxPixels: pixelLimit)
         let flight = Flight(key: key, bucket: bucket)
         let hit = cached(key, bucket: bucket)
         lock.lock()
@@ -110,63 +226,97 @@ public final class PDFRenderService: @unchecked Sendable {
             }
             return token
         }
-        if var f = flights[flight] {
-            f.waiters.append(waiter)
-            if priority == .visible { f.op.queuePriority = .high }
-            flights[flight] = f
+        if var job = jobs[flight] {
+            job.waiters.append(waiter)
+            if !job.started && priority.rank < job.priority.rank {
+                // Nâng hạng: chuyển sang hàng đợi ưu tiên cao hơn (cuối hàng).
+                pending[job.priority.rank].removeAll { $0 == flight }
+                pending[priority.rank].append(flight)
+                job.priority = priority
+            } else if priority.rank < job.priority.rank {
+                job.priority = priority
+            }
+            jobs[flight] = job
             lock.unlock()
+            pump()
             return token
         }
-        let op = BlockOperation()
         #if DEBUG || INKNOTE_PROBE
         let enq = RenderProbe.now()
+        #else
+        let enq = 0.0
         #endif
-        op.addExecutionBlock { [weak self, unowned op] in
-            guard let self, !op.isCancelled else { return }
-            #if DEBUG || INKNOTE_PROBE
-            let t0 = RenderProbe.now()
-            #endif
-            self.run(flight, pageSize: pageSize, assets: assets, op: op)
-            #if DEBUG || INKNOTE_PROBE
-            RenderProbe.record(priority: priority, bucket: bucket, enqueued: enq, started: t0, finished: RenderProbe.now(),
-                               pixels: Int(pageSize.width * bucket * pageSize.height * bucket))
-            #endif
-        }
-        switch priority {
-        case .visible: op.queuePriority = .high; op.qualityOfService = .userInitiated
-        case .prefetch: op.queuePriority = .normal; op.qualityOfService = .utility
-        case .thumbnail: op.queuePriority = .low; op.qualityOfService = .utility
-        }
-        flights[flight] = (op, [waiter])
+        jobs[flight] = Job(waiters: [waiter], priority: priority, pageSize: pageSize, assets: assets, enqueued: enq)
+        pending[priority.rank].append(flight)
         lock.unlock()
-        queue.addOperation(op)
+        pump()
         return token
     }
 
-    private func run(_ flight: Flight, pageSize: CGSize, assets: AssetStore, op: Operation) {
-        let image = assets.withPDF(flight.key.asset) { doc -> CGImage? in
+    /// Khởi chạy việc đang chờ khi còn luồng: `.visible` trước; việc ưu tiên thấp chừa lại một luồng.
+    private func pump() {
+        var start: [(Flight, Job)] = []
+        lock.lock()
+        while !suspended && running < concurrency {
+            var pick: Flight?
+            if !pending[0].isEmpty {
+                pick = pending[0].removeFirst()
+            } else if runningLow < max(1, concurrency - 1) {
+                if !pending[1].isEmpty { pick = pending[1].removeFirst() }
+                else if !pending[2].isEmpty { pick = pending[2].removeFirst() }
+            }
+            guard let flight = pick else { break }
+            guard var job = jobs[flight], !job.started else { continue }
+            job.started = true
+            job.low = job.priority != .visible
+            jobs[flight] = job
+            running += 1
+            if job.low { runningLow += 1 }
+            start.append((flight, job))
+        }
+        lock.unlock()
+        for (flight, job) in start {
+            active.enter()
+            let qos: DispatchQoS.QoSClass = job.priority == .thumbnail ? .utility : .userInitiated
+            DispatchQueue.global(qos: qos).async { [self] in
+                execute(flight, job)
+                active.leave()
+            }
+        }
+    }
+
+    private func execute(_ flight: Flight, _ job: Job) {
+        #if DEBUG || INKNOTE_PROBE
+        let t0 = RenderProbe.now()
+        #endif
+        let image = job.assets.withPDF(flight.key.asset) { doc -> CGImage? in
             guard let page = doc.page(at: flight.key.index + 1) else { return nil }
-            return PDFUtil.bitmap(page, size: pageSize, scale: flight.bucket)
+            return PDFUtil.bitmap(page, size: job.pageSize, scale: flight.bucket)
         } ?? nil
+        // Vào cache TRƯỚC khi gỡ job: yêu cầu mới tới giữa chừng hoặc gộp vào job, hoặc trúng cache.
+        if let image {
+            (flight.bucket <= Self.previewBucket ? previews : cache).insert(image, for: flight.key, bucket: flight.bucket)
+        }
         lock.lock()
         if image != nil { rendered += 1 }
-        // Chỉ nhận các waiter còn lại của đúng flight này (waiter đã huỷ đã được báo nil ở `cancel`).
-        var waiters: [Waiter] = []
-        if flights[flight]?.op === op { waiters = flights[flight]!.waiters; flights[flight] = nil }
+        let finished = jobs.removeValue(forKey: flight)
+        let waiters = finished?.waiters ?? []
+        running -= 1
+        if job.low { runningLow -= 1 }
         lock.unlock()
-        if let image {
-            let box = ImageBox(image)
-            let cost = image.bytesPerRow * image.height
-            if flight.bucket <= 0.25 { previews.setObject(box, forKey: KeyBox(flight.key, 0.25), cost: cost) }
-            else { cache.setObject(box, forKey: KeyBox(flight.key, flight.bucket), cost: cost) }
-        }
+        #if DEBUG || INKNOTE_PROBE
+        RenderProbe.record(priority: finished?.priority ?? job.priority, bucket: flight.bucket, enqueued: job.enqueued, started: t0,
+                           finished: RenderProbe.now(), pixels: image.map { $0.width * $0.height } ?? 0)
+        #endif
+        pump()
         guard !waiters.isEmpty else { return }
         DispatchQueue.main.async {
             MainActor.assumeIsolated { for w in waiters { w.completion(image, flight.bucket) } }
         }
     }
 
-    /// Huỷ đúng yêu cầu của `token`: waiter nhận nil; chỉ khi không còn waiter nào thì mới huỷ thao tác render.
+    /// Huỷ đúng yêu cầu của `token`: waiter nhận nil. Khi không còn waiter: việc chưa chạy bị bỏ;
+    /// việc đang chạy vẫn chạy xong và vào cache (có ích khi cuộn ngược lại).
     public func cancel(_ token: RenderToken) {
         lock.lock()
         var dropped: Waiter?
@@ -174,15 +324,92 @@ public final class PDFRenderService: @unchecked Sendable {
             dropped = w
         } else if let key = token.key {
             let flight = Flight(key: key, bucket: token.bucket)
-            if var f = flights[flight], let i = f.waiters.firstIndex(where: { $0.id == token.id }) {
-                dropped = f.waiters.remove(at: i)
-                if f.waiters.isEmpty { f.op.cancel(); flights[flight] = nil } else { flights[flight] = f }
+            if var job = jobs[flight], let i = job.waiters.firstIndex(where: { $0.id == token.id }) {
+                dropped = job.waiters.remove(at: i)
+                if job.waiters.isEmpty && !job.started {
+                    pending[job.priority.rank].removeAll { $0 == flight }
+                    jobs[flight] = nil
+                } else {
+                    jobs[flight] = job
+                }
             }
         }
         lock.unlock()
         if let dropped {
             let bucket = token.bucket
             DispatchQueue.main.async { MainActor.assumeIsolated { dropped.completion(nil, bucket) } }
+        }
+    }
+}
+
+/// Cache bitmap trang theo dung lượng, bỏ mục ít dùng gần đây nhất trước (NSCache bỏ tuỳ ý, kể cả trang vừa xem).
+/// An toàn đa luồng. Mỗi trang giữ vài bucket; tra cứu một lần băm, không cấp phát.
+final class PageImageCache: @unchecked Sendable {
+    private struct Entry { let bucket: CGFloat; let image: CGImage; let cost: Int; var stamp: UInt64 }
+    let costLimit: Int
+    private let lock = NSLock()
+    private var entries: [PDFPageKey: [Entry]] = [:]
+    private var clock: UInt64 = 0
+    private var total = 0
+
+    init(costLimit: Int) { self.costLimit = costLimit }
+
+    var totalCost: Int { lock.lock(); defer { lock.unlock() }; return total }
+
+    func image(_ key: PDFPageKey, bucket: CGFloat) -> CGImage? {
+        lock.lock(); defer { lock.unlock() }
+        guard var list = entries[key], let i = list.firstIndex(where: { $0.bucket == bucket }) else { return nil }
+        clock += 1
+        list[i].stamp = clock
+        entries[key] = list
+        return list[i].image
+    }
+
+    /// Bucket nhỏ nhất ≥ `density`, không có thì lớn nhất; `density == nil` → lớn nhất.
+    func best(_ key: PDFPageKey, density: CGFloat?) -> (image: CGImage, scale: CGFloat)? {
+        lock.lock(); defer { lock.unlock() }
+        guard var list = entries[key], !list.isEmpty else { return nil }
+        var pick = -1, largest = 0
+        for (i, e) in list.enumerated() {
+            if e.bucket > list[largest].bucket { largest = i }
+            if let d = density, e.bucket >= d - 1e-6, pick < 0 || e.bucket < list[pick].bucket { pick = i }
+        }
+        if pick < 0 { pick = largest }
+        clock += 1
+        list[pick].stamp = clock
+        entries[key] = list
+        return (list[pick].image, list[pick].bucket)
+    }
+
+    func insert(_ image: CGImage, for key: PDFPageKey, bucket: CGFloat) {
+        let cost = image.bytesPerRow * image.height
+        guard cost <= costLimit else { return }
+        lock.lock(); defer { lock.unlock() }
+        clock += 1
+        var list = entries[key] ?? []
+        if let i = list.firstIndex(where: { $0.bucket == bucket }) { total -= list[i].cost; list.remove(at: i) }
+        list.append(Entry(bucket: bucket, image: image, cost: cost, stamp: clock))
+        entries[key] = list
+        total += cost
+        evict(downTo: costLimit)
+    }
+
+    func trim(toCost limit: Int) {
+        lock.lock(); defer { lock.unlock() }
+        evict(downTo: max(0, limit))
+    }
+
+    /// Gọi khi đang giữ khoá. O(số mục) mỗi lần bỏ — vài trăm mục là cùng.
+    private func evict(downTo limit: Int) {
+        while total > limit {
+            var oldKey: PDFPageKey?, oldIndex = 0, oldStamp = UInt64.max
+            for (k, list) in entries {
+                for (i, e) in list.enumerated() where e.stamp < oldStamp { oldStamp = e.stamp; oldKey = k; oldIndex = i }
+            }
+            guard let k = oldKey, var list = entries[k] else { return }
+            total -= list[oldIndex].cost
+            list.remove(at: oldIndex)
+            entries[k] = list.isEmpty ? nil : list
         }
     }
 }

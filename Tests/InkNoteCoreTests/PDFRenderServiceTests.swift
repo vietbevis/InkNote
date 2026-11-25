@@ -17,9 +17,11 @@ final class PDFRenderServiceTests: XCTestCase {
         }
     }
 
-    func testBucketChoosesSmallestPowerOfTwoAboveDensity() {
-        XCTAssertEqual(PDFRenderService.bucket(forDensity: 1.3, pageSize: CGSize(width: 595, height: 842), maxPixels: 16_000_000), 2)
-        XCTAssertEqual(PDFRenderService.bucket(forDensity: 20, pageSize: CGSize(width: 595, height: 842), maxPixels: 16_000_000), 4)
+    func testBucketChoosesSmallestBucketAboveDensity() {
+        XCTAssertEqual(PDFRenderService.bucket(forDensity: 1.3, pageSize: CGSize(width: 595, height: 842), maxPixels: 16_000_000), 1.5)
+        XCTAssertEqual(PDFRenderService.bucket(forDensity: 2, pageSize: CGSize(width: 595, height: 842), maxPixels: 16_000_000), 2)
+        // 8 → 32 M điểm ảnh > 16 M: dùng mật độ trần của A4 (√(16 M / 595·842) ≈ 5.65).
+        XCTAssertEqual(PDFRenderService.bucket(forDensity: 20, pageSize: CGSize(width: 595, height: 842), maxPixels: 16_000_000), 5.65)
     }
 
     func testRenderProducesExpectedPixelSizeAndCaches() async throws {
@@ -54,12 +56,6 @@ final class PDFRenderServiceTests: XCTestCase {
         XCTAssertEqual(svc.renderCount, 1)
     }
 
-    func testShouldRerenderHysteresis() {
-        XCTAssertFalse(PDFRenderService.shouldRerender(displayed: 2, needed: 2.4))
-        XCTAssertTrue(PDFRenderService.shouldRerender(displayed: 2, needed: 2.6))
-        XCTAssertTrue(PDFRenderService.shouldRerender(displayed: 2, needed: 0.9))
-        XCTAssertFalse(PDFRenderService.shouldRerender(displayed: 2, needed: 1.1))
-    }
 }
 
 final class PDFRenderServiceLookupTests: XCTestCase {
@@ -85,12 +81,12 @@ final class PDFRenderServiceLookupTests: XCTestCase {
 final class PDFRenderCancellationTests: XCTestCase {
     private let size = CGSize(width: 595, height: 842)
 
-    /// Chặn queue render (1 luồng) để huỷ diễn ra trước khi chạy — kết quả xác định.
-    private func blocked() -> (PDFRenderService, DispatchSemaphore) {
+    /// Tạm dừng bộ lập lịch (1 luồng) để huỷ diễn ra trước khi chạy — kết quả xác định. `signal()` cho chạy tiếp.
+    private struct Gate { let svc: PDFRenderService; func signal() { svc.isSuspended = false } }
+    private func blocked() -> (PDFRenderService, Gate) {
         let svc = PDFRenderService(concurrency: 1)
-        let gate = DispatchSemaphore(value: 0)
-        svc.queue.addOperation { gate.wait() }
-        return (svc, gate)
+        svc.isSuspended = true
+        return (svc, Gate(svc: svc))
     }
 
     private func pdfAssets() throws -> (AssetStore, PDFPageKey) {
@@ -130,7 +126,7 @@ final class PDFRenderCancellationTests: XCTestCase {
         }
         XCTAssertNil(nilResult!)
         gate.signal()
-        svc.queue.waitUntilAllOperationsAreFinished()
+        svc.waitUntilIdle()
         XCTAssertEqual(svc.renderCount, 0, "op đã bị huỷ, không render")
         // flight được dọn: yêu cầu mới vẫn render được
         let img: CGImage? = await withCheckedContinuation { c in
@@ -147,7 +143,7 @@ final class PDFRenderCancellationTests: XCTestCase {
         svc.cancel(tok)
         svc.cancel(tok)
         gate.signal()
-        svc.queue.waitUntilAllOperationsAreFinished()
+        svc.waitUntilIdle()
         try await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertEqual(counter.value, 1)
     }
