@@ -221,6 +221,83 @@ final class BoardTileStoreTests: XCTestCase {
         XCTAssertLessThanOrEqual(store.renderCount, 2)
     }
 
+    func testRequestKeepsQueuedJobsInKeepSetInsteadOfCancelling() async {
+        let store = BoardTileStore(concurrency: 1)
+        let gate = DispatchSemaphore(value: 0)
+        let started = DispatchSemaphore(value: 0)
+        store.beforeRender = { k in if k.tx == 0 { started.signal(); gate.wait() } }
+        let snap = snapshot(board([]))
+        let a = TileKey(level: 0, tx: 0, ty: 0), b = TileKey(level: 0, tx: 1, ty: 0)
+        let c = TileKey(level: 0, tx: 2, ty: 0), d = TileKey(level: 0, tx: 3, ty: 0)
+        store.request([a, b, c], snapshot: snap) { _ in }
+        started.wait()
+        // b vẫn trong vùng giữ (pan liên tục, vừa ra khỏi tập xin): hạ mức, không huỷ. c ra ngoài: huỷ.
+        store.request([TileRequest(d, .visible)], keep: [b, d], snapshot: snap) { _ in }
+        gate.signal()
+        for _ in 0..<100 where store.pendingCount > 0 { try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertNotNil(store.tile(b), "job trong vùng giữ vẫn chạy (mức thấp nhất)")
+        XCTAssertNil(store.tile(c))
+        XCTAssertNotNil(store.tile(d))
+    }
+
+    func testHigherPriorityRunsFirst() async {
+        let store = BoardTileStore(concurrency: 1)
+        let gate = DispatchSemaphore(value: 0)
+        let started = DispatchSemaphore(value: 0)
+        let order = Locked<[TileKey]>([])
+        store.beforeRender = { k in
+            order.mutate { $0.append(k) }
+            if k == TileKey(level: 0, tx: 0, ty: 0) { started.signal(); gate.wait() }
+        }
+        let snap = snapshot(board([]))
+        let a = TileKey(level: 0, tx: 0, ty: 0), m = TileKey(level: 0, tx: 1, ty: 0)
+        let bd = TileKey(level: -2, tx: 0, ty: 0), v = TileKey(level: 0, tx: 2, ty: 0)
+        store.request([a], snapshot: snap) { _ in }
+        started.wait()
+        // Lề xin trước trong danh sách, nhưng ô đang thấy và nền thô gấp hơn → chạy trước.
+        store.request([TileRequest(a, .visible), TileRequest(m, .margin), TileRequest(bd, .backdrop), TileRequest(v, .visible)],
+                      snapshot: snap) { _ in }
+        gate.signal()
+        for _ in 0..<100 where store.pendingCount > 0 { try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(order.value, [a, v, bd, m])
+    }
+
+    func testRequestTouchesFreshTilesSoLRUKeepsWantedOnes() async {
+        let store = BoardTileStore(cacheBytes: BoardTileStore.tileBytes * 3, concurrency: 1)
+        let snap = snapshot(board([]))
+        let keys = (0..<4).map { TileKey(level: 0, tx: $0, ty: 0) }
+        await render(store, Array(keys.prefix(3)), snap)
+        // keys[0] còn mới và vẫn được xin (vd. nền thô) → được đánh dấu vừa dùng.
+        store.request([TileRequest(keys[0], .backdrop)], snapshot: snap) { _ in XCTFail("tile mới không render lại") }
+        await render(store, [keys[3]], snap)
+        XCTAssertNotNil(store.tile(keys[0]))
+        XCTAssertNil(store.tile(keys[1]), "LRU bỏ tile không còn được xin")
+        XCTAssertLessThanOrEqual(store.cachedBytes, BoardTileStore.tileBytes * 3)
+    }
+
+    func testRetainOnlyKeepsExplicitBackdropAndDropsOtherBackdropTiles() async {
+        let store = BoardTileStore()
+        let snap = snapshot(board([]))
+        let fine = TileKey(level: 0, tx: 0, ty: 0)
+        let b0 = TileKey(level: -2, tx: 0, ty: 0), b1 = TileKey(level: -2, tx: -1, ty: 0)
+        let old = TileKey(level: -1, tx: 0, ty: 0)   // cấp cũ giao khung nhìn: ảnh thay thế
+        await render(store, [fine, b0, b1, old], snap)
+        store.retainOnly([fine, b0], keepingOtherLevelsIntersecting: CGRect(x: -10, y: 0, width: 300, height: 300))
+        XCTAssertNotNil(store.tile(fine))
+        XCTAssertNotNil(store.tile(b0))
+        XCTAssertNil(store.tile(b1), "cấp nền thô chỉ giữ đúng các khoá được liệt kê")
+        XCTAssertNotNil(store.tile(old))
+        // Ô cấp 1 chưa có → ảnh thay thế lấy từ cấp thô hơn gần nhất đang có (cấp −1, rồi nền thô −2).
+        XCTAssertNotNil(store.placeholder(for: TileKey(level: 1, tx: 1, ty: 1)))
+    }
+
+    func testDefaultConcurrencyLeavesHeadroom() {
+        let n = ProcessInfo.processInfo.activeProcessorCount
+        XCTAssertEqual(BoardTileStore.defaultConcurrency, min(8, max(2, n - 2)))
+        XCTAssertEqual(BoardTileStore().concurrency, BoardTileStore.defaultConcurrency)
+        XCTAssertEqual(BoardTileStore().capacityTiles, 320)
+    }
+
     // MARK: pending overlay
 
     func testPendingRegionStaysUntilCoveringTilesAreFresh() async {
@@ -345,4 +422,13 @@ final class BoardTileStoreTests: XCTestCase {
         print("PERF viewport query 50k board: \(String(format: "%.3f", avg * 1000)) ms avg")
         XCTAssertLessThan(avg, 0.002)
     }
+}
+
+/// Hộp giá trị có khoá cho test đa luồng.
+final class Locked<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var v: T
+    init(_ v: T) { self.v = v }
+    var value: T { lock.lock(); defer { lock.unlock() }; return v }
+    func mutate(_ f: (inout T) -> Void) { lock.lock(); f(&v); lock.unlock() }
 }

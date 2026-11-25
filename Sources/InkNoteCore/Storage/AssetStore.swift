@@ -137,6 +137,32 @@ public final class AssetStore: @unchecked Sendable {
         return c
     }()
 
+    /// Ảnh xem trước nhỏ (cạnh dài ≤ `previewPixels`) của mỗi ảnh đã từng giải mã — cache riêng nên không bị các bản
+    /// giải mã lớn đẩy ra. View vẽ trên main thread (không giải mã đồng bộ) dùng nó khi mọi cỡ lớn đã bị bỏ khỏi
+    /// cache: ảnh mờ trong lúc chờ giải mã thay vì ô xám (vd. kéo ảnh bằng lasso trên bảng nhiều ảnh lớn).
+    private let previewCache: NSCache<NSString, CGImageBox> = {
+        let c = NSCache<NSString, CGImageBox>()
+        c.totalCostLimit = 64 * 1024 * 1024
+        return c
+    }()
+    public static let previewPixels = 512
+    /// Khoá riêng cho sổ sách ảnh (cỡ gốc, cỡ đã giải mã, giải mã đang chạy): không tranh với `lock` (mở PDF có I/O).
+    private let imageLock = NSLock()
+    /// Kích thước gốc (đã tính EXIF) đã đọc — tránh đọc metadata tệp mỗi lần tra cache.
+    private var pixelSizes: [String: CGSize] = [:]
+    /// Các cỡ đã từng giải mã của mỗi ảnh (bản giải mã có thể đã bị NSCache bỏ) — `cachedImage` tra theo đây.
+    private var decodedSizes: [String: Set<Int>] = [:]
+    /// Các lần giải mã đang chạy, theo khoá cache: luồng khác cần cùng ảnh thì chờ dùng chung (không giải mã trùng).
+    private var decodesInFlight: [String: PendingDecode] = [:]
+
+    private final class PendingDecode: @unchecked Sendable {
+        private let group = DispatchGroup()
+        private(set) var result: CGImage?
+        init() { group.enter() }
+        func finish(_ img: CGImage?) { result = img; group.leave() }
+        func wait() -> CGImage? { group.wait(); return result }
+    }
+
     private let pdfLimit: Int
     private let pdfIdleDelay: TimeInterval
 
@@ -241,6 +267,7 @@ public final class AssetStore: @unchecked Sendable {
     /// Xoá một tệp đính kèm (dùng để dọn khi nhập thất bại).
     public func remove(_ name: String) {
         lock.lock(); pdfs[name] = nil; lock.unlock()
+        imageLock.lock(); pixelSizes[name] = nil; decodedSizes[name] = nil; imageLock.unlock()
         try? FileManager.default.removeItem(at: url(for: name))
     }
 
@@ -251,43 +278,108 @@ public final class AssetStore: @unchecked Sendable {
         return b
     }
 
+    /// Cạnh dài gốc (pixel) của ảnh; `read == false`: chỉ dùng giá trị đã biết (không đọc tệp — an toàn trên main).
+    private func longSide(_ name: String, read: Bool) -> Int? {
+        imageLock.lock()
+        if let s = pixelSizes[name] { imageLock.unlock(); return Int(max(s.width, s.height).rounded(.up)) }
+        imageLock.unlock()
+        guard read, let s = Self.pixelSize(of: url(for: name)) else { return nil }
+        imageLock.lock(); pixelSizes[name] = s; imageLock.unlock()
+        return Int(max(s.width, s.height).rounded(.up))
+    }
+
+    /// Cỡ giải mã thật của một bucket: không lớn hơn ảnh gốc — các bucket vượt cỡ gốc (vd. 4096 và 8192 của ảnh
+    /// 4032 px) dùng chung MỘT bản giải mã thay vì mỗi bucket một bản nguyên cỡ.
+    private func decodeSize(_ name: String, bucket: Int, read: Bool) -> Int {
+        guard let long = longSide(name, read: read) else { return bucket }
+        return max(1, min(bucket, long))
+    }
+
+    private static func cacheKey(_ name: String, _ size: Int) -> NSString { "\(name)#\(size)" as NSString }
+
     /// Ảnh đã thu nhỏ (cạnh dài ≤ luỹ thừa 2 gần nhất không nhỏ hơn `maxPixel`, và không bao giờ phóng to
-    /// quá ảnh gốc), có áp dụng hướng EXIF. Cache theo (tên, bucket).
+    /// quá ảnh gốc), có áp dụng hướng EXIF. Cache theo (tên, cỡ giải mã); mỗi (tên, cỡ) chỉ giải mã một lần
+    /// dù nhiều luồng (tile) cùng cần — luồng đến sau chờ kết quả của luồng đầu.
+    /// `exactSize`: cạnh dài đúng bằng `maxPixel` (làm tròn lên), không theo bucket — cho người gọi có tỉ lệ rời rạc
+    /// (tile bảng trắng) để vẽ gần 1:1.
     /// `maxPixel == nil`: giải mã nguyên độ phân giải gốc (dùng khi xuất), không đưa vào cache.
-    public func image(_ name: String, maxPixel: CGFloat?) -> CGImage? {
+    public func image(_ name: String, maxPixel: CGFloat?, exactSize: Bool = false) -> CGImage? {
         guard let maxPixel else { return fullImage(name) }
-        let bucket = Self.bucket(for: maxPixel)
-        let key = "\(name)#\(bucket)" as NSString
+        let want = exactSize ? Int(min(max(maxPixel, 1), 16384).rounded(.up)) : Self.bucket(for: maxPixel)
+        let size = decodeSize(name, bucket: want, read: true)
+        let key = Self.cacheKey(name, size)
         if let hit = imageCache.object(forKey: key) { return hit.image }
-        guard let src = CGImageSourceCreateWithURL(url(for: name) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
-        else { return nil }
-        var target = bucket
-        if let size = Self.pixelSize(of: url(for: name)) {
-            target = min(bucket, max(1, Int(max(size.width, size.height).rounded(.up))))
+        imageLock.lock()
+        if let hit = imageCache.object(forKey: key) { imageLock.unlock(); return hit.image }
+        if let pending = decodesInFlight[key as String] {
+            imageLock.unlock()
+            return pending.wait()
         }
-        let opts: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: target,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-        guard let img = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
-        imageCache.setObject(CGImageBox(img), forKey: key, cost: img.bytesPerRow * img.height)
+        let pending = PendingDecode()
+        decodesInFlight[key as String] = pending
+        imageLock.unlock()
+        let img = decode(name, maxPixel: size)
+        if let img {
+            imageCache.setObject(CGImageBox(img), forKey: key, cost: img.bytesPerRow * img.height)
+            storePreview(name, from: img)
+        }
+        imageLock.lock()
+        decodesInFlight[key as String] = nil
+        if img != nil { decodedSizes[name, default: []].insert(size) }
+        imageLock.unlock()
+        pending.finish(img)
         return img
     }
 
-    /// Chỉ tra cache (không giải mã): bucket đúng nếu có, không thì bucket gần nhất đang có (cao rồi thấp).
+    private func decode(_ name: String, maxPixel: Int) -> CGImage? {
+        guard let src = CGImageSourceCreateWithURL(url(for: name) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+        else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+    }
+
+    /// Lưu bản xem trước (một lần cho mỗi ảnh) từ một bản đã giải mã.
+    private func storePreview(_ name: String, from img: CGImage) {
+        let key = name as NSString
+        guard previewCache.object(forKey: key) == nil else { return }
+        let long = max(img.width, img.height)
+        var preview = img
+        if long > Self.previewPixels {
+            let f = CGFloat(Self.previewPixels) / CGFloat(long)
+            let w = max(1, Int((CGFloat(img.width) * f).rounded())), h = max(1, Int((CGFloat(img.height) * f).rounded()))
+            guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+                  let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: cs,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            ctx.interpolationQuality = .medium
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+            guard let small = ctx.makeImage() else { return }
+            preview = small
+        }
+        previewCache.setObject(CGImageBox(preview), forKey: key, cost: preview.bytesPerRow * preview.height)
+    }
+
+    /// Chỉ tra cache (không giải mã, không đọc tệp): cỡ đúng (bucket) nếu có, không thì cỡ gần nhất đang có
+    /// (lớn hơn rồi nhỏ hơn — gồm cả các cỡ "đúng cỡ" do tile giải mã), cuối cùng là bản xem trước nhỏ.
     public func cachedImage(_ name: String, maxPixel: CGFloat) -> (image: CGImage, exact: Bool)? {
-        let want = Self.bucket(for: maxPixel)
-        var sizes: [Int] = []
-        var b = 64
-        while b <= 16384 { sizes.append(b); b <<= 1 }
+        let want = decodeSize(name, bucket: Self.bucket(for: maxPixel), read: false)
+        imageLock.lock()
+        let sizes = (decodedSizes[name] ?? []).sorted()
+        imageLock.unlock()
         let ordered = sizes.filter { $0 >= want } + sizes.filter { $0 < want }.reversed()
         for s in ordered {
-            if let hit = imageCache.object(forKey: "\(name)#\(s)" as NSString) { return (hit.image, s == want) }
+            if let hit = imageCache.object(forKey: Self.cacheKey(name, s)) { return (hit.image, s == want) }
         }
+        if let p = previewCache.object(forKey: name as NSString) { return (p.image, false) }
         return nil
     }
+
+    /// Chỉ dùng trong test: bỏ mọi bản giải mã (như khi NSCache bị đẩy ra), giữ bản xem trước.
+    func purgeDecodedImages() { imageCache.removeAllObjects() }
 
     private var decoding = Set<String>()
 

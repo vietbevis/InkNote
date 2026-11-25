@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import ImageIO
 
 /// Sinh thư viện mẫu để thử giao diện/hiệu năng (`InkNote --generate-samples <thư mục>`):
 /// 1. sổ nhập từ PDF ~300 trang (TextPaginator) có ghi chú tay trên vài trang đầu;
@@ -204,6 +205,93 @@ public enum SampleLibrary {
         }
         out += lineOfWords(from: 70, to: s.width - 70, baseline: s.height - 60, xHeight: 9, color: RGBA.penPalette[1], rng: &rng)
         return out
+    }
+
+    // MARK: Bảng đo pan
+
+    public static let panBenchTitle = "Bảng đo pan"
+
+    /// Bảng trắng cho phép đo pan (`BoardPanBench`): `strokes` nét chữ viết tay giả trải trên ~14.000 × 10.000 pt
+    /// quanh gốc, `photos` ảnh JPEG lớn (4032×3024, kiểu ảnh chụp điện thoại) đặt dọc đường pan, vài khung chữ.
+    /// Tất định (seed cố định). Trả về id sổ.
+    @discardableResult
+    public static func generatePanBenchBoard(at root: URL, strokes count: Int = 25_000, photos: Int = 10) throws -> UUID {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var rng = SampleRNG(seed: 0x5EED_BA0D)
+        let id = UUID()
+        let dir = root.appendingPathComponent(id.uuidString, isDirectory: true)
+        let assets = AssetStore(notebookFolder: dir)
+        let halfW: CGFloat = 7000, halfH: CGFloat = 5000
+        var strokes: [Stroke] = []
+        strokes.reserveCapacity(count)
+        while strokes.count < count {
+            let origin = CGPoint(x: rng.range(-halfW, halfW - 900), y: rng.range(-halfH, halfH - 300))
+            let width = rng.range(300, 900)
+            let color = RGBA.penPalette[rng.int(RGBA.penPalette.count)]
+            for l in 0..<(3 + rng.int(10)) where strokes.count < count {
+                strokes += lineOfWords(from: origin.x, to: origin.x + width, baseline: origin.y + CGFloat(l) * 28,
+                                       xHeight: 10, color: color, rng: &rng).prefix(count - strokes.count)
+            }
+            if strokes.count < count, rng.unit() < 0.3 {
+                strokes.append(Stroke(kind: .highlighter, color: RGBA.highlighterPalette[rng.int(RGBA.highlighterPalette.count)],
+                                      width: 14, points: [InkPoint(x: origin.x, y: origin.y - 4, pressure: 1),
+                                                          InkPoint(x: origin.x + width * 0.6, y: origin.y - 4, pressure: 1)]))
+            }
+        }
+        var elements: [PageElement] = []
+        // Ảnh lớn: hai hàng dọc trục x (đường pan đi qua), lệch ngẫu nhiên.
+        for i in 0..<max(photos, 0) {
+            let col = i / 2, row = i % 2
+            let x = -5600 + CGFloat(col) * 2600 + rng.range(-300, 300)
+            let y = (row == 0 ? -2600 : 900) + rng.range(-300, 300)
+            let w = rng.range(1100, 1700)
+            let name = try assets.add(data: photoJPEG(width: 4032, height: 3024, seed: UInt64(i + 1)), ext: "jpg")
+            elements.append(PageElement(frame: CGRect(x: x, y: y, width: w, height: w * 0.75), content: .image(asset: name)))
+        }
+        for i in 0..<12 {
+            let tc = TextContent(string: "Ghi chú \(i + 1): " + (0..<14).map { _ in words[rng.int(words.count)] }.joined(separator: " "),
+                                 fontSize: 22, color: .ink, bold: i % 3 == 0)
+            let p = CGPoint(x: rng.range(-halfW, halfW - 500), y: rng.range(-halfH, halfH - 200))
+            elements.append(PageElement(frame: tc.fittedFrame(CGRect(x: p.x, y: p.y, width: 460, height: 0)), content: .text(tc)))
+        }
+        let page = Page(size: Page.whiteboardNominalSize, background: .paper(.dotted), strokes: strokes, elements: elements)
+        let nb = Notebook(id: id, title: panBenchTitle, created: Date(), modified: Date(), pages: [page], kind: .whiteboard)
+        try NotebookIO.write(nb, to: dir, thumbnail: nil)
+        try CameraFile.write(Camera(offset: CGPoint(x: -640, y: -400), zoom: 1), to: dir)
+        return id
+    }
+
+    /// Ảnh "chụp" giả: chuyển màu + nhiều hình tròn/đường mảnh (nhiều chi tiết → JPEG nặng như ảnh thật).
+    private static func photoJPEG(width: Int, height: Int, seed: UInt64) -> Data {
+        var rng = SampleRNG(seed: seed &* 0x9E37_79B9)
+        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: cs,
+                            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let hue = rng.unit()
+        let a = NSColor(hue: hue, saturation: 0.5, brightness: 0.9, alpha: 1).cgColor
+        let b = NSColor(hue: fmod(hue + 0.3, 1), saturation: 0.7, brightness: 0.5, alpha: 1).cgColor
+        let g = CGGradient(colorsSpace: cs, colors: [a, b] as CFArray, locations: [0, 1])!
+        ctx.drawLinearGradient(g, start: .zero, end: CGPoint(x: width, y: height), options: [])
+        for _ in 0..<600 {
+            let r = rng.range(10, 260)
+            ctx.setFillColor(NSColor(hue: rng.unit(), saturation: rng.range(0.2, 0.9), brightness: rng.range(0.3, 1),
+                                     alpha: rng.range(0.2, 0.8)).cgColor)
+            ctx.fillEllipse(in: CGRect(x: rng.range(0, CGFloat(width)), y: rng.range(0, CGFloat(height)), width: r, height: r * rng.range(0.5, 1.5)))
+        }
+        ctx.setLineWidth(1.5)
+        for _ in 0..<1500 {
+            ctx.setStrokeColor(CGColor(gray: rng.unit(), alpha: 0.6))
+            let p = CGPoint(x: rng.range(0, CGFloat(width)), y: rng.range(0, CGFloat(height)))
+            ctx.move(to: p)
+            ctx.addLine(to: CGPoint(x: p.x + rng.range(-120, 120), y: p.y + rng.range(-120, 120)))
+            ctx.strokePath()
+        }
+        let data = NSMutableData()
+        guard let img = ctx.makeImage(),
+              let dest = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else { return Data() }
+        CGImageDestinationAddImage(dest, img, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        CGImageDestinationFinalize(dest)
+        return data as Data
     }
 
     private static func gradientPNG(width: Int, height: Int, hue: CGFloat) -> Data {

@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import QuartzCore
 import InkNoteCore
 import SwiftUI
 
@@ -51,6 +52,10 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
     private var cancellable: AnyCancellable?
     private lazy var levelDebounce = Debouncer(delay: 0.25) { [weak self] in self?.zoomSettled() }
     private lazy var cameraSaveDebounce = Debouncer(delay: 0.8) { [weak self] in self?.persistCamera() }
+    /// Vận tốc pan gần đây → kế hoạch tile lệch về phía trước.
+    private var panVelocity = PanVelocityTracker()
+    /// Pan dừng: lập lại kế hoạch với vận tốc 0 (lề cân hai phía).
+    private lazy var panSettle = Debouncer(delay: 0.15) { [weak self] in self?.scheduleTileUpdate() }
 
     // Nhập liệu
     private var panLast: CGPoint?
@@ -71,6 +76,53 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         zoom(by: z / camera.zoom, at: viewCenter)
         let c = camera.worldToView(CGPoint(x: world.midX, y: world.midY))
         pan(by: CGSize(width: viewCenter.x - c.x, height: viewCenter.y - c.y))
+    }
+    #endif
+    #if DEBUG || INKNOTE_PROBE
+    /// Đo pan (`BoardPanBench`): độ phủ tile của khung nhìn ở khung hình vừa vẽ.
+    struct TileCoverage {
+        var fresh = 0, stale = 0, placeholder = 0, blank = 0
+        /// Ô trống (chỉ thấy giấy) mà thật ra có nội dung = "nháy trắng" người dùng thấy.
+        var blankWithContent = 0
+        var level = 0
+    }
+
+    var debugCamera: Camera { camera }
+    func debugPan(by d: CGSize) { pan(by: d) }
+    func debugZoom(to z: CGFloat) { zoom(by: z / camera.zoom, at: viewCenter) }
+    /// Đặt độ phóng rồi đưa điểm thế giới `p` vào giữa khung nhìn.
+    func debugCenter(_ p: CGPoint, zoom z: CGFloat) {
+        debugZoom(to: z)
+        let c = camera.worldToView(p)
+        pan(by: CGSize(width: viewCenter.x - c.x, height: viewCenter.y - c.y))
+    }
+
+    func debugTileCoverage() -> TileCoverage {
+        var c = TileCoverage()
+        guard let editor, let page else { return c }
+        let world = camera.visibleWorldRect(viewSize: bounds.size)
+        var level = tileLevel
+        var keys = TileMath.tiles(covering: world, level: level)
+        if keys.isEmpty || keys.count > 2 * Self.requestCap {
+            level = TileMath.level(forZoom: camera.zoom, backingScale: backingScale)
+            keys = TileMath.tiles(covering: world, level: level)
+        }
+        c.level = level
+        for k in keys {
+            if let t = store.tile(k) {
+                if t.stale { c.stale += 1 } else { c.fresh += 1 }
+            } else if !store.placeholders(for: k).isEmpty {
+                c.placeholder += 1
+            } else {
+                c.blank += 1
+                let r = TileMath.worldRect(of: k).intersection(world)
+                if !editor.strokeIndices(on: pageID, in: r).isEmpty
+                    || page.elements.contains(where: { $0.visualBounds.intersects(r) }) {
+                    c.blankWithContent += 1
+                }
+            }
+        }
+        return c
     }
     #endif
     private var editingID: UUID?
@@ -208,12 +260,15 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         guard f.isFinite, f > 0 else { return }
         let before = camera.zoom
         camera.zoom(by: f, anchor: viewPoint)
-        if camera.zoom != before { cameraChanged(zoomed: true) }
+        if camera.zoom != before { panVelocity.reset(); cameraChanged(zoomed: true) }
     }
 
     private func pan(by d: CGSize) {
         guard d.width != 0 || d.height != 0 else { return }
         camera.pan(byViewDelta: d)
+        // Khung nhìn dời ngược chiều nội dung: −d (view) = −d/zoom (thế giới).
+        panVelocity.add(CGVector(dx: -d.width / camera.zoom, dy: -d.height / camera.zoom), at: CACurrentMediaTime())
+        panSettle.trigger()
         cameraChanged(zoomed: false)
     }
 
@@ -260,6 +315,10 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
 
     private func updateTiles() {
         guard let editor, let page, window != nil, cameraReady, bounds.width > 0, bounds.height > 0 else { return }
+        #if DEBUG || INKNOTE_PROBE
+        let probeStart = RenderProbe.now()
+        defer { BoardPanBench.updatedTiles(ms: RenderProbe.now() - probeStart) }
+        #endif
         // Đang vẽ/tẩy/kéo: không dựng snapshot giữa cử chỉ (lớp vector lo phần đang đổi); xin lại khi thả.
         guard !interaction.isBusy else { return }
         let rev = editor.revision(of: pageID)
@@ -268,20 +327,25 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         }
         guard let snapshot else { return }
         let visible = camera.visibleWorldRect(viewSize: bounds.size)
-        let ts = TileMath.tileWorldSize(level: tileLevel)
-        var keys = TileMath.tiles(covering: visible.insetBy(dx: -ts, dy: -ts), level: tileLevel)
-        guard !keys.isEmpty, keys.count <= Self.requestCap else { return }
-        let c = CGPoint(x: visible.midX, y: visible.midY)
-        func priority(_ k: TileKey) -> (Int, CGFloat) {
-            let r = TileMath.worldRect(of: k)
-            return (r.intersects(visible) ? 0 : 1, hypot(r.midX - c.x, r.midY - c.y))
-        }
-        keys.sort { priority($0) < priority($1) }
-        store.request(keys, snapshot: snapshot) { [weak self] k in self?.tileArrived(k) }
-        // Giữ thêm một khung nhìn mỗi phía (cuộn qua lại không render lại); cấp khác giao khung nhìn = ảnh thay thế.
-        let keep = TileMath.tiles(covering: visible.insetBy(dx: -visible.width, dy: -visible.height), level: tileLevel)
-        store.retainOnly(Set(keep.count <= 4 * Self.requestCap ? keep : keys), keepingOtherLevelsIntersecting: visible)
+        // Khung nhìn + lề render trước (lệch theo hướng pan) ở cấp mịn, cộng nền thô phủ rộng hơn
+        // (pan nhanh / thu nhỏ đột ngột: phần vừa lộ ra có ảnh mờ thay vì giấy trắng).
+        let plan = TilePlanner.plan(visible: visible, level: tileLevel,
+                                    idealLevel: TileMath.level(forZoom: camera.zoom, backingScale: backingScale),
+                                    velocity: panVelocity.velocity(at: CACurrentMediaTime()), config: tilePlanConfig)
+        guard !plan.requests.isEmpty else { return }
+        store.request(plan.requests, keep: plan.retain, snapshot: snapshot) { [weak self] k in self?.tileArrived(k) }
+        // Cấp khác giao khung nhìn (vừa đổi cấp) = ảnh thay thế tới khi cấp mới về.
+        store.retainOnly(plan.retain, keepingOtherLevelsIntersecting: visible)
     }
+
+    /// Cấu hình lập kế hoạch tile: lề mịn bị giới hạn để tổng tile được xin (mịn + nền thô) chỉ chiếm ~60% cache —
+    /// không render tile rồi lại bị LRU bỏ ngay trước khi kịp dùng.
+    private lazy var tilePlanConfig: TilePlanner.Config = {
+        var c = TilePlanner.Config()
+        c.visibleCap = Self.requestCap
+        c.fineBudget = max(64, store.capacityTiles * 6 / 10 - c.backdropCap)
+        return c
+    }()
 
     /// Bỏ các vùng chờ mà tile phủ chúng (trong khung nhìn) đã mới — kể cả khi chúng vừa trượt vào khung nhìn.
     private func prunePending() {
@@ -344,6 +408,11 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         // AppKit có thể đưa dirtyRect lấn ra ngoài bounds (vd. cả cửa sổ, gồm 48 pt thanh trên cùng): luôn cắt.
         let dirtyRect = rawDirtyRect.intersection(bounds)
         guard !dirtyRect.isEmpty, let editor, let page, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        #if DEBUG || INKNOTE_PROBE
+        let probeStart = RenderProbe.now()
+        defer { BoardPanBench.drew(ms: RenderProbe.now() - probeStart,
+                                   fraction: Double(dirtyRect.width * dirtyRect.height / max(bounds.width * bounds.height, 1))) }
+        #endif
         ctx.clip(to: dirtyRect)
         syncRevision(dirty: nil)   // đổi mà không qua setNeedsRedraw (hiếm): coi cả bảng là cũ
         let style: PaperStyle

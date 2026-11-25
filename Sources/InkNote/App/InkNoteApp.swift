@@ -161,6 +161,7 @@ struct InkNoteApp: App {
                 #endif
                 #if DEBUG || INKNOTE_PROBE
                 .task { ScrollBench.runIfRequested(state: state, library: library) }
+                .task { BoardPanBench.runIfRequested(state: state, library: library) }
                 #endif
         }
         .windowStyle(.hiddenTitleBar)

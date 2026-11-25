@@ -47,6 +47,8 @@ public final class NotebookEditor: ObservableObject {
     /// Trạng thái đổi nhanh nằm ở hai đối tượng nhỏ riêng (xem `ViewportState`, `PageCursor`).
     public let viewport = ViewportState()
     public let pageCursor = PageCursor()
+    /// Trạng thái lưu (Chưa lưu / Đang lưu / Đã lưu / Lỗi) — đối tượng riêng để không làm editor phát thay đổi.
+    public let saveStatus = SaveStatus()
     public var currentPageIndex: Int {
         get { pageCursor.index }
         set { if pageCursor.index != newValue { pageCursor.index = newValue } }
@@ -943,6 +945,7 @@ public final class NotebookEditor: ObservableObject {
     private func markDirty() {
         isDirty = true
         dirtyGeneration &+= 1
+        saveStatus.set(.unsaved)
     }
 
     /// Ghi nhớ camera mới; không đánh dấu sổ dirty, không đổi `modified`. Ghi `camera.json` sau một nhịp debounce.
@@ -1028,6 +1031,7 @@ public final class NotebookEditor: ObservableObject {
         let assets = self.assets
         let generation = dirtyGeneration
         let hook = beforeWriteHook
+        saveStatus.set(.saving)
         let work: @Sendable () -> Bool = {
             hook?()
             do {
@@ -1040,16 +1044,27 @@ public final class NotebookEditor: ObservableObject {
             }
         }
         if sync {
-            if ioQueue.sync(execute: work) { didSave(generation) }
+            if ioQueue.sync(execute: work) { didSave(generation) } else { didFail(generation) }
         } else {
             ioQueue.async { [weak self] in
-                guard work() else { return }
-                Task { @MainActor in self?.didSave(generation) }
+                let ok = work()
+                Task { @MainActor in
+                    if ok { self?.didSave(generation) } else { self?.didFail(generation) }
+                }
             }
         }
     }
 
     private func didSave(_ generation: Int) {
-        if generation == dirtyGeneration { isDirty = false }
+        if generation == dirtyGeneration {
+            isDirty = false
+            saveStatus.set(.saved)
+        }
+        // Thế hệ cũ hơn: markDirty đã đặt .unsaved (hoặc lần ghi mới hơn đang .saving) → giữ nguyên.
+    }
+
+    private func didFail(_ generation: Int) {
+        // Thay đổi mới hơn đã lên lịch lưu lại → giữ nguyên; nếu không thì báo lỗi (vẫn dirty).
+        if generation == dirtyGeneration { saveStatus.set(.failed) }
     }
 }

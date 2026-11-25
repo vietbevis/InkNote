@@ -46,6 +46,9 @@ public final class BoardTileStore: @unchecked Sendable {
         /// Epoch của kho lúc tạo job; mọi invalidate sau đó giao tile này đều làm kết quả bị coi là cũ.
         var epoch: UInt64 = 0
         var completion: @MainActor (TileKey) -> Void
+        #if DEBUG || INKNOTE_PROBE
+        let enqueued = RenderProbe.now()
+        #endif
         init(key: TileKey, snapshot: BoardSnapshot, store: BoardTileStore, completion: @escaping @MainActor (TileKey) -> Void) {
             self.key = key; self.snapshot = snapshot; self.store = store; self.completion = completion
         }
@@ -54,7 +57,13 @@ public final class BoardTileStore: @unchecked Sendable {
             store.beforeRender?(key)
             guard !isCancelled else { return }
             store.midRender?(key)
+            #if DEBUG || INKNOTE_PROBE
+            let started = RenderProbe.now()
+            #endif
             let img = BoardTileStore.renderTile(key, snapshot: snapshot)
+            #if DEBUG || INKNOTE_PROBE
+            TileProbe.record(key, priority: queuePriority.rawValue, enqueued: enqueued, started: started, finished: RenderProbe.now())
+            #endif
             store.finish(self, image: img)
         }
     }
@@ -76,7 +85,20 @@ public final class BoardTileStore: @unchecked Sendable {
     /// Chỉ dùng trong test: sau khi đã qua kiểm tra huỷ, ngay trước khi vẽ (job không còn huỷ được nữa).
     var midRender: (@Sendable (TileKey) -> Void)?
 
-    public init(cacheBytes: Int = 320 << 20, concurrency: Int = 3) {
+    /// Số luồng render mặc định: số lõi trừ 2 (chừa main thread + hệ thống), trong khoảng 2…8.
+    /// Tile độc lập nhau nên render song song gần tuyến tính; quá 8 thì tranh băng thông bộ nhớ, lợi ít.
+    public static var defaultConcurrency: Int {
+        #if DEBUG || INKNOTE_PROBE
+        // Đo hiệu năng: ép số luồng (`INKNOTE_TILE_THREADS=n`).
+        if let n = ProcessInfo.processInfo.environment["INKNOTE_TILE_THREADS"].flatMap(Int.init), n > 0 { return n }
+        #endif
+        return min(8, max(2, ProcessInfo.processInfo.activeProcessorCount - 2))
+    }
+
+    /// Số byte của một tile (512 × 512 RGBA).
+    public static let tileBytes = TileMath.tilePixels * TileMath.tilePixels * 4
+
+    public init(cacheBytes: Int = 320 << 20, concurrency: Int = BoardTileStore.defaultConcurrency) {
         limit = max(cacheBytes, 1)
         queue.maxConcurrentOperationCount = max(concurrency, 1)
         queue.qualityOfService = .userInitiated
@@ -87,6 +109,9 @@ public final class BoardTileStore: @unchecked Sendable {
     public var renderCount: Int { lock.lock(); defer { lock.unlock() }; return rendered }
     public var cachedBytes: Int { lock.lock(); defer { lock.unlock() }; return bytes }
     public var pendingCount: Int { lock.lock(); defer { lock.unlock() }; return inflight.count }
+    /// Số tile cache chứa được trước khi phải bỏ bớt (LRU).
+    public var capacityTiles: Int { limit / Self.tileBytes }
+    public var concurrency: Int { queue.maxConcurrentOperationCount }
 
     // MARK: Lookup
 
@@ -150,32 +175,70 @@ public final class BoardTileStore: @unchecked Sendable {
 
     // MARK: Requests
 
-    /// Yêu cầu các tile `keys` (theo thứ tự ưu tiên). Tile còn mới bỏ qua; tile đang render được giữ;
-    /// tile đang chờ mà không còn trong `keys` bị huỷ. `completion` chạy trên main mỗi khi một tile mới được cài.
+    /// Yêu cầu các tile `keys` (theo thứ tự ưu tiên, cùng mức gấp `.visible`). Xem `request(_:keep:snapshot:completion:)`.
     public func request(_ keys: [TileKey], snapshot: BoardSnapshot, completion: @escaping @MainActor (TileKey) -> Void) {
+        request(keys.map { TileRequest($0, .visible) }, snapshot: snapshot, completion: completion)
+    }
+
+    /// Yêu cầu các tile trong `items` (theo thứ tự ưu tiên; mức gấp → `queuePriority`). Tile còn mới bỏ qua
+    /// (được đánh dấu vừa dùng để LRU không bỏ nó trước); tile đang chờ/đang render được giữ và cập nhật mức gấp.
+    /// Job đang chờ mà không còn được xin: nếu còn trong `keep` (vùng giữ) thì hạ xuống mức thấp nhất thay vì huỷ
+    /// — pan liên tục không huỷ/xin lại các tile ở rìa mỗi khung hình; ngoài `keep` thì huỷ.
+    /// `completion` chạy trên main mỗi khi một tile mới được cài.
+    public func request(_ items: [TileRequest], keep: Set<TileKey> = [], snapshot: BoardSnapshot,
+                        completion: @escaping @MainActor (TileKey) -> Void) {
         lock.lock()
-        let wanted = Set(keys)
-        for (k, job) in inflight where !wanted.contains(k) {
+        var wanted = [TileKey: TilePriority](minimumCapacity: items.count)
+        for it in items where wanted[it.key] == nil { wanted[it.key] = it.priority }
+        var cancelled = 0
+        for (k, job) in inflight where wanted[k] == nil {
+            if keep.contains(k), !job.dirtied {
+                if !job.isExecuting { job.queuePriority = .veryLow }
+                continue
+            }
             job.cancel()
             inflight[k] = nil
+            cancelled += 1
         }
+        #if DEBUG || INKNOTE_PROBE
+        TileProbe.cancelled(cancelled)
+        #else
+        _ = cancelled
+        #endif
         var ops: [Operation] = []
-        for k in keys {
-            if let e = entries[k], !e.stale { continue }
+        var added = Set<TileKey>()
+        for it in items where added.insert(it.key).inserted {
+            let k = it.key
+            let qp = Self.queuePriority(it.priority)
+            if let e = entries[k] {
+                touch(e)
+                if !e.stale { continue }
+            }
             if let j = inflight[k] {
                 if !j.dirtied {
                     j.completion = completion
+                    if !j.isExecuting, j.queuePriority != qp { j.queuePriority = qp }
                     continue
                 }
                 j.cancel()   // đã bị invalidate: render lại từ snapshot mới
             }
             let job = Job(key: k, snapshot: snapshot, store: self, completion: completion)
             job.epoch = epoch
+            job.queuePriority = qp
             inflight[k] = job
             ops.append(job)
         }
         lock.unlock()
         if !ops.isEmpty { queue.addOperations(ops, waitUntilFinished: false) }
+    }
+
+    static func queuePriority(_ p: TilePriority) -> Operation.QueuePriority {
+        switch p {
+        case .visible: return .veryHigh
+        case .backdrop: return .high
+        case .ahead: return .normal
+        case .margin: return .low
+        }
     }
 
     private func finish(_ job: Job, image: CGImage?) {
@@ -232,16 +295,24 @@ public final class BoardTileStore: @unchecked Sendable {
         for (k, j) in inflight where TileMath.worldRect(of: k).intersects(r) { j.dirtied = true }
     }
 
-    /// Chỉ giữ các tile trong `keys` (ngoài ra, nếu có `rect`: giữ tile ở các cấp KHÁC giao `rect` để làm ảnh thay thế).
+    /// Chỉ giữ các tile trong `keys` (ngoài ra, nếu có `rect`: giữ tile ở các cấp KHÔNG có mặt trong `keys` mà giao
+    /// `rect` để làm ảnh thay thế khi vừa đổi cấp). Các cấp có trong `keys` (cấp mịn, cấp nền thô) chỉ giữ đúng `keys`.
     public func retainOnly(_ keys: Set<TileKey>, keepingOtherLevelsIntersecting rect: CGRect? = nil) {
         let levels = Set(keys.map(\.level))
-        lock.lock(); defer { lock.unlock() }
+        var dropped: [CGImage] = []
+        lock.lock()
         for (k, e) in entries where !keys.contains(k) {
             if let rect, !levels.contains(k.level), TileMath.worldRect(of: k).intersects(rect) { continue }
             bytes -= e.bytes
             entries[k] = nil
+            dropped.append(e.image)
         }
+        lock.unlock()
+        // Đổi cấp có thể bỏ hàng trăm tile 1 MB một lúc: giải phóng bộ nhớ ngoài main thread (không giật khung hình).
+        if !dropped.isEmpty { Self.releaseQueue.async { _ = dropped.count } }
     }
+
+    private static let releaseQueue = DispatchQueue(label: "inknote.board-tiles.release", qos: .utility)
 
     public func removeAll() {
         lock.lock(); defer { lock.unlock() }
@@ -273,6 +344,7 @@ public final class BoardTileStore: @unchecked Sendable {
         o.drawBackground = false
         o.minStrokeScreenSize = 0.75
         o.simplifyBelowScreenSize = 6
+        o.exactImageSize = true
         if snapshot.index.count == snapshot.page.strokes.count {
             o.visibleStrokeIndices = snapshot.index.query(clip)
         }

@@ -86,6 +86,54 @@ final class AssetStoreTests: XCTestCase {
         }
     }
 
+    /// Các bucket vượt cỡ gốc dùng chung một bản giải mã (không giữ hai bản nguyên cỡ của cùng ảnh).
+    func testBucketsAboveOriginalShareOneDecode() throws {
+        let assets = makeAssets()
+        let name = try assets.add(data: Fixtures.png(width: 1000, height: 500), ext: "png")
+        let a = try XCTUnwrap(assets.image(name, maxPixel: 1500))   // bucket 2048
+        let b = try XCTUnwrap(assets.image(name, maxPixel: 3000))   // bucket 4096
+        XCTAssertTrue(a === b)
+        XCTAssertEqual(a.width, 1000)
+        XCTAssertEqual(assets.cachedImage(name, maxPixel: 9000)?.exact, true)
+    }
+
+    /// Tile: giải mã đúng cỡ cần (không làm tròn lên bucket) để vẽ gần 1:1; tra cache trên main vẫn thấy cỡ đó.
+    func testExactSizeDecodeForTiles() throws {
+        let assets = makeAssets()
+        let name = try assets.add(data: Fixtures.png(width: 1200, height: 900), ext: "png")
+        let img = try XCTUnwrap(assets.image(name, maxPixel: 699.2, exactSize: true))
+        XCTAssertEqual(max(img.width, img.height), 700)
+        XCTAssertTrue(assets.image(name, maxPixel: 700, exactSize: true) === img)
+        XCTAssertEqual(try XCTUnwrap(assets.image(name, maxPixel: 5000, exactSize: true)).width, 1200, "không vượt cỡ gốc")
+        let hit = try XCTUnwrap(assets.cachedImage(name, maxPixel: 600))   // bucket 1024: chưa có → cỡ gần nhất
+        XCTAssertEqual(hit.image.width, 1200)
+        XCTAssertFalse(hit.exact)
+    }
+
+    /// Nhiều tile cùng cần một ảnh chưa giải mã: chỉ giải mã một lần, mọi luồng nhận cùng một ảnh.
+    func testConcurrentRequestsForSameSizeDecodeOnce() throws {
+        let assets = makeAssets()
+        let name = try assets.add(data: Fixtures.png(width: 1200, height: 900), ext: "png")
+        let results = Locked<[CGImage]>([])
+        DispatchQueue.concurrentPerform(iterations: 8) { _ in
+            if let img = assets.image(name, maxPixel: 700) { results.mutate { $0.append(img) } }
+        }
+        XCTAssertEqual(results.value.count, 8)
+        XCTAssertTrue(results.value.allSatisfy { $0 === results.value[0] })
+    }
+
+    /// Mọi bản giải mã bị bỏ khỏi cache: tra cache (main thread) vẫn có bản xem trước nhỏ thay vì không có gì (ô xám).
+    func testPreviewSurvivesWhenDecodesAreEvicted() throws {
+        let assets = makeAssets()
+        let name = try assets.add(data: Fixtures.png(width: 2000, height: 1000), ext: "png")
+        XCTAssertNil(assets.cachedImage(name, maxPixel: 1500))
+        _ = try XCTUnwrap(assets.image(name, maxPixel: 1500))
+        assets.purgeDecodedImages()
+        let hit = try XCTUnwrap(assets.cachedImage(name, maxPixel: 1500))
+        XCTAssertFalse(hit.exact)
+        XCTAssertEqual(max(hit.image.width, hit.image.height), AssetStore.previewPixels)
+    }
+
     func testRendererDrawsImageElementsAndBackgrounds() throws {
         let assets = makeAssets()
         let name = try assets.add(data: Fixtures.png(width: 2000, height: 1000), ext: "png")

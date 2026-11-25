@@ -288,6 +288,54 @@ final class EditorSaveTests: XCTestCase {
         XCTAssertEqual(try strokeCountOnDisk(ed), 1)
     }
 
+    func testSaveStatusTransitions() throws {
+        let ed = try makeEditor()
+        XCTAssertEqual(ed.saveStatus.state, .saved)
+        ed.addStroke(Fixtures.line(from: 0, to: 10, y: 5), to: ed.notebook.pages[0].id)
+        XCTAssertEqual(ed.saveStatus.state, .unsaved)
+        ed.saveNow(sync: true)
+        XCTAssertEqual(ed.saveStatus.state, .saved)
+    }
+
+    func testSaveStatusFailedThenRetrySucceeds() throws {
+        let ed = try makeEditor()
+        ed.addStroke(Fixtures.line(from: 0, to: 10, y: 5), to: ed.notebook.pages[0].id)
+        let fm = FileManager.default
+        try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: ed.folder.path)
+        addTeardownBlock { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ed.folder.path) }
+        ed.saveNow(sync: true)
+        XCTAssertEqual(ed.saveStatus.state, .failed)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ed.folder.path)
+        ed.saveNow(sync: true)
+        XCTAssertEqual(ed.saveStatus.state, .saved)
+    }
+
+    func testSaveStatusAsyncFailureReportsBack() async throws {
+        let ed = try makeEditor()
+        ed.addStroke(Fixtures.line(from: 0, to: 10, y: 5), to: ed.notebook.pages[0].id)
+        let fm = FileManager.default
+        try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: ed.folder.path)
+        addTeardownBlock { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ed.folder.path) }
+        ed.saveNow()
+        XCTAssertEqual(ed.saveStatus.state, .saving)
+        for _ in 0..<100 where ed.saveStatus.state == .saving { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(ed.saveStatus.state, .failed)
+    }
+
+    func testSaveStatusEditDuringAsyncSaveEndsUnsaved() async throws {
+        let ed = try makeEditor()
+        let pid = ed.notebook.pages[0].id
+        ed.beforeWriteHook = { Thread.sleep(forTimeInterval: 0.3) }
+        ed.addStroke(Fixtures.line(from: 0, to: 10, y: 5), to: pid)
+        ed.saveNow()
+        XCTAssertEqual(ed.saveStatus.state, .saving)
+        ed.addStroke(Fixtures.line(from: 0, to: 10, y: 9), to: pid)   // sửa giữa lúc ghi
+        XCTAssertEqual(ed.saveStatus.state, .unsaved)
+        try await Task.sleep(nanoseconds: 700_000_000)                // lần ghi cũ xong
+        XCTAssertEqual(ed.saveStatus.state, .unsaved)
+        XCTAssertTrue(ed.isDirty)
+    }
+
     func testInsertDocumentsFinishingAfterCloseDoesNotTouchNotebook() async throws {
         let ed = try makeEditor()
         let src = tempDir("src").appendingPathComponent("p.pdf")

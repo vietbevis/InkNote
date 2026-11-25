@@ -19,6 +19,10 @@ public struct RenderOptions {
     public var allowSynchronousImages: Bool = true
     /// true khi xuất: ảnh được giải mã ở độ phân giải gốc (không thu nhỏ theo kích thước hiển thị).
     public var fullResolutionImages: Bool = false
+    /// true cho tile bảng trắng: ảnh phần tử được giải mã đúng cỡ cần (khung × `scale`, không làm tròn lên luỹ thừa 2)
+    /// → vẽ vào tile gần 1:1. Thu nhỏ một ảnh lớn khi vẽ tốn 5–7 ms mỗi tile (CG lấy mẫu lại cả vùng lớn), vẽ 1:1
+    /// chỉ ~1,5 ms. Mật độ tile là luỹ thừa 2 nên mỗi ảnh chỉ có vài cỡ rời rạc (mỗi cấp một cỡ).
+    public var exactImageSize: Bool = false
     /// Gọi (tên tệp, maxPixel) khi `allowSynchronousImages == false` mà cache chưa có ảnh: người gọi giải mã nền rồi vẽ lại.
     public var onImageMiss: (@Sendable (String, CGFloat) -> Void)? = nil
     /// Vùng tô nền khi `clipToPage == false` (mặc định: khung trang).
@@ -58,7 +62,8 @@ public enum PageRenderer {
         // Thứ tự lớp: nền → ảnh → dạ quang → chữ → mực
         for el in page.elements where !o.hiddenIDs.contains(el.id) {
             if case .image = el.content { drawElement(el, frame: frame(of: el, o), in: ctx, assets: assets, clip: o.clip, scale: o.scale, fullResolution: o.fullResolutionImages,
-                                                                  allowSynchronousImages: o.allowSynchronousImages, onImageMiss: o.onImageMiss) }
+                                                                  allowSynchronousImages: o.allowSynchronousImages, onImageMiss: o.onImageMiss,
+                                                                  exactImageSize: o.exactImageSize) }
         }
         drawStrokes(strokes, kind: .highlighter, in: ctx, options: o)
         for el in page.elements where !o.hiddenIDs.contains(el.id) {
@@ -209,7 +214,8 @@ public enum PageRenderer {
 
     public static func drawElement(_ el: PageElement, frame: CGRect, in ctx: CGContext, assets: AssetStore?,
                                    clip: CGRect?, scale: CGFloat = 2, fullResolution: Bool = false,
-                                   allowSynchronousImages: Bool = true, onImageMiss: (@Sendable (String, CGFloat) -> Void)? = nil) {
+                                   allowSynchronousImages: Bool = true, onImageMiss: (@Sendable (String, CGFloat) -> Void)? = nil,
+                                   exactImageSize: Bool = false) {
         if let clip {
             // Nền cũ của hộp chữ vẽ ra ngoài `frame` → cắt theo khung hiển thị (có lề), không theo frame.
             let visual = PageElement.visualBounds(el.content, frame: frame)
@@ -219,7 +225,7 @@ public enum PageRenderer {
         case .image(let asset):
             let mp = maxPixel(for: frame.size, scale: scale)
             let img = allowSynchronousImages || fullResolution
-                ? assets?.image(asset, maxPixel: fullResolution ? nil : mp)
+                ? assets?.image(asset, maxPixel: fullResolution ? nil : mp, exactSize: exactImageSize)
                 : assets?.cachedImage(asset, maxPixel: mp)?.image
             if let img {
                 drawImageFlipped(img, in: frame, ctx)

@@ -28,6 +28,9 @@ struct EditorTopBar: View {
 
             Spacer(minLength: 12)
 
+            SaveIndicator(editor: editor, status: editor.saveStatus)
+                .padding(.trailing, 6)
+
             IconButton(symbol: "arrow.uturn.backward", help: "Hoàn tác (⌘Z)") { editor.undo() }
                 .disabled(!editor.canUndo || busy)
             IconButton(symbol: "arrow.uturn.forward", help: "Làm lại (⇧⌘Z)") { editor.redo() }
@@ -94,19 +97,22 @@ private struct BackButton: View {
 }
 
 /// Tên sổ sửa tại chỗ: trông như chữ thường, hiện nền nhẹ khi hover/đang sửa.
+/// Sửa trên bản nháp cục bộ; chỉ ghi vào sổ sau ~0,4 s ngừng gõ (hoặc ngay khi Enter / mất focus / rời view)
+/// để mỗi phím không làm đổi tiêu đề cửa sổ và dựng lại cả trình soạn.
 private struct TitleField: View {
     @ObservedObject var editor: NotebookEditor
     @FocusState private var focused: Bool
     @State private var hovering = false
+    @State private var draft = ""
+    @State private var commitTask: Task<Void, Never>?
 
     var body: some View {
-        TextField("Tên sổ", text: Binding(get: { editor.notebook.title },
-                                          set: { editor.notebook.title = $0; editor.scheduleSave() }))
+        TextField("Tên sổ", text: $draft)
             .textFieldStyle(.plain)
             .font(.system(size: 14, weight: .semibold))
             .foregroundStyle(Theme.textPrimary)
             .focused($focused)
-            .onSubmit { focused = false }
+            .onSubmit { commit(); focused = false }
             .padding(.horizontal, 8)
             .frame(minWidth: 120, idealWidth: 220, maxWidth: 280)
             .frame(height: 28)
@@ -115,5 +121,129 @@ private struct TitleField: View {
             .hairlineBorder(RoundedRectangle(cornerRadius: 7, style: .continuous), focused ? Theme.accent.opacity(0.6) : .clear)
             .onHover { hovering = $0 }
             .help("Bấm để đổi tên")
+            .onAppear { draft = editor.notebook.title }
+            .onDisappear { commit() }
+            .onChange(of: draft) { _, _ in scheduleCommit() }
+            .onChange(of: focused) { _, isFocused in
+                if !isFocused { commit() }
+            }
+            // Thay đổi từ bên ngoài (hoàn tác, đổi tên nơi khác): chỉ đồng bộ khi không đang gõ.
+            .onChange(of: editor.notebook.title) { _, new in
+                if !focused, draft != new { draft = new }
+            }
+    }
+
+    private func scheduleCommit() {
+        commitTask?.cancel()
+        guard focused else { return }
+        commitTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            commit()
+        }
+    }
+
+    /// Ghi bản nháp vào sổ. Tên rỗng/toàn khoảng trắng: giữ tên cũ (và trả ô nhập về tên cũ khi không còn focus).
+    private func commit() {
+        commitTask?.cancel()
+        commitTask = nil
+        guard !editor.isClosed else { return }
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !focused { draft = editor.notebook.title }
+            return
+        }
+        guard draft != editor.notebook.title else { return }
+        editor.notebook.title = draft
+        editor.scheduleSave()
+    }
+}
+
+/// Chỉ báo trạng thái lưu cạnh tên sổ. Chỉ view này quan sát `SaveStatus`.
+/// "Đang lưu…" giữ hiện tối thiểu ~0,6 s để khỏi nháy khi ghi chỉ mất vài ms.
+private struct SaveIndicator: View {
+    let editor: NotebookEditor
+    @ObservedObject var status: SaveStatus
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown: SaveState = .saved
+    @State private var savingSince: Date?
+    @State private var settleTask: Task<Void, Never>?
+
+    private static let minSaving: TimeInterval = 0.6
+
+    var body: some View {
+        Group {
+            if shown == .failed {
+                Button { editor.saveNow() } label: { content }
+                    .buttonStyle(.plain)
+                    .help("Lưu lỗi. Bấm để thử lại")
+            } else {
+                content.help(helpText)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(shown == .failed ? .isButton : [])
+        .onChange(of: status.state, initial: true) { _, new in follow(new) }
+    }
+
+    private var content: some View {
+        HStack(spacing: 4) {
+            icon.frame(width: 12, height: 12)
+            Text(label).font(.system(size: 11)).lineLimit(1)
+        }
+        .foregroundStyle(shown == .failed ? Theme.danger : Theme.textSecondary)
+        .frame(minWidth: 78, alignment: .trailing)   // sát nút hoàn tác, chữ đổi độ dài không xô nút
+        .id(shown)
+        .transition(.opacity)
+    }
+
+    @ViewBuilder private var icon: some View {
+        switch shown {
+        case .saved: Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold))
+        case .unsaved: Image(systemName: "circle.fill").font(.system(size: 5))
+        case .saving: ProgressView().controlSize(.mini).scaleEffect(0.7)
+        case .failed: Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11))
+        }
+    }
+
+    private var label: String {
+        switch shown {
+        case .saved: "Đã lưu"
+        case .unsaved: "Chưa lưu"
+        case .saving: "Đang lưu…"
+        case .failed: "Lưu lỗi"
+        }
+    }
+
+    private var helpText: String {
+        switch shown {
+        case .saved: "Mọi thay đổi đã được lưu"
+        case .unsaved: "Có thay đổi chưa lưu, sẽ tự lưu sau giây lát"
+        case .saving: "Đang ghi sổ vào đĩa"
+        case .failed: "Lưu lỗi. Bấm để thử lại"
+        }
+    }
+
+    private func show(_ s: SaveState) {
+        guard shown != s else { return }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) { shown = s }
+        savingSince = (s == .saving) ? Date() : nil
+    }
+
+    private func follow(_ new: SaveState) {
+        settleTask?.cancel()
+        settleTask = nil
+        if shown == .saving, new != .saving, let since = savingSince {
+            let remaining = Self.minSaving - Date().timeIntervalSince(since)
+            if remaining > 0 {
+                settleTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+                    guard !Task.isCancelled else { return }
+                    show(status.state)
+                }
+                return
+            }
+        }
+        show(new)
     }
 }
