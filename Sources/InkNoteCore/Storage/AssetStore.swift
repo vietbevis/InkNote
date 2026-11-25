@@ -9,19 +9,45 @@ final class CGImageBox {
 }
 
 /// Tệp đính kèm của một sổ tay (PDF, ảnh…) nằm trong thư mục `assets/`.
-/// An toàn khi dùng từ nhiều luồng: dictionary được bảo vệ bằng `NSLock`, mỗi tài liệu PDF có khoá riêng
-/// (CGPDFDocument không an toàn khi vẽ đồng thời), ảnh được cache trong NSCache có giới hạn dung lượng.
+/// An toàn khi dùng từ nhiều luồng: dictionary được bảo vệ bằng `NSLock`; mỗi tệp PDF có một nhóm nhỏ
+/// `CGPDFDocument` (CGPDFDocument không an toàn khi vẽ đồng thời trên CÙNG một bản, nên mỗi lời gọi `withPDF`
+/// mượn riêng một bản — các trang của cùng tài liệu render song song được); ảnh được cache trong NSCache có giới hạn.
 public final class AssetStore: @unchecked Sendable {
     public let folder: URL
+    /// Số bản `CGPDFDocument` tối đa mở cùng lúc cho một tệp (≥ số luồng render của `PDFRenderService`).
+    public static let pdfInstancesPerFile = 4
 
-    private final class PDFEntry {
-        let doc: CGPDFDocument
-        let lock = NSLock()
-        init(_ doc: CGPDFDocument) { self.doc = doc }
+    /// Các bản mở của một tệp PDF: lấy bản rảnh, chưa đủ `limit` thì mở thêm, đủ rồi thì chờ bản được trả.
+    /// Chỉ mở thêm khi thật sự có tranh chấp, nên dùng tuần tự vẫn chỉ tốn một bản.
+    private final class PDFPool {
+        let url: URL
+        let limit: Int
+        private let cond = NSCondition()
+        private var idle: [CGPDFDocument]
+        private var opened = 1
+
+        init(url: URL, first: CGPDFDocument, limit: Int) {
+            self.url = url; self.limit = max(1, limit); idle = [first]
+        }
+
+        func checkout() -> CGPDFDocument? {
+            cond.lock()
+            while idle.isEmpty && opened >= limit { cond.wait() }
+            if let d = idle.popLast() { cond.unlock(); return d }
+            opened += 1
+            cond.unlock()
+            if let d = AssetStore.openPDF(url) { return d }
+            cond.lock(); opened -= 1; cond.signal(); cond.unlock()
+            return nil
+        }
+
+        func checkin(_ d: CGPDFDocument) {
+            cond.lock(); idle.append(d); cond.signal(); cond.unlock()
+        }
     }
 
     private let lock = NSLock()
-    private var pdfs: [String: PDFEntry] = [:]
+    private var pdfs: [String: PDFPool] = [:]
     private let imageCache: NSCache<NSString, CGImageBox> = {
         let c = NSCache<NSString, CGImageBox>()
         c.totalCostLimit = 256 * 1024 * 1024
@@ -51,21 +77,28 @@ public final class AssetStore: @unchecked Sendable {
 
     // MARK: PDF
 
-    private func pdfEntry(_ name: String) -> PDFEntry? {
-        lock.lock(); defer { lock.unlock() }
-        if let e = pdfs[name] { return e }
-        guard let d = CGPDFDocument(url(for: name) as CFURL) else { return nil }
+    static func openPDF(_ url: URL) -> CGPDFDocument? {
+        guard let d = CGPDFDocument(url as CFURL) else { return nil }
         if d.isEncrypted && !d.isUnlocked { _ = d.unlockWithPassword("") }
-        let e = PDFEntry(d)
-        pdfs[name] = e
-        return e
+        return d
     }
 
-    /// Chạy `body` với tài liệu PDF, tuần tự hoá theo từng tài liệu. nil nếu không mở được file.
+    private func pdfPool(_ name: String) -> PDFPool? {
+        lock.lock(); defer { lock.unlock() }
+        if let p = pdfs[name] { return p }
+        let u = url(for: name)
+        guard let d = Self.openPDF(u) else { return nil }
+        let p = PDFPool(url: u, first: d, limit: Self.pdfInstancesPerFile)
+        pdfs[name] = p
+        return p
+    }
+
+    /// Chạy `body` với một bản `CGPDFDocument` của riêng lời gọi này (không ai khác dùng bản đó cùng lúc).
+    /// nil nếu không mở được file. Không được gọi lồng nhau cho cùng một tệp trên cùng luồng.
     public func withPDF<T>(_ name: String, _ body: (CGPDFDocument) -> T) -> T? {
-        guard let e = pdfEntry(name) else { return nil }
-        e.lock.lock(); defer { e.lock.unlock() }
-        return body(e.doc)
+        guard let pool = pdfPool(name), let doc = pool.checkout() else { return nil }
+        defer { pool.checkin(doc) }
+        return body(doc)
     }
 
     // MARK: Images
