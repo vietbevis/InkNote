@@ -21,6 +21,18 @@ struct WindowDragArea: NSViewRepresentable {
     }
 }
 
+/// Khoảng từ đỉnh cửa sổ tới đáy thanh tab hệ thống (0 khi thanh tab ẩn) — `RootView` truyền xuống cho các thanh trên cùng.
+private struct TabBarInsetKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    var tabBarInset: CGFloat {
+        get { self[TabBarInsetKey.self] }
+        set { self[TabBarInsetKey.self] = newValue }
+    }
+}
+
 /// Cấu hình cửa sổ chính một lần: nền, gộp tab hệ thống, và căn giữa ba nút đèn giao thông theo chiều cao thanh trên cùng.
 /// Báo lên `onTabBarInsetChange` khoảng từ đỉnh cửa sổ tới đáy thanh tab (0 khi thanh tab ẩn) để đẩy thanh trên cùng xuống.
 struct WindowConfigurator: NSViewRepresentable {
@@ -51,6 +63,7 @@ struct WindowConfigurator: NSViewRepresentable {
             observers = []
             tabObservations = []
             observedTabGroup = nil
+            lastInset = -1   // cửa sổ mới (hoặc gắn lại) → báo lề trên cho @State mới dù giá trị trùng lần trước
             guard let window else { return }
             window.backgroundColor = Theme.NS.canvasBackground
             window.titlebarAppearsTransparent = true
@@ -59,6 +72,8 @@ struct WindowConfigurator: NSViewRepresentable {
             window.tabbingIdentifier = "InkNote.main"
             window.tabbingMode = .automatic
             WindowTabs.adoptIfRequested(window)
+            // Đo bố cục nút của hệ thống trước khi ta dời nút lần đầu (dùng lại khi thanh tab hiện).
+            TrafficLights.captureSystemLayout(from: window)
             TrafficLights.layout(in: window)
             observeTabGroup(of: window)
             refreshTabBarInset()
@@ -139,19 +154,39 @@ struct WindowConfigurator: NSViewRepresentable {
 /// Mở tab mới: SwiftUI đáp `newWindowForTab:` bằng một cửa sổ mới của `WindowGroup`, nhưng không tự gộp nó thành tab
 /// (`tabbingMode = .automatic` chỉ tự gộp khi người dùng chọn "Ưu tiên tab: Luôn luôn" hoặc ở toàn màn hình).
 /// → nhớ cửa sổ đang mở lệnh, rồi khi cửa sổ mới gắn `WindowConfigurator` thì gộp nó vào nhóm tab của cửa sổ đó.
+/// Yêu cầu hết hạn sau `requestLifetime` (vd. không ai đáp lệnh vì đang mở sheet) → không bao giờ gộp nhầm một cửa sổ
+/// mở sau đó vì lý do khác (Dock, ⌘N…).
 @MainActor
 enum WindowTabs {
-    private static weak var host: NSWindow?
+    private struct Request {
+        let id: UUID
+        weak var host: NSWindow?
+    }
+
+    private static var pending: Request?
+    private static let requestLifetime: TimeInterval = 1
 
     static func openNewTab() {
-        host = NSApp.keyWindow ?? NSApp.mainWindow
-        NSApp.sendAction(#selector(NSResponder.newWindowForTab(_:)), to: nil, from: nil)
+        // Đang mở sheet thì cửa sổ key là sheet → lấy cửa sổ cha của nó.
+        guard let key = NSApp.keyWindow ?? NSApp.mainWindow else { return }
+        let host = key.sheetParent ?? key
+        let id = UUID()
+        pending = Request(id: id, host: host)
+        guard NSApp.sendAction(#selector(NSResponder.newWindowForTab(_:)), to: nil, from: nil) else {
+            pending = nil   // không ai đáp lệnh
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + requestLifetime) {
+            MainActor.assumeIsolated { if pending?.id == id { pending = nil } }
+        }
     }
 
     /// Gọi khi một cửa sổ mới vừa nhận `WindowConfigurator` (đã có `tabbingIdentifier`).
     static func adoptIfRequested(_ window: NSWindow) {
-        guard let host, host !== window, host.tabbingIdentifier == window.tabbingIdentifier else { return }
-        self.host = nil
+        guard let request = pending else { return }
+        guard let host = request.host, host !== window else { return }
+        pending = nil
+        guard host.tabbingIdentifier == window.tabbingIdentifier else { return }
         host.addTabbedWindow(window, ordered: .above)
         window.makeKeyAndOrderFront(nil)
     }
@@ -229,50 +264,100 @@ enum TrafficLights {
     }
 
     /// Khoảng từ đỉnh cửa sổ tới đáy thanh tab (0 khi thanh tab ẩn).
-    /// Với `fullSizeContentView`, `contentLayoutRect` chừa phần thanh tiêu đề + thanh tab ở trên.
+    /// Với `fullSizeContentView`, `contentLayoutRect` chừa phần thanh tiêu đề + thanh tab ở trên. AppKit tính nó theo
+    /// mô hình thanh tiêu đề của riêng nó, không theo khung vùng chứa nút mà `layout` đổi (đã đo: đặt vùng chứa cao 90 pt,
+    /// `contentLayoutRect` không đổi) → không có vòng lặp đo ↔ bố cục.
     static func tabBarInset(in window: NSWindow) -> CGFloat {
         guard isTabBarVisible(in: window) else { return 0 }
         return max(0, (window.frame.height - window.contentLayoutRect.maxY).rounded())
     }
 
-    /// Chiều cao hàng tiêu đề chuẩn của hệ thống (28 pt trên macOS 14/15).
-    private static let systemTitleRowHeight: CGFloat = {
-        let content = NSRect(x: 0, y: 0, width: 100, height: 100)
-        return NSWindow.frameRect(forContentRect: content, styleMask: [.titled]).height - content.height
-    }()
+    /// Bố cục hàng tiêu đề do chính hệ thống đặt: đọc từ cửa sổ đầu tiên trước khi ta dời nút, không tự đoán số.
+    private struct SystemTitleRow {
+        var height: CGFloat
+        /// x của nút đóng / thu nhỏ / phóng to.
+        var buttonX: [CGFloat]
+        /// Khoảng từ đỉnh hàng tiêu đề tới đỉnh nút.
+        var buttonTop: CGFloat
+    }
+
+    private static var systemRow: SystemTitleRow?
+    /// Các cửa sổ ta đã dời nút (khung của chúng không còn là bố cục hệ thống, không đo từ đó).
+    private static let adjusted = NSHashTable<NSWindow>.weakObjects()
+    private static let buttonTypes: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+
+    /// Ghi lại bố cục hàng tiêu đề của hệ thống từ một cửa sổ chưa bị ta chỉnh (một lần cho cả app).
+    static func captureSystemLayout(from window: NSWindow) {
+        guard systemRow == nil, !adjusted.contains(window), !window.styleMask.contains(.fullScreen),
+              !isTabBarVisible(in: window),
+              let container = window.standardWindowButton(.closeButton)?.superview?.superview else { return }
+        let buttons = buttonTypes.compactMap { window.standardWindowButton($0) }
+        let height = container.frame.height
+        guard buttons.count == buttonTypes.count, height > 0,
+              buttons.allSatisfy({ $0.frame.width > 0 && $0.frame.maxY <= height }) else { return }
+        systemRow = SystemTitleRow(height: height, buttonX: buttons.map(\.frame.minX),
+                                   buttonTop: height - buttons[0].frame.maxY)
+    }
 
     static func layout(in window: NSWindow) {
         guard !window.styleMask.contains(.fullScreen),
               let close = window.standardWindowButton(.closeButton),
               let container = close.superview?.superview else { return }
-        // Thanh tab hiện: đèn về chỗ hệ thống (hàng tiêu đề phía trên thanh tab, x = 7/27/47), vùng chứa phủ
-        // hàng tiêu đề + thanh tab. Phải đặt tường minh: cửa sổ vừa được gộp thành tab (Window ▸ Gộp tất cả cửa sổ)
-        // vẫn giữ khung 48 pt cũ, AppKit không tự bố cục lại.
-        // Thanh tab ẩn: căn giữa đèn theo thanh trên cùng 48 pt như cũ.
-        let tabs = isTabBarVisible(in: window)
-        let height = tabs ? tabBarInset(in: window) : Theme.Chrome.topBarHeight
-        let rowHeight = tabs ? systemTitleRowHeight : height
-        let left: CGFloat = tabs ? 7 : 18
-        guard height >= rowHeight else { return }
+        if isTabBarVisible(in: window) {
+            layoutWithTabBar(in: window, container: container, titlebar: close.superview)
+        } else {
+            layoutTopBar(in: window, container: container)
+        }
+    }
+
+    /// Thanh tab ẩn: căn giữa ba nút theo thanh trên cùng 48 pt.
+    private static func layoutTopBar(in window: NSWindow, container: NSView) {
+        let height = Theme.Chrome.topBarHeight
+        setFrame(of: container, height: height, in: window)
+        for (i, type) in buttonTypes.enumerated() {
+            guard let b = window.standardWindowButton(type) else { continue }
+            let y = ((height - b.frame.height) / 2).rounded()
+            move(b, to: NSPoint(x: 18 + CGFloat(i) * 20, y: y))
+        }
+    }
+
+    /// Thanh tab hiện: trả ba nút về chỗ hệ thống (hàng tiêu đề phía trên thanh tab), vùng chứa phủ hàng tiêu đề + thanh tab.
+    /// Phải đặt tường minh: cửa sổ đang ở khung 48 pt mà được gộp thành tab (Window ▸ Gộp tất cả cửa sổ) giữ nguyên chỗ
+    /// cũ, AppKit không tự bố cục lại. Chưa đo được bố cục hệ thống → không đụng gì, để AppKit tự lo.
+    private static func layoutWithTabBar(in window: NSWindow, container: NSView, titlebar: NSView?) {
+        guard let row = systemRow else { return }
+        let height = tabBarInset(in: window)
+        guard height > row.height else { return }
+        setFrame(of: container, height: height, in: window)
+        if let titlebar { pinTabBarRow(in: titlebar) }
+        for (i, type) in buttonTypes.enumerated() where i < row.buttonX.count {
+            guard let b = window.standardWindowButton(type) else { continue }
+            move(b, to: NSPoint(x: row.buttonX[i], y: height - row.buttonTop - b.frame.height))
+        }
+    }
+
+    /// Cửa sổ ở khung 48 pt được gộp thành tab: AppKit đặt hàng thanh tab tính từ đỉnh theo khung cũ (lệch xuống 8 pt,
+    /// che mép trên nội dung) rồi giữ độ lệch. Chỉ chỉnh đúng hàng con trực tiếp của thanh tiêu đề có chứa `NSTabBar`
+    /// (nhận ra chắc chắn theo lớp); không tìm thấy lớp/hàng đó → không làm gì.
+    private static func pinTabBarRow(in titlebar: NSView) {
+        guard let tabBarClass = NSClassFromString("NSTabBar") else { return }
+        func containsTabBar(_ v: NSView, depth: Int) -> Bool {
+            v.isKind(of: tabBarClass) || (depth > 0 && v.subviews.contains { containsTabBar($0, depth: depth - 1) })
+        }
+        let rows = titlebar.subviews.filter { containsTabBar($0, depth: 4) }
+        guard rows.count == 1, let row = rows.first, row.frame.minY != 0 else { return }
+        row.setFrameOrigin(NSPoint(x: row.frame.minX, y: 0))
+    }
+
+    private static func setFrame(of container: NSView, height: CGFloat, in window: NSWindow) {
+        adjusted.add(window)
         var frame = container.frame
         frame.size.height = height
         frame.origin.y = window.frame.height - height
         if container.frame != frame { container.frame = frame }
-        // Cửa sổ đang ở khung 48 pt mà được gộp thành tab: AppKit đặt hàng thanh tab tính từ đỉnh theo khung cũ
-        // (48 − 28 − 28 = −8) và giữ độ lệch đó → hàng thanh tab (rộng hết thanh tiêu đề, cao = phần dưới hàng tiêu đề)
-        // phải nằm sát đáy vùng tiêu đề.
-        if tabs, let titlebar = close.superview {
-            for v in titlebar.subviews where v.frame.width == titlebar.bounds.width
-                && v.frame.height == height - rowHeight && v.frame.minY != 0 {
-                v.setFrameOrigin(NSPoint(x: v.frame.minX, y: 0))
-            }
-        }
-        let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
-        for (i, type) in buttons.enumerated() {
-            guard let b = window.standardWindowButton(type) else { continue }
-            let y = height - rowHeight + ((rowHeight - b.frame.height) / 2).rounded()
-            let origin = NSPoint(x: left + CGFloat(i) * 20, y: y)
-            if b.frame.origin != origin { b.setFrameOrigin(origin) }
-        }
+    }
+
+    private static func move(_ button: NSView, to origin: NSPoint) {
+        if button.frame.origin != origin { button.setFrameOrigin(origin) }
     }
 }

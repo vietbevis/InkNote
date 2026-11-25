@@ -17,6 +17,7 @@ struct RootView: View {
                 LibraryView()
             }
         }
+        .environment(\.tabBarInset, tabBarInset)
         .padding(.top, tabBarInset)                 // thanh tab hiện → thanh trên cùng nằm dưới thanh tab
         .ignoresSafeArea(.container, edges: .top)   // tràn viền dưới thanh tiêu đề ẩn
         .onChange(of: state.editor?.id) {

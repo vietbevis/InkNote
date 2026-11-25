@@ -10,6 +10,7 @@ struct EditorTopBar: View {
     let onClose: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isFullScreen = false
+    @Environment(\.tabBarInset) private var tabBarInset
 
     private var board: Bool { editor.notebook.isWhiteboard }
     private var busy: Bool { editor.busyMessage != nil }
@@ -40,7 +41,8 @@ struct EditorTopBar: View {
             exportMenu
             ShortcutHelpButton(board: board)
         }
-        .padding(.leading, isFullScreen ? 12 : Theme.Chrome.trafficLightInset)   // toàn màn hình: không còn nút đèn giao thông
+        // Toàn màn hình hoặc thanh tab đang hiện: ba nút đèn giao thông không nằm trong thanh này → bỏ chỗ chừa.
+        .padding(.leading, isFullScreen || tabBarInset > 0 ? 12 : Theme.Chrome.trafficLightInset)
         .onAppear { isFullScreen = NSApp.keyWindow?.styleMask.contains(.fullScreen) ?? false }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { _ in isFullScreen = true }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { _ in isFullScreen = false }
