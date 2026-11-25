@@ -147,6 +147,35 @@ public enum TextMetrics {
         ctx.restoreGState()
     }
 
+    /// Khung bao phần thực sự vẽ ra của hộp chữ (toạ độ trang): nền cả hộp (file cũ), tô nền theo đoạn và
+    /// glyph từng dòng (bỏ khoảng trắng cuối dòng) — không tính phần trống của khung. nil nếu hộp không vẽ gì.
+    public static func inkBounds(_ tc: TextContent, in frame: CGRect, cache: TextLayoutCache = .shared) -> CGRect? {
+        var r = CGRect.null
+        if tc.fill != nil { r = frame.insetBy(dx: -fillOutset.width, dy: -fillOutset.height) }
+        guard !tc.string.isEmpty else { return r.isNull ? nil : r }
+        let lay = frame.height > TextLayout.pathHeight ? tallLayout(tc, frame: frame) : layout(tc, width: frame.width, cache: cache)
+        // Toạ độ path (y hướng lên, gốc ở góc trên-trái khung) → toạ độ trang (y hướng xuống), như `draw`.
+        func toPage(_ b: CGRect) -> CGRect {
+            CGRect(x: frame.minX + b.minX, y: frame.minY - b.maxY, width: b.width, height: b.height)
+        }
+        for (_, p) in lay.highlights { r = r.union(toPage(p.boundingBoxOfPath)) }
+        lay.withFrame { f in
+            let lines = CTFrameGetLines(f) as? [CTLine] ?? []
+            guard !lines.isEmpty else { return }
+            var origins = [CGPoint](repeating: .zero, count: lines.count)
+            CTFrameGetLineOrigins(f, CFRange(location: 0, length: 0), &origins)
+            let base = CTFrameGetPath(f).boundingBoxOfPath.origin
+            for (i, line) in lines.enumerated() {
+                var a: CGFloat = 0, d: CGFloat = 0, l: CGFloat = 0
+                let w = CGFloat(CTLineGetTypographicBounds(line, &a, &d, &l)) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
+                guard w > 0.01 else { continue }
+                let o = CGPoint(x: origins[i].x + base.x, y: origins[i].y + base.y)
+                r = r.union(toPage(CGRect(x: o.x, y: o.y - d, width: w, height: a + d)))
+            }
+        }
+        return r.isNull ? nil : r
+    }
+
     private static func tallLayout(_ tc: TextContent, frame: CGRect) -> TextLayout {
         let fs = CTFramesetterCreateWithAttributedString(ctAttributedString(tc))
         let path = CGPath(rect: CGRect(x: 0, y: -frame.height, width: frame.width, height: frame.height), transform: nil)

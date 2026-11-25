@@ -326,11 +326,30 @@ public enum PageRenderer {
         return r.isNull ? nil : r
     }
 
+    /// Khung bao phần thực sự hiện ra trên bảng: nét, ảnh, và chữ đo theo glyph (không tính phần trống của hộp chữ,
+    /// hộp chữ rỗng bị bỏ qua). nil nếu không có gì để vẽ. Dùng cho xuất file và thumbnail.
+    public static func drawnBounds(of page: Page) -> CGRect? {
+        var r = CGRect.null
+        for s in page.strokes where !s.bounds.isNull { r = r.union(s.bounds) }
+        for e in page.elements {
+            switch e.content {
+            case .image: r = r.union(e.frame)
+            case .text(let tc): if let b = TextMetrics.inkBounds(tc, in: e.frame) { r = r.union(b) }
+            }
+        }
+        return r.isNull ? nil : r
+    }
+
     // MARK: Raster / export
 
-    /// Vùng xuất của bảng trắng: bounds nội dung + lề 40 pt (bảng trống → khung danh nghĩa).
+    /// Lề quanh nội dung khi xuất bảng trắng.
+    public static let boardExportPadding: CGFloat = 32
+
+    /// Vùng xuất của bảng trắng: khung nội dung thật + lề `boardExportPadding`, làm tròn ra điểm nguyên
+    /// (bảng trống → khung danh nghĩa).
     public static func boardExportRegion(_ page: Page) -> CGRect {
-        contentBounds(of: page)?.insetBy(dx: -40, dy: -40) ?? CGRect(origin: .zero, size: Page.whiteboardNominalSize)
+        guard let b = drawnBounds(of: page) else { return CGRect(origin: .zero, size: Page.whiteboardNominalSize) }
+        return b.insetBy(dx: -boardExportPadding, dy: -boardExportPadding).integral
     }
 
     /// Kết quả xuất PNG: dữ liệu, kích thước pixel thật và có bị hạ độ phân giải do vượt giới hạn không.
@@ -436,8 +455,7 @@ public enum PageRenderer {
     public static func thumbnailPNG(for nb: Notebook, assets: AssetStore?, width: CGFloat) -> Data? {
         guard let page = nb.pages.first else { return nil }
         guard nb.isWhiteboard else { return pngData(page: page, assets: assets, width: width) }
-        var region = contentBounds(of: page)?.insetBy(dx: -40, dy: -40)
-            ?? CGRect(origin: .zero, size: Page.whiteboardNominalSize)
+        var region = boardExportRegion(page)
         region.size.width = max(region.width, 200)
         region.size.height = max(region.height, 120)
         // Chặn cả chiều cao: nội dung rất dài/hẹp không được tạo bitmap khổng lồ.

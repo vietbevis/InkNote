@@ -19,7 +19,7 @@ final class BoardExportTests: XCTestCase {
         let doc = try XCTUnwrap(CGPDFDocument(url as CFURL))
         XCTAssertEqual(doc.numberOfPages, 1)
         let box = try XCTUnwrap(doc.page(at: 1)).getBoxRect(.mediaBox)
-        let region = a.bounds.union(b.bounds).insetBy(dx: -40, dy: -40)
+        let region = a.bounds.union(b.bounds).insetBy(dx: -PageRenderer.boardExportPadding, dy: -PageRenderer.boardExportPadding).integral
         XCTAssertEqual(box.width, region.width, accuracy: 0.5)
         XCTAssertEqual(box.height, region.height, accuracy: 0.5)
     }
@@ -29,13 +29,47 @@ final class BoardExportTests: XCTestCase {
         let ed = try board([a, b])
         let data = try XCTUnwrap(ed.pagePNGData(at: 0, scale: 2))
         let rep = try XCTUnwrap(NSBitmapImageRep(data: data))
-        let region = a.bounds.union(b.bounds).insetBy(dx: -40, dy: -40)
+        let region = a.bounds.union(b.bounds).insetBy(dx: -PageRenderer.boardExportPadding, dy: -PageRenderer.boardExportPadding).integral
         XCTAssertEqual(CGFloat(rep.pixelsWide), (region.width * 2).rounded(), accuracy: 1)
         XCTAssertEqual(CGFloat(rep.pixelsHigh), (region.height * 2).rounded(), accuracy: 1)
 
         let huge = try board([Fixtures.line(from: -50_000, to: 50_000, y: 0)])
         let big = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(huge.pagePNGData(at: 0, scale: 3))))
         XCTAssertLessThanOrEqual(max(big.pixelsWide, big.pixelsHigh), 16_384)
+    }
+
+    /// Hộp chữ rộng nhưng chữ ngắn, hộp chữ rỗng: vùng xuất bám theo glyph, không theo khung hộp.
+    func testBoardExportRegionFitsTextGlyphsNotBoxFrame() {
+        let tc = TextContent(string: "Hi", fontSize: 16, color: .ink)
+        let frame = CGRect(x: 100, y: 100, width: 600, height: 400)
+        let empty = PageElement(frame: CGRect(x: 2_000, y: 2_000, width: 300, height: 40),
+                                content: .text(TextContent(string: "", fontSize: 16, color: .ink)))
+        let page = Page(size: Page.whiteboardNominalSize, background: .paper(.blank), strokes: [],
+                        elements: [PageElement(frame: frame, content: .text(tc)), empty])
+        let ink = try! XCTUnwrap(TextMetrics.inkBounds(tc, in: frame))
+        XCTAssertGreaterThan(ink.width, 5)
+        XCTAssertLessThan(ink.width, 60)
+        XCTAssertLessThan(ink.height, 30)
+        XCTAssertTrue(frame.insetBy(dx: -1, dy: -1).contains(ink))
+        let region = PageRenderer.boardExportRegion(page)
+        let pad = PageRenderer.boardExportPadding
+        XCTAssertEqual(region.minX, ink.minX - pad, accuracy: 1)
+        XCTAssertEqual(region.minY, ink.minY - pad, accuracy: 1)
+        XCTAssertEqual(region.width, ink.width + pad * 2, accuracy: 2)
+        XCTAssertEqual(region.height, ink.height + pad * 2, accuracy: 2)
+    }
+
+    func testBoardExportRegionIncludesLegacyFillAndImages() {
+        var filled = TextContent(string: "a", fontSize: 16, color: .ink)
+        filled.fill = RGBA(1, 0, 0)
+        let tf = CGRect(x: 0, y: 0, width: 200, height: 50)
+        let img = PageElement(frame: CGRect(x: 500, y: 500, width: 100, height: 80), content: .image(asset: "x"))
+        let page = Page(size: Page.whiteboardNominalSize, background: .paper(.blank), strokes: [],
+                        elements: [PageElement(frame: tf, content: .text(filled)), img])
+        let b = try! XCTUnwrap(PageRenderer.drawnBounds(of: page))
+        XCTAssertTrue(b.contains(tf.insetBy(dx: -TextMetrics.fillOutset.width, dy: -TextMetrics.fillOutset.height)))
+        XCTAssertTrue(b.contains(img.frame))
+        XCTAssertNil(PageRenderer.drawnBounds(of: Page(size: Page.whiteboardNominalSize, background: .paper(.blank))))
     }
 }
 
