@@ -510,7 +510,11 @@ public final class NotebookEditor: ObservableObject {
 
     /// Định tuyến lệnh kiểu: host đang soạn → hộp chữ đang chọn (có hoàn tác) → kiểu mặc định.
     public func applyTextStyle(_ change: TextStyleChange) {
-        for h in hosts.values { if h.host?.applyTextStyle(change) == true { refreshTextStyleState(); return } }
+        for h in hosts.values { if h.host?.applyTextStyle(change) == true {
+            // Host đã đẩy kiểu trộn mới vào `textStyle` (flush) → ghi nhớ thuộc tính vừa đổi làm mặc định.
+            rememberTextDefault(change, from: textStyle.current, align: textStyle.align)
+            refreshTextStyleState(); return
+        } }
         let targets = selectedTextElements()
         if let pid = targets.first?.pageID {
             let ids = Set(targets.map(\.element.id))
@@ -526,10 +530,36 @@ public final class NotebookEditor: ObservableObject {
                     p.elements[k].frame = n.fittedFrame(p.elements[k].frame)
                 }
             }
+            if let tc = selectedTextElements().compactMap({ e -> TextContent? in
+                if case .text(let tc) = e.element.content { return tc }; return nil
+            }).first {
+                rememberTextDefault(change, from: tc.styles(in: nil), align: tc.align)
+            }
         } else {
             textDefaults = textDefaults.applying(change, to: nil)
         }
         refreshTextStyleState()
+    }
+
+    /// Kiểu người dùng chọn gần nhất thành kiểu mặc định của hộp chữ mới. Quy tắc: chỉ lệnh kiểu tường minh mới gọi
+    /// hàm này (chọn/bấm vào hộp có sẵn chỉ ĐỌC kiểu, không ghi đè); lệnh áp cho một đoạn bôi đen hay chỉ con trỏ
+    /// cũng cập nhật mặc định, và chỉ thuộc tính vừa đổi được chép (kết quả sau khi áp, nên bật/tắt B/I/U và tô nền
+    /// khớp đúng thứ người dùng thấy). Giá trị trộn (nil / .mixed) không xác định → giữ mặc định cũ.
+    private func rememberTextDefault(_ change: TextStyleChange, from m: MixedTextStyle, align: TextAlign) {
+        switch change {
+        case .fontSize, .fontSizeStep: if let v = m.fontSize { textDefaults.fontSize = v }
+        case .bold: textDefaults.bold = m.bold
+        case .italic: textDefaults.italic = m.italic
+        case .underline: textDefaults.underline = m.underline
+        case .color: if let c = m.color { textDefaults.color = c }
+        case .highlight:
+            switch m.highlight {
+            case .off: textDefaults.highlight = nil
+            case .uniform(let c): textDefaults.highlight = c
+            case .mixed: break
+            }
+        case .align: textDefaults.align = align
+        }
     }
 
     /// Cập nhật `textStyle` từ hộp đang chọn hoặc mặc định (khi đang soạn thì host tự đẩy trạng thái).

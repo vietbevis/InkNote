@@ -8,13 +8,15 @@ private final class StyleHost: PageCanvasHost {
     var handled: [TextStyleChange] = []
     var rects: [CGRect?] = []
     var accepts: Bool
+    /// Giống host thật: sau khi áp lệnh, đẩy kiểu trộn mới vào thanh tuỳ chọn.
+    var afterApply: ((TextStyleChange) -> Void)?
     init(_ id: UUID, accepts: Bool) { pageID = id; self.accepts = accepts }
     func setNeedsRedraw(_ rect: CGRect?) { rects.append(rect) }
     func commitTextEditing() {}
     func toolChanged() {}
     func applyTextStyle(_ change: TextStyleChange) -> Bool {
         guard accepts else { return false }
-        handled.append(change); return true
+        handled.append(change); afterApply?(change); return true
     }
 }
 
@@ -187,5 +189,47 @@ final class TextStyleRoutingTests: XCTestCase {
         ed.select(on: pid, strokes: [], elements: [el.id])
         ed.mutatePage(pid) { $0.elements.removeAll() }
         XCTAssertFalse(ed.selectionHasText, "hộp chữ bị xoá (vd. hoàn tác) thì không còn chữ trong vùng chọn")
+    }
+
+    // MARK: - Kiểu hộp chữ mới = kiểu người dùng chọn gần nhất
+
+    func testSelectedBoxChangesBecomeNewBoxDefaults() throws {
+        let (ed, pid, el) = try setup()
+        ed.select(on: pid, strokes: [], elements: [el.id])
+        let red = RGBA(1, 0, 0, 1)
+        ed.applyTextStyle(.fontSize(32)); ed.applyTextStyle(.bold); ed.applyTextStyle(.color(red)); ed.applyTextStyle(.align(.center))
+        XCTAssertEqual(ed.textDefaults.fontSize, 32)
+        XCTAssertTrue(ed.textDefaults.bold)
+        XCTAssertEqual(ed.textDefaults.color, red)
+        XCTAssertEqual(ed.textDefaults.align, .center)
+    }
+
+    func testEditingHostChangesBecomeNewBoxDefaults() throws {
+        let (ed, pid, _) = try setup()
+        let host = StyleHost(pid, accepts: true)
+        host.afterApply = { [unowned ed] c in
+            var m = ed.textStyle.current
+            switch c {
+            case .bold: m.bold.toggle()
+            case .fontSize(let v): m.fontSize = v
+            default: break
+            }
+            ed.textStyle.setIfChanged(current: m, align: ed.textStyle.align)
+        }
+        ed.register(host)
+        ed.applyTextStyle(.fontSize(40)); ed.applyTextStyle(.bold)
+        XCTAssertEqual(ed.textDefaults.fontSize, 40)
+        XCTAssertTrue(ed.textDefaults.bold)
+        // chỉ lệnh của người dùng mới đổi mặc định: đổi kiểu hiển thị thanh (chọn hộp khác) không ghi đè
+        ed.textStyle.setIfChanged(current: MixedTextStyle(fontSize: 10, color: .ink), align: .left)
+        XCTAssertEqual(ed.textDefaults.fontSize, 40)
+    }
+
+    func testSelectingBoxDoesNotOverwriteDefaults() throws {
+        let (ed, pid, el) = try setup()
+        ed.applyTextStyle(.fontSize(32))
+        ed.select(on: pid, strokes: [], elements: [el.id])
+        ed.refreshTextStyleState()
+        XCTAssertEqual(ed.textDefaults.fontSize, 32)
     }
 }
