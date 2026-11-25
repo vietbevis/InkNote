@@ -6,8 +6,34 @@ public struct TextStyle: Codable, Hashable, Sendable {
     public var italic: Bool
     public var underline: Bool
     public var color: RGBA
-    public init(fontSize: CGFloat, bold: Bool = false, italic: Bool = false, underline: Bool = false, color: RGBA) {
+    /// Màu tô nền phía sau đoạn chữ (như bút dạ quang); nil = không tô.
+    public var highlight: RGBA?
+    public init(fontSize: CGFloat, bold: Bool = false, italic: Bool = false, underline: Bool = false, color: RGBA,
+                highlight: RGBA? = nil) {
         self.fontSize = fontSize; self.bold = bold; self.italic = italic; self.underline = underline; self.color = color
+        self.highlight = highlight
+    }
+
+    private enum CodingKeys: String, CodingKey { case fontSize, bold, italic, underline, color, highlight }
+
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        fontSize = try c.decode(CGFloat.self, forKey: .fontSize)
+        bold = try c.decodeIfPresent(Bool.self, forKey: .bold) ?? false
+        italic = try c.decodeIfPresent(Bool.self, forKey: .italic) ?? false
+        underline = try c.decodeIfPresent(Bool.self, forKey: .underline) ?? false
+        color = try c.decode(RGBA.self, forKey: .color)
+        highlight = try c.decodeIfPresent(RGBA.self, forKey: .highlight)
+    }
+
+    public func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encode(fontSize, forKey: .fontSize)
+        try c.encode(bold, forKey: .bold)
+        try c.encode(italic, forKey: .italic)
+        try c.encode(underline, forKey: .underline)
+        try c.encode(color, forKey: .color)
+        try c.encodeIfPresent(highlight, forKey: .highlight)
     }
 }
 
@@ -20,7 +46,16 @@ public struct TextRun: Codable, Hashable, Sendable {
 public enum TextAlign: String, Codable, Sendable, CaseIterable { case left, center, right }
 
 public enum TextStyleChange: Equatable, Sendable {
-    case fontSize(CGFloat), fontSizeStep(Int), bold, italic, underline, color(RGBA), fill(RGBA?), align(TextAlign)
+    /// `highlight`: tô nền theo đoạn. Cùng màu đang phủ cả đoạn → bỏ tô; nil → bỏ tô.
+    /// (Nền cả hộp `fill` chỉ còn được đọc/vẽ cho file cũ, không còn lệnh nào tạo ra.)
+    case fontSize(CGFloat), fontSizeStep(Int), bold, italic, underline, color(RGBA), highlight(RGBA?), align(TextAlign)
+}
+
+/// Trạng thái tô nền của một vùng: không tô, một màu, hay nhiều màu / chỗ có chỗ không.
+public enum MixedHighlight: Equatable, Sendable {
+    case off, uniform(RGBA), mixed
+    public init(_ c: RGBA?) { self = c.map { .uniform($0) } ?? .off }
+    public var color: RGBA? { if case .uniform(let c) = self { return c }; return nil }
 }
 
 public struct MixedTextStyle: Equatable, Sendable {
@@ -29,8 +64,11 @@ public struct MixedTextStyle: Equatable, Sendable {
     public var italic: Bool
     public var underline: Bool
     public var color: RGBA?
-    public init(fontSize: CGFloat? = nil, bold: Bool = false, italic: Bool = false, underline: Bool = false, color: RGBA? = nil) {
+    public var highlight: MixedHighlight
+    public init(fontSize: CGFloat? = nil, bold: Bool = false, italic: Bool = false, underline: Bool = false, color: RGBA? = nil,
+                highlight: MixedHighlight = .off) {
         self.fontSize = fontSize; self.bold = bold; self.italic = italic; self.underline = underline; self.color = color
+        self.highlight = highlight
     }
 }
 
@@ -38,9 +76,9 @@ extension TextContent {
     public static let fontSizeSteps: [CGFloat] = [10, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64]
 
     public var baseStyle: TextStyle {
-        get { TextStyle(fontSize: fontSize, bold: bold, italic: italic, underline: underline, color: color) }
+        get { TextStyle(fontSize: fontSize, bold: bold, italic: italic, underline: underline, color: color, highlight: highlight) }
         set { fontSize = newValue.fontSize; bold = newValue.bold; italic = newValue.italic
-              underline = newValue.underline; color = newValue.color }
+              underline = newValue.underline; color = newValue.color; highlight = newValue.highlight }
     }
 
     public func effectiveRuns() -> [TextRun] {
@@ -83,7 +121,8 @@ extension TextContent {
         let rs = effectiveRuns()
         guard !rs.isEmpty else {
             let b = baseStyle
-            return MixedTextStyle(fontSize: b.fontSize, bold: b.bold, italic: b.italic, underline: b.underline, color: b.color)
+            return MixedTextStyle(fontSize: b.fontSize, bold: b.bold, italic: b.italic, underline: b.underline, color: b.color,
+                                  highlight: MixedHighlight(b.highlight))
         }
         let r = clamp(range)
         var picked: [TextStyle] = []
@@ -102,7 +141,8 @@ extension TextContent {
         return MixedTextStyle(
             fontSize: picked.allSatisfy { $0.fontSize == f.fontSize } ? f.fontSize : nil,
             bold: picked.allSatisfy(\.bold), italic: picked.allSatisfy(\.italic), underline: picked.allSatisfy(\.underline),
-            color: picked.allSatisfy { $0.color == f.color } ? f.color : nil)
+            color: picked.allSatisfy { $0.color == f.color } ? f.color : nil,
+            highlight: picked.allSatisfy { $0.highlight == f.highlight } ? MixedHighlight(f.highlight) : .mixed)
     }
 
     /// Cỡ chữ gốc (đơn vị trang) từ cỡ hiển thị `screenSize` ở hệ số `zoom`, làm tròn 0.01 để tránh sai số float
@@ -127,7 +167,6 @@ extension TextContent {
     public func applying(_ change: TextStyleChange, to range: NSRange?) -> TextContent {
         var out = self
         switch change {
-        case .fill(let c): out.fill = c; return out.normalized()
         case .align(let a): out.align = a; return out.normalized()
         default: break
         }
@@ -142,6 +181,11 @@ extension TextContent {
             default: return true
             }
         }()
+        // Tô nền: cùng màu đang phủ cả vùng → bỏ tô; nil → bỏ tô; còn lại → tô màu đó.
+        let newHighlight: RGBA? = {
+            guard case .highlight(let c) = change, let c else { return nil }
+            return styles(in: whole && (string as NSString).length == 0 ? nil : r).highlight == .uniform(c) ? nil : c
+        }()
         func mutate(_ s: inout TextStyle) {
             switch change {
             case .fontSize(let v): s.fontSize = v
@@ -150,7 +194,8 @@ extension TextContent {
             case .italic: s.italic = on
             case .underline: s.underline = on
             case .color(let c): s.color = c
-            case .fill, .align: break
+            case .highlight: s.highlight = newHighlight
+            case .align: break
             }
         }
         // tách run tại biên vùng chọn rồi áp kiểu

@@ -56,6 +56,8 @@ public enum TextMetrics {
             if s.underline {
                 a[NSAttributedString.Key(kCTUnderlineStyleAttributeName as String)] = CTUnderlineStyle.single.rawValue
             }
+            // CoreText không vẽ màu nền → khoá riêng, `draw` tự tô trước khi vẽ chữ.
+            if let h = s.highlight { a[highlightKey] = h.cgColor }
             return a
         }
         if tc.string.isEmpty {
@@ -72,6 +74,9 @@ public enum TextMetrics {
         }
         return out as CFAttributedString
     }
+
+    /// Khoá thuộc tính CoreText mang màu tô nền (CGColor) của một đoạn.
+    static let highlightKey = NSAttributedString.Key("InkNoteHighlightCG")
 
     private static func framesetter(_ tc: TextContent, empty: Bool = false) -> CTFramesetter {
         CTFramesetterCreateWithAttributedString(ctAttributedString(tc, empty: empty))
@@ -115,8 +120,63 @@ public enum TextMetrics {
         ctx.textMatrix = .identity
         let path = CGPath(rect: CGRect(x: 0, y: -h, width: frame.width, height: h), transform: nil)
         let ctFrame = CTFramesetterCreateFrame(fs, CFRange(location: 0, length: 0), path, nil)
+        for (color, p) in highlightPaths(ctFrame) {
+            ctx.setFillColor(color)
+            ctx.addPath(p)
+            ctx.fillPath()
+        }
         CTFrameDraw(ctFrame, ctx)
         ctx.restoreGState()
+    }
+
+    /// Hình tô nền theo đoạn (toạ độ của path CTFrame, y hướng lên), gộp theo màu.
+    ///
+    /// Mỗi dòng phủ từ đỉnh ascent tới đáy descent; giữa hai dòng liền nhau ranh giới đặt ở giữa khoảng cách
+    /// (đáy dòng trên … đỉnh dòng dưới) → các dải liền mạch, không hở, không chồng. Mọi hình chữ nhật cùng màu
+    /// nằm trong một path và được tô một lần, nên mép chung không bị khử răng cưa hai lần (không có vệt mờ/đậm).
+    static func highlightPaths(_ frame: CTFrame) -> [(CGColor, CGPath)] {
+        let lines = CTFrameGetLines(frame) as? [CTLine] ?? []
+        guard !lines.isEmpty else { return [] }
+        var origins = [CGPoint](repeating: .zero, count: lines.count)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
+        // Gốc dòng tính từ góc dưới-trái khung bao của path → đổi về toạ độ của path.
+        let base = CTFrameGetPath(frame).boundingBoxOfPath.origin
+        origins = origins.map { CGPoint(x: $0.x + base.x, y: $0.y + base.y) }
+        var metrics: [(ascent: CGFloat, descent: CGFloat)] = []
+        for line in lines {
+            var a: CGFloat = 0, d: CGFloat = 0, l: CGFloat = 0
+            _ = CTLineGetTypographicBounds(line, &a, &d, &l)
+            metrics.append((a, d))
+        }
+        var out: [(CGColor, CGMutablePath)] = []
+        for (i, line) in lines.enumerated() {
+            let o = origins[i]
+            var top = o.y + metrics[i].ascent
+            var bottom = o.y - metrics[i].descent
+            if i > 0 {
+                let prevBottom = origins[i - 1].y - metrics[i - 1].descent
+                top = (prevBottom + top) / 2
+            }
+            if i + 1 < lines.count {
+                let nextTop = origins[i + 1].y + metrics[i + 1].ascent
+                bottom = (bottom + nextTop) / 2
+            }
+            guard top > bottom else { continue }
+            for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+                let attrs = CTRunGetAttributes(run) as NSDictionary
+                guard let raw = attrs[highlightKey.rawValue], CFGetTypeID(raw as CFTypeRef) == CGColor.typeID else { continue }
+                let color = raw as! CGColor
+                let range = CTRunGetStringRange(run)
+                let x0 = CTLineGetOffsetForStringIndex(line, range.location, nil)
+                let w = CGFloat(CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), nil, nil, nil))
+                guard w > 0 else { continue }
+                let r = CGRect(x: o.x + x0, y: bottom, width: w, height: top - bottom)
+                if let k = out.firstIndex(where: { $0.0 == color }) { out[k].1.addRect(r) } else {
+                    let p = CGMutablePath(); p.addRect(r); out.append((color, p))
+                }
+            }
+        }
+        return out
     }
 }
 

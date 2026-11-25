@@ -148,20 +148,23 @@ public struct TextContent: Codable, Hashable, Sendable {
     public var bold: Bool = false
     public var italic: Bool = false
     public var underline: Bool = false
+    /// Tô nền theo đoạn của kiểu cơ sở (thường nil; dùng cho chữ gõ tiếp ở kiểu mặc định).
+    public var highlight: RGBA?
     /// Kiểu theo đoạn (độ dài UTF-16). nil = cả chuỗi một kiểu cơ sở.
     public var runs: [TextRun]?
+    /// Nền cả hộp — chỉ còn để đọc/vẽ file cũ; giao diện không còn tạo ra (thay bằng `highlight` theo đoạn).
     public var fill: RGBA?
     public var align: TextAlign = .left
 
     public init(string: String, fontSize: CGFloat, color: RGBA, bold: Bool = false,
-                italic: Bool = false, underline: Bool = false,
+                italic: Bool = false, underline: Bool = false, highlight: RGBA? = nil,
                 runs: [TextRun]? = nil, fill: RGBA? = nil, align: TextAlign = .left) {
         self.string = string; self.fontSize = fontSize; self.color = color; self.bold = bold
-        self.italic = italic; self.underline = underline
+        self.italic = italic; self.underline = underline; self.highlight = highlight
         self.runs = runs; self.fill = fill; self.align = align
     }
 
-    private enum CodingKeys: String, CodingKey { case string, fontSize, color, bold, italic, underline, runs, fill, align }
+    private enum CodingKeys: String, CodingKey { case string, fontSize, color, bold, italic, underline, highlight, runs, fill, align }
 
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -171,6 +174,7 @@ public struct TextContent: Codable, Hashable, Sendable {
         bold = try c.decodeIfPresent(Bool.self, forKey: .bold) ?? false
         italic = try c.decodeIfPresent(Bool.self, forKey: .italic) ?? false
         underline = try c.decodeIfPresent(Bool.self, forKey: .underline) ?? false
+        highlight = try c.decodeIfPresent(RGBA.self, forKey: .highlight)
         runs = try c.decodeIfPresent([TextRun].self, forKey: .runs)
         fill = try c.decodeIfPresent(RGBA.self, forKey: .fill)
         align = try c.decodeIfPresent(TextAlign.self, forKey: .align) ?? .left
@@ -184,6 +188,7 @@ public struct TextContent: Codable, Hashable, Sendable {
         try c.encode(bold, forKey: .bold)
         if italic { try c.encode(italic, forKey: .italic) }
         if underline { try c.encode(underline, forKey: .underline) }
+        try c.encodeIfPresent(highlight, forKey: .highlight)
         try c.encodeIfPresent(runs, forKey: .runs)
         try c.encodeIfPresent(fill, forKey: .fill)
         if align != .left { try c.encode(align, forKey: .align) }

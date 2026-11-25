@@ -174,7 +174,7 @@ public enum RichTextEditing {
     // MARK: Apply
 
     /// Áp một thay đổi kiểu cho NSTextView đang soạn: có bôi đen → sửa thuộc tính đoạn (undo của text view);
-    /// không → đổi typing attributes. `fill` và `align` là kiểu cả hộp → có trong hộp trả về.
+    /// không → đổi typing attributes. `align` là kiểu cả hộp → có trong hộp trả về.
     ///
     /// Nhận và trả hộp theo giá trị (không `inout`): `didChangeText()` bên trong phát `textDidChange`, và canvas
     /// đọc lại hộp đang soạn trong handler đó. Với `inout` trỏ vào thuộc tính của canvas, lần đọc ấy chồng lên lần
@@ -183,9 +183,6 @@ public enum RichTextEditing {
     public static func apply(_ change: TextStyleChange, to tv: NSTextView, box original: TextContent, zoom: CGFloat) -> TextContent {
         var box = original
         switch change {
-        case .fill(let c):
-            box.fill = c
-            return box
         case .align(let a):
             box.align = a
             guard let storage = tv.textStorage else { return box }

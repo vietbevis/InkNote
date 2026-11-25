@@ -46,7 +46,7 @@ final class RichTextEditingTests: XCTestCase {
             let sel = NSRange(location: 0, length: 6)   // "Câu 1."
             h.tv.setSelectedRange(sel)
             for change: TextStyleChange in [.bold, .italic, .underline, .fontSizeStep(1), .fontSize(24),
-                                            .color(red), .align(.center), .fill(yellow)] {
+                                            .color(red), .align(.center), .highlight(yellow)] {
                 h.apply(change)
             }
             let c = h.current
@@ -57,12 +57,14 @@ final class RichTextEditingTests: XCTestCase {
             XCTAssertTrue(s.underline, "zoom \(zoom)")
             XCTAssertEqual(s.fontSize, 24, "zoom \(zoom)")
             XCTAssertEqual(s.color, red, "zoom \(zoom)")
+            XCTAssertEqual(s.highlight, .uniform(yellow), "zoom \(zoom)")
             // Phần không bôi đen giữ kiểu cũ.
             let rest = c.styles(in: NSRange(location: 7, length: 4))
             XCTAssertFalse(rest.bold, "zoom \(zoom)")
             XCTAssertEqual(rest.fontSize, 16, "zoom \(zoom)")
             XCTAssertEqual(h.box.align, .center)
-            XCTAssertEqual(h.box.fill, yellow)
+            XCTAssertEqual(rest.highlight, .off, "zoom \(zoom)")
+            XCTAssertNil(h.box.fill)
             XCTAssertGreaterThan(h.syncCount, 0, "đường textDidChange (gọi lại canvas) phải được chạy")
         }
     }

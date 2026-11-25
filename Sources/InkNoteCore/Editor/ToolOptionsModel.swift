@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// Nhóm tuỳ chọn hiển thị trong bảng công cụ nổi, theo công cụ đang chọn.
 public enum ToolOptionSection: String, Sendable, Equatable {
-    case colors, widths, pressure, straighten, eraserMode, eraserSize, textSize, textStyle, textFill, textAlign, hint, recolor, duplicate, delete
+    case colors, widths, pressure, straighten, eraserMode, eraserSize, textSize, textStyle, textHighlight, textAlign, hint, recolor, duplicate, delete
 }
 
 /// Logic thuần của thanh tuỳ chọn theo ngữ cảnh: công cụ nào hiện nhóm nào, các mức độ dày, dòng gợi ý.
@@ -15,9 +15,9 @@ public enum ToolOptionsModel {
         case .lasso:
             guard hasSelection else { return [.hint] }
             return selectionHasText
-                ? [.recolor, .textSize, .textStyle, .textFill, .textAlign, .duplicate, .delete]
+                ? [.recolor, .textSize, .textStyle, .textHighlight, .textAlign, .duplicate, .delete]
                 : [.recolor, .duplicate, .delete]
-        case .text: return [.colors, .textSize, .textStyle, .textFill, .textAlign]
+        case .text: return [.colors, .textSize, .textStyle, .textHighlight, .textAlign]
         case .hand: return [.hint]
         }
     }

@@ -139,7 +139,7 @@ public enum SampleLibrary {
     // MARK: Handwriting-like strokes
 
     /// Một dòng "chữ viết tay": các từ là đường lượn có vòng, độ dài và khoảng cách ngẫu nhiên.
-    /// Hộp chữ nhiều kiểu (đậm + màu + cỡ khác nhau, nghiêng, gạch chân, nền vàng nhạt, căn giữa).
+    /// Hộp chữ nhiều kiểu (đậm + màu + cỡ khác nhau, nghiêng, gạch chân, tô nền theo đoạn (dạ quang), căn giữa).
     static func styledSample() -> TextContent {
         var tc = TextContent(string: "Câu 1. Tính giá trị của biểu thức 2x + 3 khi x = 2. Đáp án đúng là 7 👍", fontSize: 16, color: .ink)
         func r(_ s: String) -> NSRange { (tc.string as NSString).range(of: s) }
@@ -149,7 +149,8 @@ public enum SampleLibrary {
         tc = tc.applying(.italic, to: r("biểu thức"))
         tc = tc.applying(.underline, to: r("2x + 3"))
         tc = tc.applying(.color(RGBA(0.12, 0.36, 0.85)), to: r("2x + 3"))
-        tc = tc.applying(.fill(RGBA(1.0, 0.95, 0.65)), to: nil)
+        tc = tc.applying(.highlight(RGBA(1.0, 0.93, 0.55)), to: r("Đáp án đúng là 7"))
+        tc = tc.applying(.highlight(RGBA(0.80, 0.92, 1.00)), to: r("biểu thức 2x + 3 khi x = 2."))
         tc = tc.applying(.align(.center), to: nil)
         return tc
     }

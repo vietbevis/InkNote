@@ -499,7 +499,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         guard let tv = textView, let editor else { return }
         editor.textStyle.isEditing = true
         editor.textStyle.setIfChanged(current: RichTextEditing.mixedStyle(of: tv, box: editingContent, zoom: 1),
-                                      fill: editingContent.fill, align: editingContent.align)
+                                      align: editingContent.align)
     }
 
     func textDidChange(_ notification: Notification) { syncTextBox() }

@@ -15,18 +15,18 @@ final class ToolOptionsModelTests: XCTestCase {
     func testOtherTools() {
         XCTAssertEqual(ToolOptionsModel.sections(for: .highlighter, hasSelection: false), [.colors, .widths, .straighten])
         XCTAssertEqual(ToolOptionsModel.sections(for: .eraser, hasSelection: false), [.eraserMode, .eraserSize])
-        XCTAssertEqual(ToolOptionsModel.sections(for: .text, hasSelection: false), [.colors, .textSize, .textStyle, .textFill, .textAlign])
+        XCTAssertEqual(ToolOptionsModel.sections(for: .text, hasSelection: false), [.colors, .textSize, .textStyle, .textHighlight, .textAlign])
         XCTAssertEqual(ToolOptionsModel.sections(for: .hand, hasSelection: true), [.hint])
     }
 
     func testTextToolSections() {
         XCTAssertEqual(ToolOptionsModel.sections(for: .text, hasSelection: false),
-                       [.colors, .textSize, .textStyle, .textFill, .textAlign])
+                       [.colors, .textSize, .textStyle, .textHighlight, .textAlign])
     }
 
     func testLassoWithTextSelectionShowsTextControls() {
         XCTAssertEqual(ToolOptionsModel.sections(for: .lasso, hasSelection: true, selectionHasText: true),
-                       [.recolor, .textSize, .textStyle, .textFill, .textAlign, .duplicate, .delete])
+                       [.recolor, .textSize, .textStyle, .textHighlight, .textAlign, .duplicate, .delete])
         XCTAssertEqual(ToolOptionsModel.sections(for: .lasso, hasSelection: true, selectionHasText: false),
                        [.recolor, .duplicate, .delete])
         XCTAssertEqual(ToolOptionsModel.sections(for: .lasso, hasSelection: false, selectionHasText: true), [.hint])

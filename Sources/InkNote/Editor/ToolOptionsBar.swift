@@ -49,7 +49,7 @@ struct ToolOptionsBar: View {
         case .textSize:
             TextSizeControls(editor: editor, style: editor.textStyle)
         case .textStyle: TextStyleControls(editor: editor, style: editor.textStyle)
-        case .textFill: TextFillControls(editor: editor, style: editor.textStyle)
+        case .textHighlight: TextHighlightControls(editor: editor, style: editor.textStyle)
         case .textAlign: TextAlignControls(editor: editor, style: editor.textStyle)
         case .hint:
             Text(ToolOptionsModel.hint(for: tool) ?? "")

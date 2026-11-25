@@ -58,11 +58,8 @@ final class RichTextTests: XCTestCase {
         XCTAssertEqual(base("a", size: 64).applying(.fontSizeStep(1), to: nil).fontSize, 64)
     }
 
-    func testFillAndAlignAreBoxLevel() {
+    func testAlignIsBoxLevel() {
         let o = base("ABCDEF")
-        let red = RGBA(1, 0, 0)
-        let f = o.applying(.fill(red), to: NSRange(location: 1, length: 2))
-        XCTAssertEqual(f.fill, red); XCTAssertEqual(f.runs, o.runs); XCTAssertEqual(f.baseStyle, o.baseStyle)
         let a = o.applying(.align(.center), to: NSRange(location: 1, length: 2))
         XCTAssertEqual(a.align, .center); XCTAssertEqual(a.runs, o.runs); XCTAssertNil(a.fill)
     }

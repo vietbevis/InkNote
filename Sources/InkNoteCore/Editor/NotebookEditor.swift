@@ -528,7 +528,7 @@ public final class NotebookEditor: ObservableObject {
         }
         guard let first = els.first else {
             let m = textDefaults.styles(in: nil)
-            textStyle.setIfChanged(current: m, fill: textDefaults.fill, align: textDefaults.align)
+            textStyle.setIfChanged(current: m, align: textDefaults.align)
             return
         }
         var m = first.styles(in: nil)
@@ -536,9 +536,10 @@ public final class NotebookEditor: ObservableObject {
             let o = tc.styles(in: nil)
             if o.fontSize != m.fontSize { m.fontSize = nil }
             if o.color != m.color { m.color = nil }
+            if o.highlight != m.highlight { m.highlight = .mixed }
             m.bold = m.bold && o.bold; m.italic = m.italic && o.italic; m.underline = m.underline && o.underline
         }
-        textStyle.setIfChanged(current: m, fill: first.fill, align: first.align)
+        textStyle.setIfChanged(current: m, align: first.align)
     }
 
     public func duplicateSelection() {

@@ -69,8 +69,9 @@ struct TextStyleControls: View {
     }
 }
 
-/// Màu nền hộp chữ: "Không nền", vài màu nhạt và ColorPicker.
-struct TextFillControls: View {
+/// Tô nền theo đoạn (như bút dạ quang phía sau chữ): "Không nền", vài màu nhạt và ColorPicker.
+/// Bấm lại đúng màu đang tô cả vùng chọn = bỏ tô.
+struct TextHighlightControls: View {
     let editor: NotebookEditor
     @ObservedObject var style: TextStyleState
 
@@ -81,19 +82,19 @@ struct TextFillControls: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Image(systemName: "paintbucket")
+            Image(systemName: "highlighter")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.textSecondary)
                 .padding(.trailing, 2)
                 .accessibilityHidden(true)
-            NoFillSwatch(selected: style.fill == nil) { editor.applyTextStyle(.fill(nil)) }
+            NoFillSwatch(selected: style.current.highlight == .off) { editor.applyTextStyle(.highlight(nil)) }
             ForEach(Self.palette, id: \.self) { c in
-                ColorSwatch(color: Color(nsColor: c.nsColor), selected: style.fill == c, help: "Màu nền hộp chữ") {
-                    editor.applyTextStyle(.fill(c))
+                ColorSwatch(color: Color(nsColor: c.nsColor), selected: style.current.highlight == .uniform(c), help: "Tô nền chữ") {
+                    editor.applyTextStyle(.highlight(c))
                 }
             }
-            CustomColorButton(custom: style.fill.flatMap { Self.palette.contains($0) ? nil : $0.withAlpha(1).nsColor }) { ns in
-                editor.applyTextStyle(.fill(RGBA(nsColor: ns)))
+            CustomColorButton(custom: style.current.highlight.color.flatMap { Self.palette.contains($0) ? nil : $0.withAlpha(1).nsColor }) { ns in
+                editor.applyTextStyle(.highlight(RGBA(nsColor: ns)))
             }
         }
         .padding(.leading, 6)
@@ -118,8 +119,8 @@ private struct NoFillSwatch: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help("Không nền")
-        .accessibilityLabel("Không nền")
+        .help("Không tô nền")
+        .accessibilityLabel("Không tô nền")
     }
 }
 

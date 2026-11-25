@@ -60,18 +60,23 @@ final class TextStyleRoutingTests: XCTestCase {
         XCTAssertEqual(ed.page(pid)?.elements.first, el)
     }
 
-    func testFillChangeRefitsAndDirtiesVisualBounds() throws {
+    func testHighlightOnSelectedBoxCoversWholeTextAndDirtiesVisualBounds() throws {
         let (ed, pid, el) = try setup()
         let host = StyleHost(pid, accepts: false)
         ed.register(host)
         ed.select(on: pid, strokes: [], elements: [el.id])
         host.rects.removeAll()
-        ed.applyTextStyle(.fill(RGBA(1, 0.95, 0.6)))
+        let y = RGBA(1, 0.95, 0.6)
+        ed.applyTextStyle(.highlight(y))
         let now = try XCTUnwrap(ed.page(pid)?.elements.first)
-        XCTAssertNotNil(content(ed, pid)?.fill)
+        XCTAssertNil(content(ed, pid)?.fill)
+        XCTAssertEqual(content(ed, pid)?.styles(in: nil).highlight, .uniform(y))
+        XCTAssertEqual(ed.textStyle.current.highlight, .uniform(y))
         let dirty = try XCTUnwrap(host.rects.compactMap { $0 }.reduce(CGRect.null) { $0.union($1) })
         XCTAssertTrue(dirty.contains(now.visualBounds))
-        XCTAssertGreaterThan(now.visualBounds.width, now.frame.width)
+        // bấm lại cùng màu = bỏ tô (có hoàn tác như mọi đổi kiểu)
+        ed.applyTextStyle(.highlight(y))
+        XCTAssertEqual(content(ed, pid)?.styles(in: nil).highlight, .off)
         // đổi cỡ lớn → khung tự cao lên để không che chữ
         ed.applyTextStyle(.fontSize(48))
         let tall = try XCTUnwrap(ed.page(pid)?.elements.first)
@@ -103,7 +108,7 @@ final class TextStyleRoutingTests: XCTestCase {
         ed.select(on: pid, strokes: [], elements: [el.id])
         XCTAssertTrue(ed.textStyle.current.bold)
         XCTAssertEqual(ed.textStyle.current.fontSize, 16)
-        XCTAssertEqual(ed.textStyle.fill, RGBA(1, 0, 0))
+        XCTAssertEqual(ed.textStyle.current.highlight, .off)
         XCTAssertEqual(ed.textStyle.align, .right)
         ed.clearSelection()
         XCTAssertFalse(ed.textStyle.current.bold)
