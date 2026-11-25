@@ -2,18 +2,22 @@ import CoreGraphics
 
 /// Nhóm tuỳ chọn hiển thị trong bảng công cụ nổi, theo công cụ đang chọn.
 public enum ToolOptionSection: String, Sendable, Equatable {
-    case colors, widths, pressure, straighten, eraserMode, eraserSize, textSize, hint, recolor, duplicate, delete
+    case colors, widths, pressure, straighten, eraserMode, eraserSize, textSize, textStyle, textFill, textAlign, hint, recolor, duplicate, delete
 }
 
 /// Logic thuần của thanh tuỳ chọn theo ngữ cảnh: công cụ nào hiện nhóm nào, các mức độ dày, dòng gợi ý.
 public enum ToolOptionsModel {
-    public static func sections(for tool: Tool, hasSelection: Bool) -> [ToolOptionSection] {
+    public static func sections(for tool: Tool, hasSelection: Bool, selectionHasText: Bool = false) -> [ToolOptionSection] {
         switch tool {
         case .pen: return [.colors, .widths, .pressure]
         case .highlighter: return [.colors, .widths, .straighten]
         case .eraser: return [.eraserMode, .eraserSize]
-        case .lasso: return hasSelection ? [.recolor, .duplicate, .delete] : [.hint]
-        case .text: return [.colors, .textSize]
+        case .lasso:
+            guard hasSelection else { return [.hint] }
+            return selectionHasText
+                ? [.recolor, .textSize, .textStyle, .textFill, .textAlign, .duplicate, .delete]
+                : [.recolor, .duplicate, .delete]
+        case .text: return [.colors, .textSize, .textStyle, .textFill, .textAlign]
         case .hand: return [.hint]
         }
     }

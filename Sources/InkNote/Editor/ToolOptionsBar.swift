@@ -10,7 +10,8 @@ struct ToolOptionsBar: View {
     var body: some View {
         let tool = editor.tool
         HStack(spacing: 4) {
-            ForEach(ToolOptionsModel.sections(for: tool, hasSelection: editor.selection != nil), id: \.self) { section in
+            ForEach(ToolOptionsModel.sections(for: tool, hasSelection: editor.selection != nil,
+                                                  selectionHasText: !editor.selectedTextElements().isEmpty), id: \.self) { section in
                 view(for: section, tool: tool)
             }
         }
@@ -20,7 +21,8 @@ struct ToolOptionsBar: View {
     @ViewBuilder
     private func view(for section: ToolOptionSection, tool: Tool) -> some View {
         switch section {
-        case .colors: colors(for: tool)
+        case .colors:
+            if tool == .text { TextColorControls(editor: editor, style: editor.textStyle) } else { colors(for: tool) }
         case .widths: widths(for: tool)
         case .pressure:
             TogglePill(title: "Lực nhấn", symbol: "hand.draw", isOn: $editor.usePressure,
@@ -45,7 +47,10 @@ struct ToolOptionsBar: View {
             .padding(.leading, 6)
             .help("Cỡ tẩy")
         case .textSize:
-            TextSizeStepper(size: $editor.textSize)
+            TextSizeControls(editor: editor, style: editor.textStyle)
+        case .textStyle: TextStyleControls(editor: editor, style: editor.textStyle)
+        case .textFill: TextFillControls(editor: editor, style: editor.textStyle)
+        case .textAlign: TextAlignControls(editor: editor, style: editor.textStyle)
         case .hint:
             Text(ToolOptionsModel.hint(for: tool) ?? "")
                 .font(.system(size: 12))
@@ -117,26 +122,5 @@ struct ToolOptionsBar: View {
             }
         }
         .padding(.leading, 4)
-    }
-}
-
-/// Bước cỡ chữ: [−] 16 pt [+] trong một viên thuốc.
-private struct TextSizeStepper: View {
-    @Binding var size: CGFloat
-
-    var body: some View {
-        HStack(spacing: 0) {
-            IconButton(symbol: "minus", size: 24, help: "Chữ nhỏ hơn") { size = max(8, size - 2) }
-                .disabled(size <= 8)
-            Text("\(Int(size)) pt")
-                .font(Theme.Fonts.number)
-                .foregroundStyle(Theme.textPrimary)
-                .frame(width: 42)
-            IconButton(symbol: "plus", size: 24, help: "Chữ lớn hơn") { size = min(72, size + 2) }
-                .disabled(size >= 72)
-        }
-        .padding(.horizontal, 2)
-        .background(Capsule().fill(Theme.hover))
-        .padding(.leading, 6)
     }
 }

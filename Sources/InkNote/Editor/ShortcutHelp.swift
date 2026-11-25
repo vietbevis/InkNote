@@ -35,6 +35,7 @@ struct ShortcutHelp: View {
                          ("L", "Chọn (lasso)"), ("T", "Chữ"), ("G", "Cuộn")]),
             ("Chỉnh sửa", [("⌘ Z  /  ⇧ ⌘ Z", "Hoàn tác / làm lại"), ("⌘ D", "Nhân bản vùng chọn"),
                            ("⌫", "Xoá vùng chọn"), ("Esc", "Bỏ chọn")]),
+            ("Chữ (khi đang soạn)", [("⌘ B", "Đậm"), ("⌘ I", "Nghiêng"), ("⌘ U", "Gạch chân")]),
             ("Xem", nav),
             (board ? "Bảng" : "Sổ tay", doc),
         ]
@@ -44,8 +45,8 @@ struct ShortcutHelp: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Phím tắt").font(Theme.Fonts.title).foregroundStyle(Theme.textPrimary)
             HStack(alignment: .top, spacing: 28) {
-                VStack(alignment: .leading, spacing: 14) { group(groups[0]); group(groups[1]) }
-                VStack(alignment: .leading, spacing: 14) { group(groups[2]); group(groups[3]) }
+                VStack(alignment: .leading, spacing: 14) { group(groups[0]); group(groups[1]); group(groups[2]) }
+                VStack(alignment: .leading, spacing: 14) { group(groups[3]); group(groups[4]) }
             }
         }
         .padding(20)

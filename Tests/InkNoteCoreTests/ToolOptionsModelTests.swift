@@ -15,8 +15,28 @@ final class ToolOptionsModelTests: XCTestCase {
     func testOtherTools() {
         XCTAssertEqual(ToolOptionsModel.sections(for: .highlighter, hasSelection: false), [.colors, .widths, .straighten])
         XCTAssertEqual(ToolOptionsModel.sections(for: .eraser, hasSelection: false), [.eraserMode, .eraserSize])
-        XCTAssertEqual(ToolOptionsModel.sections(for: .text, hasSelection: false), [.colors, .textSize])
+        XCTAssertEqual(ToolOptionsModel.sections(for: .text, hasSelection: false), [.colors, .textSize, .textStyle, .textFill, .textAlign])
         XCTAssertEqual(ToolOptionsModel.sections(for: .hand, hasSelection: true), [.hint])
+    }
+
+    func testTextToolSections() {
+        XCTAssertEqual(ToolOptionsModel.sections(for: .text, hasSelection: false),
+                       [.colors, .textSize, .textStyle, .textFill, .textAlign])
+    }
+
+    func testLassoWithTextSelectionShowsTextControls() {
+        XCTAssertEqual(ToolOptionsModel.sections(for: .lasso, hasSelection: true, selectionHasText: true),
+                       [.recolor, .textSize, .textStyle, .textFill, .textAlign, .duplicate, .delete])
+        XCTAssertEqual(ToolOptionsModel.sections(for: .lasso, hasSelection: true, selectionHasText: false),
+                       [.recolor, .duplicate, .delete])
+        XCTAssertEqual(ToolOptionsModel.sections(for: .lasso, hasSelection: false, selectionHasText: true), [.hint])
+    }
+
+    func testNoDuplicateSectionsForAnyCombination() {
+        for tool in Tool.allCases { for sel in [false, true] { for text in [false, true] {
+            let secs = ToolOptionsModel.sections(for: tool, hasSelection: sel, selectionHasText: text)
+            XCTAssertEqual(secs.count, Set(secs).count, "\(tool) \(sel) \(text)")
+        } } }
     }
 
     func testWidthPresetsAndHints() {
