@@ -155,7 +155,7 @@ enum ScrollBench {
                 phase += 1
                 phaseStart = now
                 phaseTimes.append(RenderProbe.now())
-                if phase >= ScrollBench.phases.count { finish(); return }
+                if phase >= ScrollBench.phases.count { zoomCheck(); return }
                 p = ScrollBench.phases[phase]
             }
             guard p.direction != 0 else { return }
@@ -206,6 +206,27 @@ enum ScrollBench {
             appearances += now.subtracting(visiblePrev).count
             visiblePrev = now
             if blank { blankFrames += 1 } else if preview { previewFrames += 1 } else if soft { softFrames += 1 }
+        }
+
+        /// Sau khi cuộn: phóng to hai nấc (×1.25²) rồi chờ yên; ghi mật độ bitmap kém nhất đang hiện so với mức cần.
+        private var zoomResult: (needed: Double, shown: Double)?
+        private func zoomCheck() {
+            link?.invalidate(); link = nil
+            editor.commands.send(.zoomIn)
+            editor.commands.send(.zoomIn)
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(3))
+                let visible = sv.contentView.bounds
+                let needed = Double(max(sv.magnification, 0.01) * (sv.window?.backingScaleFactor ?? 2))
+                var shown = Double.greatestFiniteMagnitude
+                let pages = editor.notebook.pages
+                for (i, f) in container.pageFrames.enumerated() where f.intersects(visible) && pages.indices.contains(i) {
+                    guard case .pdf = pages[i].background else { continue }
+                    shown = min(shown, Double(ScrollBench.background(of: pages[i].id) ?? 0))
+                }
+                zoomResult = (needed, shown == .greatestFiniteMagnitude ? 0 : shown)
+                finish()
+            }
         }
 
         private func finish() {
@@ -259,6 +280,7 @@ enum ScrollBench {
                 "prefetchRenders": pre.count,
                 "renderMsP50": r(pct((vis + pre).map(\.renderMs), 0.5)), "renderMsP95": r(pct((vis + pre).map(\.renderMs), 0.95)),
                 "bucketsRendered": buckets,
+                "zoomRestNeeded": r(zoomResult?.needed ?? 0), "zoomRestShown": r(zoomResult?.shown ?? 0),
                 "phases": perPhase,
             ]
             if let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) {
