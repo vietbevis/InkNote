@@ -111,7 +111,7 @@ public enum SampleLibrary {
         let spots = [CGPoint(x: -400, y: -300), CGPoint(x: 2000, y: 1500), CGPoint(x: -6000, y: 4000), CGPoint(x: 8000, y: 8000)]
         for (s, p) in zip(notes, spots) {
             let tc = TextContent(string: s, fontSize: 28, color: .ink, bold: true)
-            elements.append(PageElement(frame: CGRect(x: p.x, y: p.y, width: 520, height: TextMetrics.height(tc, width: 520)),
+            elements.append(PageElement(frame: CGRect(x: p.x, y: p.y, width: 520, height: TextMetrics.contentHeight(tc, width: 520)),
                                         content: .text(tc)))
         }
         for (i, p) in [CGPoint(x: 600, y: -900), CGPoint(x: -3000, y: -2500)].enumerated() {

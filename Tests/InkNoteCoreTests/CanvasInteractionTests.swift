@@ -144,6 +144,62 @@ final class CanvasInteractionTests: XCTestCase {
         XCTAssertEqual(f, CGRect(x: -400, y: -300, width: 300, height: 150))
     }
 
+    private func textBoard(frame: CGRect, string: String = "xin chào") throws -> (NotebookEditor, UUID, CanvasInteraction, PageElement, CGPoint) {
+        let (ed, pid, ci) = try board()
+        let el = PageElement(frame: frame, content: .text(TextContent(string: string, fontSize: 16, color: .ink)))
+        ed.mutatePage(pid) { $0.elements.append(el) }
+        ed.tool = .lasso
+        ed.select(on: pid, strokes: [], elements: [el.id])
+        let b = ed.selectionBounds()!.insetBy(dx: -4, dy: -4)
+        let h = try XCTUnwrap(ci.resizeHandleRect(for: b))
+        return (ed, pid, ci, el, CGPoint(x: h.midX, y: h.midY))
+    }
+
+    func testResizeTextChangesWidthAndHeight() throws {
+        let (ed, pid, ci, el, start) = try textBoard(frame: CGRect(x: -400, y: -300, width: 200, height: 100))
+        _ = ci.down(at: start, pressure: 1, modifiers: [], clickCount: 1)
+        _ = ci.dragged(to: CGPoint(x: start.x + 100, y: start.y + 80), pressure: 1)
+        _ = ci.up(at: CGPoint(x: start.x + 100, y: start.y + 80), modifiers: [])
+        let f = try XCTUnwrap(ed.page(pid)?.elements.first { $0.id == el.id }?.frame)
+        XCTAssertEqual(f.width, 300, accuracy: 1e-9)
+        XCTAssertEqual(f.height, 180, accuracy: 1e-9)
+        XCTAssertEqual(f.origin, el.frame.origin)
+    }
+
+    func testResizeTextHeightClampedToContent() throws {
+        let long = String(repeating: "một hai ba bốn năm sáu bảy tám chín mười ", count: 6)
+        let (ed, pid, ci, el, start) = try textBoard(frame: CGRect(x: -400, y: -300, width: 200, height: 400), string: long)
+        _ = ci.down(at: start, pressure: 1, modifiers: [], clickCount: 1)
+        _ = ci.dragged(to: CGPoint(x: start.x, y: start.y - 500), pressure: 1)
+        _ = ci.up(at: CGPoint(x: start.x, y: start.y - 500), modifiers: [])
+        let f = try XCTUnwrap(ed.page(pid)?.elements.first { $0.id == el.id }?.frame)
+        guard case .text(let tc) = el.content else { return XCTFail() }
+        XCTAssertEqual(f.height, TextMetrics.contentHeight(tc, width: f.width), accuracy: 1e-9)
+        XCTAssertGreaterThan(f.height, 30)
+    }
+
+    func testUndoResizeRestoresFrame() throws {
+        let (ed, pid, ci, el, start) = try textBoard(frame: CGRect(x: -400, y: -300, width: 200, height: 100))
+        _ = ci.down(at: start, pressure: 1, modifiers: [], clickCount: 1)
+        _ = ci.dragged(to: CGPoint(x: start.x + 60, y: start.y + 40), pressure: 1)
+        _ = ci.up(at: CGPoint(x: start.x + 60, y: start.y + 40), modifiers: [])
+        XCTAssertNotEqual(ed.page(pid)?.elements.first?.frame, el.frame)
+        ed.undo()
+        XCTAssertEqual(ed.page(pid)?.elements.first, el)
+    }
+
+    func testCommitKeepsTallerUserHeight() throws {
+        let (ed, pid, _) = try board()
+        let tc = TextContent(string: "ngắn", fontSize: 16, color: .ink)
+        let id = UUID()
+        ed.commitText(on: pid, id: id, content: tc, frame: CGRect(x: 0, y: 0, width: 200, height: 150))
+        XCTAssertEqual(ed.page(pid)?.elements.first?.frame.height, 150)
+        ed.commitText(on: pid, id: id, content: tc, frame: CGRect(x: 0, y: 0, width: 10, height: 5))
+        let f = try XCTUnwrap(ed.page(pid)?.elements.first?.frame)
+        XCTAssertEqual(f.width, 24)
+        XCTAssertGreaterThanOrEqual(f.height, TextMetrics.contentHeight(tc, width: 24))
+    }
+
     func testTextToolAsksViewToBeginEditing() throws {
         let (ed, pid, ci) = try board()
         let tc = TextContent(string: "xin chào", fontSize: 16, color: .ink)

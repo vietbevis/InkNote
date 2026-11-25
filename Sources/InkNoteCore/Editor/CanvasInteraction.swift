@@ -120,7 +120,8 @@ public final class CanvasInteraction {
             return .infinite
         case .resize(let id, let start, let original, let text):
             let w = max(24, original.width + (p.x - start.x))
-            let h = text.map { TextMetrics.height($0, width: w) } ?? w * original.height / max(original.width, 1)
+            let h = text.map { max(TextMetrics.contentHeight($0, width: w), original.height + (p.y - start.y)) }
+                ?? w * original.height / max(original.width, 1)
             resizeOverride = (id, CGRect(origin: original.origin, size: CGSize(width: w, height: h)))
             return .infinite
         case .idle:

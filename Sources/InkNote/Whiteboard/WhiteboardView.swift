@@ -404,8 +404,8 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
             out.append(b.union(b.offsetBy(dx: d.width, dy: d.height)).insetBy(dx: -pad, dy: -pad))
         }
         if let r = interaction.resizeOverride {
-            let old = page.elements.first { $0.id == r.id }?.frame ?? r.frame
-            out.append(old.union(r.frame).insetBy(dx: -pad, dy: -pad))
+            let old = page.elements.first { $0.id == r.id }?.visualBounds ?? r.frame
+            out.append(old.union(r.frame.insetBy(dx: -TextMetrics.fillOutset.width, dy: -TextMetrics.fillOutset.height)).insetBy(dx: -pad, dy: -pad))
         }
         if let editingID, let el = page.elements.first(where: { $0.id == editingID }) {
             out.append(el.visualBounds.insetBy(dx: -pad, dy: -pad))

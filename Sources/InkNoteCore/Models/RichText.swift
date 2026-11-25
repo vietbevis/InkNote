@@ -162,3 +162,11 @@ extension TextContent {
         return out.normalized()
     }
 }
+
+extension TextContent {
+    /// Khung hợp lệ của hộp: rộng ≥ 24, cao ≥ chiều cao nội dung ở bề rộng đó (giữ chiều cao lớn hơn do người dùng kéo).
+    public func fittedFrame(_ frame: CGRect) -> CGRect {
+        let w = max(24, frame.width)
+        return CGRect(x: frame.minX, y: frame.minY, width: w, height: max(frame.height, TextMetrics.contentHeight(self, width: w)))
+    }
+}

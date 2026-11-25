@@ -521,6 +521,7 @@ public final class NotebookEditor: ObservableObject {
             }
             return
         }
+        let frame = content.fittedFrame(frame)
         if let existing, case .text(let old) = existing.content, old == content, existing.frame == frame { return }
         mutatePage(pageID) { page in
             let el = PageElement(id: elementID, frame: frame, content: .text(content))
@@ -701,12 +702,12 @@ public final class NotebookEditor: ObservableObject {
             let tc = TextContent(string: s, fontSize: textSize, color: penColor)
             let frame: CGRect
             if notebook.isWhiteboard {
-                let w: CGFloat = 480, h = TextMetrics.height(tc, width: w)
+                let w: CGFloat = 480, h = TextMetrics.contentHeight(tc, width: w)
                 let c = point ?? viewportCenter ?? .zero
                 frame = CGRect(x: c.x - w / 2, y: c.y - h / 2, width: w, height: h)
             } else {
                 let w = p.size.width - 120
-                frame = CGRect(x: 60, y: 80, width: w, height: TextMetrics.height(tc, width: w))
+                frame = CGRect(x: 60, y: 80, width: w, height: TextMetrics.contentHeight(tc, width: w))
             }
             let el = PageElement(frame: frame, content: .text(tc))
             mutatePage(pid) { $0.elements.append(el) }
