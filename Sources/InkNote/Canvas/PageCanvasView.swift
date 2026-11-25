@@ -459,7 +459,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         }
 
         let tv = RichTextView(frame: editingFrame)
-        RichTextEditing.configure(tv, content: editingContent, zoom: 1, paper: page.paperColor.nsColor)
+        RichTextEditing.configure(tv, content: editingContent, zoom: 1, paper: page.paperColor.nsColor, insertionColor: Theme.NS.accent)
         RichTextEditing.layout(tv, textFrame: editingFrame, fill: editingContent.fill, scale: 1)
         tv.delegate = self
         tv.styleHandler = { [weak self] change in self?.editor?.applyTextStyle(change) }
@@ -478,7 +478,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     func applyTextStyle(_ change: TextStyleChange) -> Bool {
         guard let tv = textView else { return false }
         tv.unmarkText()
-        RichTextEditing.apply(change, to: tv, box: &editingContent, zoom: 1)
+        editingContent = RichTextEditing.apply(change, to: tv, box: editingContent, zoom: 1)
         syncTextBox()
         return true
     }
@@ -508,7 +508,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     /// `layer.borderColor` là CGColor đã phân giải một lần → phải gán lại khi giao diện sáng/tối đổi.
     private func applyTextBorderColor(_ tv: NSTextView? = nil) {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            (tv ?? textView)?.layer?.borderColor = Theme.NS.accent.cgColor
+            if let t = tv ?? textView { RichTextEditing.setBorderColor(t, Theme.NS.accent) }
         }
     }
 

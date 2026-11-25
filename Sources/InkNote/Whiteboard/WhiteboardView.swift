@@ -667,7 +667,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         }
         // Hiển thị theo zoom hiện tại: cỡ chữ và khung nhân với zoom (pan/zoom sẽ chốt chữ).
         let tv = RichTextView(frame: .zero)
-        RichTextEditing.configure(tv, content: editingContent, zoom: camera.zoom, paper: page?.paperColor.nsColor ?? .white)
+        RichTextEditing.configure(tv, content: editingContent, zoom: camera.zoom, paper: page?.paperColor.nsColor ?? .white, insertionColor: Theme.NS.accent)
         RichTextEditing.layout(tv, textFrame: camera.worldToView(editingFrame), fill: editingContent.fill, scale: camera.zoom)
         tv.delegate = self
         tv.styleHandler = { [weak self] change in self?.editor?.applyTextStyle(change) }
@@ -685,7 +685,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
     func applyTextStyle(_ change: TextStyleChange) -> Bool {
         guard let tv = textView else { return false }
         tv.unmarkText()
-        RichTextEditing.apply(change, to: tv, box: &editingContent, zoom: camera.zoom)
+        editingContent = RichTextEditing.apply(change, to: tv, box: editingContent, zoom: camera.zoom)
         syncTextBox()
         return true
     }
@@ -715,7 +715,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
     /// `layer.borderColor` là CGColor đã phân giải một lần → phải gán lại khi giao diện sáng/tối đổi.
     private func applyTextBorderColor(_ tv: NSTextView? = nil) {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            (tv ?? textView)?.layer?.borderColor = Theme.NS.accent.cgColor
+            if let t = tv ?? textView { RichTextEditing.setBorderColor(t, Theme.NS.accent) }
         }
     }
 
