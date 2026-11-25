@@ -65,7 +65,13 @@ public enum SampleLibrary {
                 strokes += lineOfWords(from: 72, to: size.width - 40, baseline: y - 4, xHeight: 9, color: .ink, rng: &rng)
                 y += 24 * (rng.unit() < 0.15 ? 2 : 1)
             }
-            pages.append(Page(size: size, background: .paper(.lined), strokes: strokes))
+            var elements: [PageElement] = []
+            if pages.isEmpty {
+                let tc = styledSample()
+                let w: CGFloat = 380
+                elements.append(PageElement(frame: tc.fittedFrame(CGRect(x: 72, y: 130, width: w, height: 0)), content: .text(tc)))
+            }
+            pages.append(Page(size: size, background: .paper(.lined), strokes: strokes, elements: elements))
         }
         let nb = Notebook(id: id, title: "Ghi chép viết tay", created: Date(), modified: Date(), pages: pages)
         try NotebookIO.write(nb, to: dir, thumbnail: PageRenderer.thumbnailPNG(for: nb, assets: nil, width: 320))
@@ -118,15 +124,36 @@ public enum SampleLibrary {
             let name = try assets.add(data: gradientPNG(width: 800, height: 500, hue: CGFloat(i) * 0.4), ext: "png")
             elements.append(PageElement(frame: CGRect(x: p.x, y: p.y, width: 400, height: 250), content: .image(asset: name)))
         }
+        do {
+            let tc = styledSample()
+            elements.append(PageElement(frame: tc.fittedFrame(CGRect(x: 100, y: 100, width: 380, height: 0)), content: .text(tc)))
+        }
         let page = Page(size: Page.whiteboardNominalSize, background: .paper(.dotted), strokes: strokes, elements: elements)
         let nb = Notebook(id: id, title: "Bảng trắng 50k nét", created: Date(), modified: Date(), pages: [page], kind: .whiteboard)
         try NotebookIO.write(nb, to: dir, thumbnail: PageRenderer.thumbnailPNG(for: nb, assets: assets, width: 320))
+        // Mở bảng trắng ngay tại hộp chữ nhiều kiểu ở độ phóng đại dễ đọc (cũng để chụp màn hình kiểm tra).
+        try CameraFile.write(Camera(offset: CGPoint(x: 40, y: 40), zoom: 1.5), to: dir)
         return id
     }
 
     // MARK: Handwriting-like strokes
 
     /// Một dòng "chữ viết tay": các từ là đường lượn có vòng, độ dài và khoảng cách ngẫu nhiên.
+    /// Hộp chữ nhiều kiểu (đậm + màu + cỡ khác nhau, nghiêng, gạch chân, nền vàng nhạt, căn giữa).
+    static func styledSample() -> TextContent {
+        var tc = TextContent(string: "Câu 1. Tính giá trị của biểu thức 2x + 3 khi x = 2. Đáp án đúng là 7 👍", fontSize: 16, color: .ink)
+        func r(_ s: String) -> NSRange { (tc.string as NSString).range(of: s) }
+        tc = tc.applying(.bold, to: r("Câu 1."))
+        tc = tc.applying(.fontSize(24), to: r("Câu 1."))
+        tc = tc.applying(.color(RGBA(0.86, 0.20, 0.20)), to: r("Câu 1."))
+        tc = tc.applying(.italic, to: r("biểu thức"))
+        tc = tc.applying(.underline, to: r("2x + 3"))
+        tc = tc.applying(.color(RGBA(0.12, 0.36, 0.85)), to: r("2x + 3"))
+        tc = tc.applying(.fill(RGBA(1.0, 0.95, 0.65)), to: nil)
+        tc = tc.applying(.align(.center), to: nil)
+        return tc
+    }
+
     static func lineOfWords(from x0: CGFloat, to x1: CGFloat, baseline: CGFloat, xHeight: CGFloat,
                             color: RGBA, rng: inout SampleRNG) -> [Stroke] {
         var out: [Stroke] = []

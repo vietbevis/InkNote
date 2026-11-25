@@ -36,6 +36,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     private(set) var textView: NSTextView?
     private var editingID: UUID?
     private var editingContent = TextContent(string: "", fontSize: 16, color: .ink)
+    private var editingFrame = CGRect.zero
 
     init(pageID: UUID, editor: NotebookEditor) {
         self.pageID = pageID
@@ -254,6 +255,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         failureCount = 0
         retryAfter = .distantPast
         editingID = nil
+        if textView != nil { editor?.textStyle.isEditing = false }
         textView?.removeFromSuperview()
         textView = nil
         needsDisplay = true
@@ -443,59 +445,69 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
 
     func beginTextEditing(existing: PageElement?, at p: CGPoint) {
         guard let editor, let page else { return }
-        let frame: CGRect
         if let el = existing, case .text(let tc) = el.content {
             editingContent = tc
             editingID = el.id
-            frame = el.frame
+            editingFrame = el.frame
         } else {
-            editingContent = TextContent(string: "", fontSize: editor.textSize, color: editor.penColor)
+            editingContent = editor.textDefaults
+            editingContent.string = ""
             editingID = UUID()
             let w = max(120, min(360, page.size.width - p.x - 24))
-            let h = TextMetrics.height(editingContent, width: w)
-            frame = CGRect(x: max(8, min(p.x, page.size.width - w - 8)), y: max(4, p.y - h / 2), width: w, height: h)
+            let h = TextMetrics.contentHeight(editingContent, width: w)
+            editingFrame = CGRect(x: max(8, min(p.x, page.size.width - w - 8)), y: max(4, p.y - h / 2), width: w, height: h)
         }
 
-        let tv = NSTextView(frame: frame)
-        tv.appearance = NSAppearance(named: .aqua)
-        tv.isRichText = false
-        tv.importsGraphics = false
-        tv.allowsUndo = true
-        tv.isAutomaticQuoteSubstitutionEnabled = false
-        tv.isAutomaticDashSubstitutionEnabled = false
-        tv.font = TextMetrics.font(editingContent)
-        tv.textColor = editingContent.color.nsColor
-        tv.typingAttributes = TextMetrics.attributes(editingContent)
-        tv.insertionPointColor = Theme.NS.accent
-        tv.drawsBackground = false   // chỉ viền accent, không nền xám
-        tv.backgroundColor = .clear
-        tv.textContainerInset = .zero
-        tv.textContainer?.lineFragmentPadding = 0
-        tv.textContainer?.widthTracksTextView = true
-        tv.isHorizontallyResizable = false
-        tv.isVerticallyResizable = true
-        tv.minSize = NSSize(width: frame.width, height: frame.height)
-        tv.maxSize = NSSize(width: frame.width, height: .greatestFiniteMagnitude)
-        tv.string = editingContent.string
+        let tv = RichTextView(frame: editingFrame)
+        RichTextEditing.configure(tv, content: editingContent, zoom: 1, paper: page.paperColor.nsColor)
+        RichTextEditing.layout(tv, textFrame: editingFrame, fill: editingContent.fill, scale: 1)
         tv.delegate = self
-        tv.wantsLayer = true
-        tv.layer?.borderWidth = 1.5
-        tv.layer?.cornerRadius = 3
-        // Nền mờ theo màu giấy để chữ đọc được trên nét mực dày.
-        tv.layer?.backgroundColor = (editor.page(pageID)?.paperColor.nsColor ?? .white).withAlphaComponent(0.85).cgColor
-        applyTextBorderColor()
+        tv.styleHandler = { [weak self] change in self?.editor?.applyTextStyle(change) }
+        applyTextBorderColor(tv)
 
         addSubview(tv)
         textView = tv
         window?.makeFirstResponder(tv)
         tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
-        setNeedsDisplay(frame.insetBy(dx: -4, dy: -4))
+        pushTextStyleState()
+        setNeedsDisplay(editingFrame.insetBy(dx: -16, dy: -16))
     }
 
+    // MARK: Style (PageCanvasHost)
+
+    func applyTextStyle(_ change: TextStyleChange) -> Bool {
+        guard let tv = textView else { return false }
+        RichTextEditing.apply(change, to: tv, box: &editingContent, zoom: 1)
+        syncTextBox()
+        return true
+    }
+
+    /// Đồng bộ khung hộp theo nội dung (chỉ cao thêm), nền và trạng thái nút sau mỗi lần gõ / đổi kiểu.
+    private func syncTextBox() {
+        guard let tv = textView else { return }
+        let old = tv.frame
+        let content = RichTextEditing.content(of: tv, box: editingContent, zoom: 1)
+        editingFrame = content.fittedFrame(editingFrame)
+        RichTextEditing.layout(tv, textFrame: editingFrame, fill: editingContent.fill, scale: 1)
+        RichTextEditing.applyBackground(tv, fill: editingContent.fill, paper: page?.paperColor.nsColor ?? .white, scale: 1)
+        pushTextStyleState()
+        setNeedsDisplay(old.union(tv.frame).insetBy(dx: -16, dy: -16))
+    }
+
+    private func pushTextStyleState() {
+        guard let tv = textView, let editor else { return }
+        editor.textStyle.isEditing = true
+        editor.textStyle.setIfChanged(current: RichTextEditing.mixedStyle(of: tv, box: editingContent, zoom: 1),
+                                      fill: editingContent.fill, align: editingContent.align)
+    }
+
+    func textDidChange(_ notification: Notification) { syncTextBox() }
+    func textViewDidChangeSelection(_ notification: Notification) { pushTextStyleState() }
+
     /// `layer.borderColor` là CGColor đã phân giải một lần → phải gán lại khi giao diện sáng/tối đổi.
-    private func applyTextBorderColor() {
+    private func applyTextBorderColor(_ tv: NSTextView? = nil) {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            textView?.layer?.borderColor = Theme.NS.accent.cgColor
+            (tv ?? textView)?.layer?.borderColor = Theme.NS.accent.cgColor
         }
     }
 
@@ -509,16 +521,15 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         guard let tv = textView, let id = editingID else { return }
         textView = nil
         editingID = nil
-        var content = editingContent
-        content.string = tv.string
-        let width = tv.frame.width
-        let frame = CGRect(x: tv.frame.minX, y: tv.frame.minY, width: width,
-                           height: TextMetrics.height(content, width: width))
+        let content = RichTextEditing.content(of: tv, box: editingContent, zoom: 1)
+        let frame = content.fittedFrame(editingFrame)
         let oldFrame = tv.frame
         tv.delegate = nil
         tv.removeFromSuperview()
+        editor?.textStyle.isEditing = false
         editor?.commitText(on: pageID, id: id, content: content, frame: frame)
-        setNeedsDisplay(frame.union(oldFrame).insetBy(dx: -6, dy: -6))
+        editor?.refreshTextStyleState()
+        setNeedsDisplay(frame.union(oldFrame).insetBy(dx: -16, dy: -16))
         if let w = window, w.firstResponder == nil || w.firstResponder === w {
             w.makeFirstResponder(self)
         }

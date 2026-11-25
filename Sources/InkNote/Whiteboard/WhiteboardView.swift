@@ -658,55 +658,63 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
             editingID = el.id
             editingFrame = el.frame
         } else {
-            editingContent = TextContent(string: "", fontSize: editor.textSize, color: editor.penColor)
+            editingContent = editor.textDefaults
+            editingContent.string = ""
             editingID = UUID()
             let w: CGFloat = 360
-            let h = TextMetrics.height(editingContent, width: w)
+            let h = TextMetrics.contentHeight(editingContent, width: w)
             editingFrame = CGRect(x: p.x, y: p.y - h / 2, width: w, height: h)
         }
         // Hiển thị theo zoom hiện tại: cỡ chữ và khung nhân với zoom (pan/zoom sẽ chốt chữ).
-        var display = editingContent
-        display.fontSize *= camera.zoom
-        let frame = camera.worldToView(editingFrame)
-        let tv = NSTextView(frame: frame)
-        tv.appearance = NSAppearance(named: .aqua)
-        tv.isRichText = false
-        tv.importsGraphics = false
-        tv.allowsUndo = true
-        tv.isAutomaticQuoteSubstitutionEnabled = false
-        tv.isAutomaticDashSubstitutionEnabled = false
-        tv.font = TextMetrics.font(display)
-        tv.textColor = display.color.nsColor
-        tv.typingAttributes = TextMetrics.attributes(display)
-        tv.insertionPointColor = Theme.NS.accent
-        tv.drawsBackground = false   // chỉ viền accent, không nền xám
-        tv.backgroundColor = .clear
-        tv.textContainerInset = .zero
-        tv.textContainer?.lineFragmentPadding = 0
-        tv.textContainer?.widthTracksTextView = true
-        tv.isHorizontallyResizable = false
-        tv.isVerticallyResizable = true
-        tv.minSize = NSSize(width: frame.width, height: frame.height)
-        tv.maxSize = NSSize(width: frame.width, height: .greatestFiniteMagnitude)
-        tv.string = editingContent.string
+        let tv = RichTextView(frame: .zero)
+        RichTextEditing.configure(tv, content: editingContent, zoom: camera.zoom, paper: page?.paperColor.nsColor ?? .white)
+        RichTextEditing.layout(tv, textFrame: camera.worldToView(editingFrame), fill: editingContent.fill, scale: camera.zoom)
         tv.delegate = self
-        tv.wantsLayer = true
-        tv.layer?.borderWidth = 1.5
-        tv.layer?.cornerRadius = 3
-        // Nền mờ theo màu giấy để chữ đọc được trên nét mực dày.
-        tv.layer?.backgroundColor = (page?.paperColor.nsColor ?? .white).withAlphaComponent(0.85).cgColor
-        applyTextBorderColor()
+        tv.styleHandler = { [weak self] change in self?.editor?.applyTextStyle(change) }
+        applyTextBorderColor(tv)
         addSubview(tv)
         textView = tv
         window?.makeFirstResponder(tv)
         tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+        pushTextStyleState()
         needsDisplay = true
     }
 
+    // MARK: Style (PageCanvasHost)
+
+    func applyTextStyle(_ change: TextStyleChange) -> Bool {
+        guard let tv = textView else { return false }
+        RichTextEditing.apply(change, to: tv, box: &editingContent, zoom: camera.zoom)
+        syncTextBox()
+        return true
+    }
+
+    /// Đồng bộ khung hộp theo nội dung (chỉ cao thêm), nền và trạng thái nút sau mỗi lần gõ / đổi kiểu.
+    private func syncTextBox() {
+        guard let tv = textView else { return }
+        let z = camera.zoom
+        let content = RichTextEditing.content(of: tv, box: editingContent, zoom: z)
+        editingFrame = content.fittedFrame(editingFrame)
+        RichTextEditing.layout(tv, textFrame: camera.worldToView(editingFrame), fill: editingContent.fill, scale: z)
+        RichTextEditing.applyBackground(tv, fill: editingContent.fill, paper: page?.paperColor.nsColor ?? .white, scale: z)
+        pushTextStyleState()
+        needsDisplay = true
+    }
+
+    private func pushTextStyleState() {
+        guard let tv = textView, let editor else { return }
+        editor.textStyle.isEditing = true
+        editor.textStyle.setIfChanged(current: RichTextEditing.mixedStyle(of: tv, box: editingContent, zoom: camera.zoom),
+                                      fill: editingContent.fill, align: editingContent.align)
+    }
+
+    func textDidChange(_ notification: Notification) { syncTextBox() }
+    func textViewDidChangeSelection(_ notification: Notification) { pushTextStyleState() }
+
     /// `layer.borderColor` là CGColor đã phân giải một lần → phải gán lại khi giao diện sáng/tối đổi.
-    private func applyTextBorderColor() {
+    private func applyTextBorderColor(_ tv: NSTextView? = nil) {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            textView?.layer?.borderColor = Theme.NS.accent.cgColor
+            (tv ?? textView)?.layer?.borderColor = Theme.NS.accent.cgColor
         }
     }
 
@@ -721,15 +729,15 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         guard let tv = textView, let id = editingID else { return }
         textView = nil
         editingID = nil
-        var content = editingContent
-        content.string = tv.string
-        let w = editingFrame.width
-        let frame = CGRect(x: editingFrame.minX, y: editingFrame.minY, width: w,
-                           height: TextMetrics.height(content, width: w))
+        let content = RichTextEditing.content(of: tv, box: editingContent, zoom: camera.zoom)
+        let frame = content.fittedFrame(editingFrame)
         tv.delegate = nil
         tv.removeFromSuperview()
+        editor?.textStyle.isEditing = false
         editor?.commitText(on: pageID, id: id, content: content, frame: frame)
-        redraw(frame.union(editingFrame).insetBy(dx: -6, dy: -6))
+        editor?.refreshTextStyleState()
+        let pad = TextMetrics.fillOutset
+        redraw(frame.union(editingFrame).insetBy(dx: -(pad.width + 6), dy: -(pad.height + 6)))
         if let w = window, w.firstResponder == nil || w.firstResponder === w {
             w.makeFirstResponder(self)
         }

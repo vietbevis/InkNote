@@ -10,7 +10,7 @@ public final class TextStyleState: ObservableObject {
     @Published public var isEditing = false
     public init() {}
 
-    func setIfChanged(current c: MixedTextStyle, fill f: RGBA?, align a: TextAlign) {
+    public func setIfChanged(current c: MixedTextStyle, fill f: RGBA?, align a: TextAlign) {
         if current != c { current = c }
         if fill != f { fill = f }
         if align != a { align = a }
