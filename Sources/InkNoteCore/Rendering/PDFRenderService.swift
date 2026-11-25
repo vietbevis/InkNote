@@ -55,6 +55,20 @@ public enum RenderScheduler {
         }
         return Array(out.prefix(limit))
     }
+
+    /// Ảnh xem trước cho các trang không có view: huỷ yêu cầu của trang không còn cần (ra khỏi khung nhìn,
+    /// đã có bitmap), rồi bắt đầu thêm theo thứ tự `needed` tới khi đủ `limit` yêu cầu cùng lúc.
+    public static func placeholderPreviews<K: Hashable>(inFlight: Set<K>, needed: [K], limit: Int) -> (cancel: [K], start: [K]) {
+        let neededSet = Set(needed)
+        let cancel = inFlight.filter { !neededSet.contains($0) }
+        var room = max(0, limit - (inFlight.count - cancel.count))
+        var start: [K] = []
+        for k in needed where room > 0 && !inFlight.contains(k) {
+            start.append(k)
+            room -= 1
+        }
+        return (Array(cancel), start)
+    }
 }
 
 /// Rasteriser PDF bất đồng bộ: bucket mật độ điểm ảnh (bước ≤ 1/3), cache LRU theo dung lượng,

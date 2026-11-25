@@ -21,7 +21,6 @@ final class PagesContainerView: NSView {
     /// Khoá PDF của từng trang (nil nếu nền không phải PDF) và các trang đang có view sống.
     var pdfKeys: [PDFPageKey?] = []
     var liveIndices: Set<Int> = []
-    private var requestedPreviews: Set<PDFPageKey> = []
     override var isFlipped: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -44,22 +43,58 @@ final class PagesContainerView: NSView {
     /// Trang không có view (vượt giới hạn view sống khi thu nhỏ): vẽ bitmap xem trước đã cache, không render đồng bộ.
     private func drawPlaceholders(in ctx: CGContext, dirtyRect: NSRect) {
         for (i, f) in pageFrames.enumerated() where !liveIndices.contains(i) && f.intersects(dirtyRect) {
-            guard pdfKeys.indices.contains(i), let key = pdfKeys[i] else { continue }
-            if let best = PDFRenderService.shared.bestAvailable(key) {
-                ctx.saveGState()
-                ctx.translateBy(x: f.minX, y: f.minY)
-                PageRenderer.drawImageFlipped(best.image, in: CGRect(origin: .zero, size: f.size), ctx)
-                ctx.restoreGState()
-            } else if !requestedPreviews.contains(key), let size = pdfSizes[key], let assets {
-                requestedPreviews.insert(key)
-                PDFRenderService.shared.request(key, pageSize: size, assets: assets,
-                                                density: 0.25, priority: .prefetch) { [weak self] _, _ in
-                    self?.requestedPreviews.remove(key)
-                    self?.needsDisplay = true
-                }
+            guard pdfKeys.indices.contains(i), let key = pdfKeys[i],
+                  let best = PDFRenderService.shared.bestAvailable(key) else { continue }
+            ctx.saveGState()
+            ctx.translateBy(x: f.minX, y: f.minY)
+            PageRenderer.drawImageFlipped(best.image, in: CGRect(origin: .zero, size: f.size), ctx)
+            ctx.restoreGState()
+        }
+        updatePlaceholderPreviews()
+    }
+
+    /// Xin ảnh xem trước cho các trang không view đang thấy mà chưa có bitmap: tối đa `maxPreviewsInFlight` yêu cầu,
+    /// huỷ yêu cầu của trang đã cuộn khỏi khung nhìn (để đọc trước thật không phải xếp sau chúng).
+    private func updatePlaceholderPreviews() {
+        let service = PDFRenderService.shared
+        let visible = visibleRect
+        var needed: [PDFPageKey] = []
+        for (i, f) in pageFrames.enumerated() where !liveIndices.contains(i) && f.intersects(visible) {
+            guard pdfKeys.indices.contains(i), let key = pdfKeys[i], pdfSizes[key] != nil,
+                  !failedPreviews.contains(key), service.bestAvailable(key) == nil else { continue }
+            needed.append(key)
+        }
+        let plan = RenderScheduler.placeholderPreviews(inFlight: Set(previewRequests.keys), needed: needed,
+                                                       limit: Self.maxPreviewsInFlight)
+        for key in plan.cancel {
+            if let r = previewRequests.removeValue(forKey: key) { service.cancel(r.token) }
+        }
+        guard let assets else { return }
+        for key in plan.start {
+            guard let size = pdfSizes[key] else { continue }
+            previewSerial += 1
+            let serial = previewSerial
+            let token = service.request(key, pageSize: size, assets: assets, density: PDFRenderService.previewBucket,
+                                        priority: .prefetch) { [weak self] img, _ in
+                guard let self, self.previewRequests[key]?.serial == serial else { return }
+                self.previewRequests[key] = nil
+                if img == nil { self.failedPreviews.insert(key) }
+                self.needsDisplay = true
             }
+            previewRequests[key] = (token, serial)
         }
     }
+
+    /// Huỷ mọi yêu cầu xem trước (khi gỡ canvas).
+    func cancelPlaceholderPreviews() {
+        for r in previewRequests.values { PDFRenderService.shared.cancel(r.token) }
+        previewRequests.removeAll()
+    }
+
+    private static let maxPreviewsInFlight = 4
+    private var previewRequests: [PDFPageKey: (token: RenderToken, serial: Int)] = [:]
+    private var previewSerial = 0
+    private var failedPreviews: Set<PDFPageKey> = []
     var pdfSizes: [PDFPageKey: CGSize] = [:]
     var assets: AssetStore?
 }
@@ -159,6 +194,7 @@ final class CanvasCoordinator: NSObject {
         cancellable = nil
         for p in prefetches.values { PDFRenderService.shared.cancel(p.token) }
         prefetches.removeAll()
+        container?.cancelPlaceholderPreviews()
         for (id, v) in pageViews { editor.unregister(pageID: id); v.recycleForPool(); v.removeFromSuperview() }
         pageViews.removeAll()
         pool.removeAll()

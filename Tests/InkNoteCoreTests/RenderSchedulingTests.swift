@@ -225,3 +225,24 @@ extension Fixtures {
         return data as Data
     }
 }
+
+/// Ảnh xem trước cho các trang không có view (thu nhỏ nhiều): có giới hạn số yêu cầu, huỷ trang đã ra khỏi khung nhìn.
+final class PlaceholderPreviewPlanTests: XCTestCase {
+    func testStartsOnlyUpToTheLimit() {
+        let p = RenderScheduler.placeholderPreviews(inFlight: [], needed: Array(0..<300), limit: 4)
+        XCTAssertEqual(p.start, [0, 1, 2, 3])
+        XCTAssertEqual(p.cancel, [])
+    }
+
+    func testCancelsPagesNoLongerNeededAndRefillsInOrder() {
+        let p = RenderScheduler.placeholderPreviews(inFlight: [1, 2, 3], needed: [3, 4, 5, 6], limit: 3)
+        XCTAssertEqual(Set(p.cancel), [1, 2])
+        XCTAssertEqual(p.start, [4, 5], "3 vẫn đang bay; thêm tới đủ giới hạn")
+    }
+
+    func testNothingToDoWhenEverythingIsInFlight() {
+        let p = RenderScheduler.placeholderPreviews(inFlight: [7, 8], needed: [7, 8, 9], limit: 2)
+        XCTAssertEqual(p.cancel, [])
+        XCTAssertEqual(p.start, [])
+    }
+}
