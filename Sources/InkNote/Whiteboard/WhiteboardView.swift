@@ -65,9 +65,14 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
     private var textHost: TextEditingHostView?
     #if DEBUG
     var editingTextView: NSTextView? { textView }
+
+    /// Driver chụp: đặt độ phóng rồi đưa `world` vào giữa khung nhìn.
+    func debugSetZoom(_ z: CGFloat, showing world: CGRect) {
+        zoom(by: z / camera.zoom, at: viewCenter)
+        let c = camera.worldToView(CGPoint(x: world.midX, y: world.midY))
+        pan(by: CGSize(width: viewCenter.x - c.x, height: viewCenter.y - c.y))
+    }
     #endif
-    /// Đang kéo tay nắm của ô soạn: khung chữ lúc bắt đầu và điểm bấm (toạ độ thế giới).
-    private var textResize: (original: CGRect, from: CGPoint)?
     private var editingID: UUID?
     private var editingContent = TextContent(string: "", fontSize: 16, color: .ink)
     private var editingFrame = CGRect.zero
@@ -521,25 +526,8 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
 
     private func viewPoint(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
 
-    /// Tay nắm của ô soạn chữ lấn ra ngoài text view (và nửa trong nằm trên nó): luôn để bảng nhận cú bấm.
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        if textView != nil, let sv = superview, hitsTextHandle(camera.viewToWorld(convert(point, from: sv))) { return self }
-        return super.hitTest(point)
-    }
-
-    private func hitsTextHandle(_ world: CGPoint) -> Bool {
-        guard let tv = textView else { return false }
-        return RichTextEditing.hitsHandle(world, chrome: tv.frame, pointSize: 1 / camera.zoom)
-    }
-
     override func mouseDown(with event: NSEvent) {
         guard let editor else { return }
-        // Bấm trúng tay nắm của ô đang soạn: đổi cỡ, vẫn đang soạn (không chốt).
-        let wp = camera.viewToWorld(viewPoint(event))
-        if hitsTextHandle(wp) {
-            textResize = (editingFrame, wp)
-            return
-        }
         if textView != nil {
             commitTextEditing()
             if activeTool == .text { return }   // bấm ra ngoài = kết thúc soạn chữ
@@ -561,14 +549,6 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
 
     override func mouseDragged(with event: NSEvent) {
         let vp = viewPoint(event)
-        if let r = textResize, let tv = textView {
-            let old = tv.frame
-            editingFrame = RichTextEditing.liveResize(tv, original: r.original, dragFrom: r.from, to: camera.viewToWorld(vp),
-                                                      scale: 1, pointSize: 1 / camera.zoom)
-            let slop = 8 / camera.zoom
-            redraw(old.union(tv.frame).insetBy(dx: -slop, dy: -slop))
-            return
-        }
         if let last = panLast {
             pan(by: CGSize(width: vp.x - last.x, height: vp.y - last.y))
             panLast = vp
@@ -579,11 +559,6 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
 
     override func mouseUp(with event: NSEvent) {
         NSEvent.isMouseCoalescingEnabled = true
-        if textResize != nil {
-            textResize = nil
-            if let tv = textView, window?.firstResponder !== tv { window?.makeFirstResponder(tv) }
-            return
-        }
         if panLast != nil {
             panLast = nil
             window?.invalidateCursorRects(for: self)
@@ -732,6 +707,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         textHost = host
         let tv = RichTextView(frame: .zero)
         RichTextEditing.configure(tv, content: editingContent, zoom: 1, paper: page?.paperColor.nsColor ?? .white, insertionColor: Theme.NS.accent)
+        tv.resizeHandle = makeResizeHandle()
         RichTextEditing.layout(tv, textFrame: editingFrame, scale: 1, pointSize: 1 / camera.zoom)
         tv.delegate = self
         tv.styleHandler = { [weak self] change in self?.editor?.applyTextStyle(change) }
@@ -742,6 +718,19 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
         styleSync.flush()
         needsDisplay = true
+    }
+
+    /// Tay nắm góc của ô soạn: view riêng trên text view trong lớp phủ thế giới (không lấy focus của text view
+    /// → không chốt chữ). Kéo = đổi cỡ trực tiếp; khung mới được chốt cùng nội dung (một bước hoàn tác).
+    private func makeResizeHandle() -> TextResizeHandleView {
+        let h = TextResizeHandleView()
+        h.onResize = { [weak self] f, old in
+            guard let self, let tv = self.textView else { return }
+            self.editingFrame = f
+            let slop = 8 / self.camera.zoom
+            self.redraw(old.union(tv.frame).insetBy(dx: -slop, dy: -slop))
+        }
+        return h
     }
 
     // MARK: Style (PageCanvasHost)
@@ -800,7 +789,6 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         tv.unmarkText()   // chốt chữ IME đang soạn (Telex…) trước khi đọc storage
         textView = nil
         editingID = nil
-        textResize = nil
         let content = RichTextEditing.content(of: tv, box: editingContent, zoom: 1)
         let frame = content.fittedFrame(editingFrame)
         tv.delegate = nil

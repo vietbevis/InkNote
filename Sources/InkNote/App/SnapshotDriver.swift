@@ -133,6 +133,11 @@ enum SnapshotDriver {
             try? await Task.sleep(for: .seconds(0.8))
             capture("\(prefix)-editing.png", dir: dir)
             (v as? PageCanvasHost)?.commitTextEditing()
+            if ProcessInfo.processInfo.environment["INKNOTE_SNAPSHOT_HANDLE_DRAG"] == "1" {
+                for z: CGFloat in (v is PageCanvasView ? [1, 0.5, 2] : [1, 2, 0.5]) {
+                    await dragTextHandle(v, editor: e, element: el, range: range, zoom: z, prefix: prefix, dir: dir)
+                }
+            }
             try? await Task.sleep(for: .seconds(0.8))
             capture("\(prefix)-committed.png", dir: dir)
             e.tool = .lasso
@@ -148,6 +153,75 @@ enum SnapshotDriver {
             e.clearSelection()
             return
         }
+    }
+
+    /// Soạn hộp chữ ở độ phóng `zoom`, kéo tay nắm góc bằng sự kiện chuột thật qua `NSWindow.sendEvent`
+    /// (cửa sổ tự đổi first responder như khi bấm thật), ghi log, chốt rồi hoàn tác một bước.
+    private static func dragTextHandle(_ v: NSView, editor e: NotebookEditor, element el: PageElement, range: NSRange,
+                                       zoom: CGFloat, prefix: String, dir: URL) async {
+        guard let window = v.window, let content = window.contentView else { return }
+        let pid = (v as? PageCanvasView)?.pageID ?? (v as? WhiteboardView)?.pageID ?? UUID()
+        if let c = v as? PageCanvasView, let sv = c.enclosingScrollView {
+            sv.magnification = zoom
+            c.noteMagnificationChange()
+            let r = c.convert(el.frame, to: sv.documentView)
+            let size = sv.contentView.bounds.size
+            sv.contentView.scroll(to: sv.contentView.constrainBoundsRect(NSRect(
+                origin: CGPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2), size: size)).origin)
+            sv.reflectScrolledClipView(sv.contentView)
+        } else if let w = v as? WhiteboardView {
+            w.debugSetZoom(zoom, showing: el.frame)
+        }
+        try? await Task.sleep(for: .seconds(1))
+        let mid = CGPoint(x: el.frame.midX, y: el.frame.midY)
+        (v as? PageCanvasView)?.beginTextEditing(existing: el, at: mid)
+        (v as? WhiteboardView)?.beginTextEditing(existing: el, at: mid)
+        let current: () -> NSTextView? = { (v as? PageCanvasView)?.textView ?? (v as? WhiteboardView)?.editingTextView }
+        guard let tv = current(), let host = tv.superview else { NSLog("handle-drag \(prefix) z=\(zoom): no text view"); return }
+        tv.setSelectedRange(range)
+        try? await Task.sleep(for: .seconds(0.5))
+        // Một point màn hình theo đơn vị text view.
+        let ps = host.convert(NSSize(width: 1, height: 1), from: nil).width
+        let before = tv.frame
+        let hp = CGPoint(x: before.maxX + 2 * ps, y: before.maxY + 2 * ps)
+        let start = host.convert(hp, to: nil)
+        func hitName(_ wp: NSPoint) -> String {
+            content.hitTest(content.superview?.convert(wp, from: nil) ?? wp).map { String(describing: type(of: $0)) } ?? "nil"
+        }
+        let inside = host.convert(CGPoint(x: before.maxX - (TextMetrics.boxPadding.width + 1), y: before.maxY - (TextMetrics.boxPadding.height + 1)), to: nil)
+        func send(_ t: NSEvent.EventType, _ p: NSPoint) {
+            guard let ev = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                              pressure: t == .leftMouseUp ? 0 : 1) else { return }
+            window.sendEvent(ev)
+        }
+        let hitHandle = hitName(start), hitText = hitName(inside)
+        let clip0 = (v as? PageCanvasView)?.enclosingScrollView?.contentView.bounds.origin ?? .zero
+        send(.leftMouseDown, start)
+        let cursorOK = NSCursor.current == TextResizeHandleView.cursor
+        var mids: [CGFloat] = []
+        for i in 1...3 {
+            send(.leftMouseDragged, NSPoint(x: start.x + CGFloat(20 * i), y: start.y - CGFloat(14 * i)))
+            mids.append(tv.frame.width)
+        }
+        send(.leftMouseUp, NSPoint(x: start.x + 60, y: start.y - 42))
+        let after = tv.frame
+        let clip1 = (v as? PageCanvasView)?.enclosingScrollView?.contentView.bounds.origin ?? .zero
+        let stillEditing = current() === tv && tv.superview != nil
+        let focus = window.firstResponder === tv
+        let sel = tv.selectedRange() == range
+        try? await Task.sleep(for: .milliseconds(300))
+        capture("\(prefix)-handle-drag-z\(zoom).png", dir: dir)
+        (v as? PageCanvasHost)?.commitTextEditing()
+        let committed = e.page(pid)?.elements.first { $0.id == el.id }?.frame ?? .null
+        e.undo()
+        let undone = e.page(pid)?.elements.first { $0.id == el.id }?.frame ?? .null
+        NSLog("handle-drag \(prefix) z=\(zoom) hitHandle=\(hitHandle) hitInsideText=\(hitText) cursorResize=\(cursorOK) "
+              + "stillEditing=\(stillEditing) focus=\(focus) selectionKept=\(sel) "
+              + "chrome \(Int(before.width))x\(Int(before.height)) -> \(Int(after.width))x\(Int(after.height)) "
+              + "liveWidths=\(mids.map { Int($0) }) expectedDW=\(Int(60 * ps)) committed=\(committed.size) "
+              + "undoOneStep=\(undone == el.frame) clip \(clip0) -> \(clip1)")
+        try? await Task.sleep(for: .milliseconds(300))
     }
 
     /// Ghi số đo của thanh công cụ và hit-test cửa sổ ở hai điểm của hàng thanh công cụ: giữa viên công cụ (phải là

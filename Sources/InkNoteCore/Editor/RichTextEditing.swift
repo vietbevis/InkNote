@@ -3,6 +3,27 @@ import AppKit
 /// NSTextView soạn chữ nhiều kiểu: thêm ⌘B / ⌘I / ⌘U (đi qua cùng đường `applyTextStyle` như thanh tuỳ chọn).
 public final class RichTextView: NSTextView {
     public var styleHandler: ((TextStyleChange) -> Void)?
+    /// Tay nắm đổi cỡ đi kèm: luôn là view anh em nằm ngay trên text view (thêm/gỡ cùng text view).
+    public var resizeHandle: TextResizeHandleView? {
+        didSet {
+            guard oldValue !== resizeHandle else { return }
+            oldValue?.removeFromSuperview()
+            resizeHandle?.textView = self
+            attachResizeHandle()
+        }
+    }
+
+    public override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        attachResizeHandle()
+    }
+
+    private func attachResizeHandle() {
+        guard let h = resizeHandle else { return }
+        guard let sv = superview else { h.removeFromSuperview(); return }
+        sv.addSubview(h, positioned: .above, relativeTo: self)
+        h.place()
+    }
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask).intersection([.command, .shift, .option, .control]) == .command,
@@ -36,6 +57,87 @@ public final class RichTextView: NSTextView {
         m.addItem(withTitle: "Sao chép", action: #selector(NSText.copy(_:)), keyEquivalent: "")
         m.addItem(withTitle: "Dán", action: #selector(NSText.paste(_:)), keyEquivalent: "")
         return m
+    }
+}
+
+/// Tay nắm góc dưới-phải của ô đang soạn: view riêng nằm trên text view, tự xử lý kéo đổi cỡ.
+/// Không nhận first responder → NSWindow không lấy focus khỏi text view khi bấm (canvas nhận first responder,
+/// nên nếu canvas nhận cú bấm thì text view mất focus, `textDidEndEditing` chốt chữ trước cả `mouseDown`).
+/// Vùng bấm theo `RichTextEditing.hitsHandle`: phần nằm trong khung chữ để dành cho chữ.
+public final class TextResizeHandleView: NSView {
+    /// Khung chữ mới (toạ độ superview) sau mỗi lần kéo, và khung text view trước đó (để vẽ lại vùng cũ).
+    public var onResize: ((_ textFrame: CGRect, _ oldChrome: CGRect) -> Void)?
+    /// Thả chuột sau khi kéo.
+    public var onEnd: (() -> Void)?
+
+    public internal(set) weak var textView: NSTextView?
+    /// Số đơn vị text view trên một đơn vị trang (lề trong) và một point màn hình theo đơn vị text view.
+    public internal(set) var scale: CGFloat = 1
+    public internal(set) var pointSize: CGFloat = 1
+    private var drag: (original: CGRect, from: CGPoint)?
+    public var isDragging: Bool { drag != nil }
+
+    public override var isFlipped: Bool { true }
+    public override var acceptsFirstResponder: Bool { false }
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    public override var mouseDownCanMoveWindow: Bool { false }
+
+    /// Con trỏ đổi cỡ chéo (macOS 15+); macOS 14 dùng dấu thập như tay nắm chọn ảnh.
+    public static var cursor: NSCursor {
+        if #available(macOS 15.0, *) { return NSCursor.frameResize(position: .bottomRight, directions: .all) }
+        return .crosshair
+    }
+
+    /// Đặt khung theo text view (vùng tay nắm + 4 pt nới).
+    func place() {
+        guard let tv = textView else { return }
+        frame = RichTextEditing.handleRect(chrome: tv.frame, pointSize: pointSize)
+            .insetBy(dx: -4 * pointSize, dy: -4 * pointSize)
+        window?.invalidateCursorRects(for: self)
+    }
+
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, let tv = textView, tv.superview === superview,
+              RichTextEditing.hitsHandle(point, chrome: tv.frame, pointSize: pointSize, scale: scale) else { return nil }
+        return self
+    }
+
+    public override func resetCursorRects() {
+        addCursorRect(bounds, cursor: Self.cursor)
+    }
+
+    public override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for t in trackingAreas { removeTrackingArea(t) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    public override func cursorUpdate(with event: NSEvent) { Self.cursor.set() }
+    public override func mouseEntered(with event: NSEvent) { Self.cursor.set() }
+
+    private func location(_ event: NSEvent) -> CGPoint? {
+        superview?.convert(event.locationInWindow, from: nil)
+    }
+
+    public override func mouseDown(with event: NSEvent) {
+        guard let tv = textView, let p = location(event) else { return }
+        drag = (RichTextEditing.textFrame(of: tv, scale: scale), p)
+        Self.cursor.set()
+    }
+
+    public override func mouseDragged(with event: NSEvent) {
+        guard let d = drag, let tv = textView, let p = location(event) else { return }
+        let old = tv.frame
+        let f = RichTextEditing.liveResize(tv, original: d.original, dragFrom: d.from, to: p, scale: scale, pointSize: pointSize)
+        onResize?(f, old)
+        Self.cursor.set()
+    }
+
+    public override func mouseUp(with event: NSEvent) {
+        guard drag != nil else { return }
+        drag = nil
+        onEnd?()
     }
 }
 
@@ -102,6 +204,11 @@ public enum RichTextEditing {
         tv.minSize = NSSize(width: f.width, height: f.height)
         tv.maxSize = NSSize(width: f.width, height: .greatestFiniteMagnitude)
         updateChrome(tv, pointSize: pointSize)
+        if let h = (tv as? RichTextView)?.resizeHandle {
+            h.scale = scale
+            h.pointSize = pointSize
+            h.place()
+        }
     }
 
     /// Khung chữ (không gồm lề) của text view đang soạn, theo toạ độ superview.
@@ -235,14 +342,27 @@ public enum RichTextEditing {
         d.path = CGPath(rect: b.insetBy(dx: ps / 2, dy: ps / 2), transform: nil)
         h.frame = b
         h.lineWidth = ps
-        // Layer của view lật (isFlipped) có thể không lật hình học → đặt theo hướng thật của layer.
+        // Đặt theo hướng thật của layer. Cờ lật hình học tính theo layer cha: text view đứng riêng có cờ trên chính
+        // layer của nó, còn khi nằm trong canvas có layer thì cờ chuyển lên layer cha → phải xét cả chuỗi superlayer,
+        // không thì sau mỗi lần bố cục lại (gõ chữ, kéo, đổi zoom) tay nắm vẽ lên góc trên trong khi vùng bấm ở dưới.
         var corner = handleRect(chrome: b, pointSize: ps)
-        if !(tv.layer?.isGeometryFlipped ?? false) && tv.isFlipped {
+        if let layer = tv.layer, isEffectivelyFlipped(layer) != tv.isFlipped {
             corner.origin.y = b.height - corner.maxY
         }
         h.path = CGPath(rect: corner, transform: nil)
         CATransaction.commit()
         positionFill(tv)
+    }
+
+    /// Hệ toạ độ của `layer` có y hướng xuống trên màn hình không (gốc macOS: y lên; mỗi cờ lật trong chuỗi đảo một lần).
+    static func isEffectivelyFlipped(_ layer: CALayer) -> Bool {
+        var flipped = false
+        var l: CALayer? = layer
+        while let x = l {
+            if x.isGeometryFlipped { flipped.toggle() }
+            l = x.superlayer
+        }
+        return flipped
     }
 
     // MARK: Configure
