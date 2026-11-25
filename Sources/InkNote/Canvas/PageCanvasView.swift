@@ -37,6 +37,8 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     private var editingID: UUID?
     private var editingContent = TextContent(string: "", fontSize: 16, color: .ink)
     private var editingFrame = CGRect.zero
+    /// Đang kéo tay nắm của ô soạn chữ: khung chữ lúc bắt đầu và điểm bấm (toạ độ trang).
+    private var textResize: (original: CGRect, from: CGPoint)?
 
     init(pageID: UUID, editor: NotebookEditor) {
         self.pageID = pageID
@@ -233,13 +235,15 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
 
     /// Gọi khi độ phóng thay đổi (đặt mốc để debounce việc xin bitmap mới).
     func noteMagnificationChange() {
+        // Viền đứt / tay nắm của ô đang soạn giữ đúng cỡ trên màn hình.
+        if let tv = textView { RichTextEditing.layout(tv, textFrame: editingFrame, scale: 1, pointSize: 1 / magnification) }
         zoomDebounce.trigger()
         needsDisplay = true
     }
 
     /// Đang soạn chữ hoặc đang kéo (vẽ, tẩy, di chuyển…): không được thu hồi view này.
     var isBusy: Bool {
-        textView != nil || interaction.isBusy || panLast != nil
+        textView != nil || textResize != nil || interaction.isBusy || panLast != nil
     }
 
     /// Tái sử dụng view cho trang khác: xoá mọi trạng thái tạm. Gọi khi view không busy.
@@ -255,6 +259,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         failureCount = 0
         retryAfter = .distantPast
         editingID = nil
+        textResize = nil
         if textView != nil { editor?.textStyle.isEditing = false }
         textView?.removeFromSuperview()
         textView = nil
@@ -271,9 +276,23 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         return pressureCurve.widthFactor(forPressure: Double(event.pressure))
     }
 
+    /// Tay nắm của ô soạn chữ lấn ra ngoài text view (và nửa trong nằm trên nó): luôn để canvas nhận cú bấm.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let tv = textView, let sv = superview,
+           RichTextEditing.hitsHandle(convert(point, from: sv), chrome: tv.frame, pointSize: 1 / magnification) {
+            return self
+        }
+        return super.hitTest(point)
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard let editor else { return }
         let p = convert(event.locationInWindow, from: nil)
+        // Bấm trúng tay nắm của ô đang soạn: đổi cỡ, vẫn đang soạn (không chốt).
+        if let tv = textView, RichTextEditing.hitsHandle(p, chrome: tv.frame, pointSize: 1 / magnification) {
+            textResize = (editingFrame, p)
+            return
+        }
         if textView != nil {
             commitTextEditing()
             if activeTool == .text { return }   // bấm ra ngoài = kết thúc soạn chữ
@@ -295,6 +314,14 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if let r = textResize, let tv = textView {
+            let old = tv.frame
+            editingFrame = RichTextEditing.liveResize(tv, original: r.original, dragFrom: r.from,
+                                                      to: convert(event.locationInWindow, from: nil),
+                                                      scale: 1, pointSize: 1 / magnification)
+            setNeedsDisplay(old.union(tv.frame).insetBy(dx: -chromeSlop, dy: -chromeSlop))
+            return
+        }
         if let last = panLast {
             pan(to: event.locationInWindow, from: last)
             panLast = event.locationInWindow
@@ -306,6 +333,11 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
 
     override func mouseUp(with event: NSEvent) {
         NSEvent.isMouseCoalescingEnabled = true
+        if textResize != nil {
+            textResize = nil
+            if let tv = textView, window?.firstResponder !== tv { window?.makeFirstResponder(tv) }
+            return
+        }
         if panLast != nil {
             panLast = nil
             window?.invalidateCursorRects(for: self)
@@ -460,7 +492,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
 
         let tv = RichTextView(frame: editingFrame)
         RichTextEditing.configure(tv, content: editingContent, zoom: 1, paper: page.paperColor.nsColor, insertionColor: Theme.NS.accent)
-        RichTextEditing.layout(tv, textFrame: editingFrame, fill: editingContent.fill, scale: 1)
+        RichTextEditing.layout(tv, textFrame: editingFrame, scale: 1, pointSize: 1 / magnification)
         tv.delegate = self
         tv.styleHandler = { [weak self] change in self?.editor?.applyTextStyle(change) }
         applyTextBorderColor(tv)
@@ -470,8 +502,11 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         window?.makeFirstResponder(tv)
         tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
         pushTextStyleState()
-        setNeedsDisplay(editingFrame.insetBy(dx: -16, dy: -16))
+        setNeedsDisplay(tv.frame.insetBy(dx: -chromeSlop, dy: -chromeSlop))
     }
+
+    /// Lề vẽ lại quanh ô soạn: nửa tay nắm (5 pt màn hình) + khử răng cưa, đổi theo độ phóng.
+    private var chromeSlop: CGFloat { max(16, 8 / magnification) }
 
     // MARK: Style (PageCanvasHost)
 
@@ -489,10 +524,9 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         let old = tv.frame
         let content = RichTextEditing.content(of: tv, box: editingContent, zoom: 1)
         editingFrame = content.fittedFrame(editingFrame)
-        RichTextEditing.layout(tv, textFrame: editingFrame, fill: editingContent.fill, scale: 1)
-        RichTextEditing.applyBackground(tv, fill: editingContent.fill, paper: page?.paperColor.nsColor ?? .white, scale: 1)
+        RichTextEditing.layout(tv, textFrame: editingFrame, scale: 1, pointSize: 1 / magnification)
         pushTextStyleState()
-        setNeedsDisplay(old.union(tv.frame).insetBy(dx: -16, dy: -16))
+        setNeedsDisplay(old.union(tv.frame).insetBy(dx: -chromeSlop, dy: -chromeSlop))
     }
 
     private func pushTextStyleState() {
@@ -523,6 +557,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         tv.unmarkText()   // chốt chữ IME đang soạn (Telex…) trước khi đọc storage
         textView = nil
         editingID = nil
+        textResize = nil
         let content = RichTextEditing.content(of: tv, box: editingContent, zoom: 1)
         let frame = content.fittedFrame(editingFrame)
         let oldFrame = tv.frame
@@ -533,7 +568,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         editor?.textStyle.isEditing = false
         editor?.commitText(on: pageID, id: id, content: content, frame: frame)
         editor?.refreshTextStyleState()
-        setNeedsDisplay(frame.union(oldFrame).insetBy(dx: -16, dy: -16))
+        setNeedsDisplay(frame.union(oldFrame).insetBy(dx: -chromeSlop, dy: -chromeSlop))
         if let w = window, w.firstResponder == nil || w.firstResponder === w {
             w.makeFirstResponder(self)
         }

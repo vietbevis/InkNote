@@ -119,10 +119,12 @@ public final class CanvasInteraction {
             moveOffset = CGSize(width: p.x - start.x, height: p.y - start.y)
             return .infinite
         case .resize(let id, let start, let original, let text):
-            let w = max(24, original.width + (p.x - start.x))
-            let h = text.map { max(TextMetrics.contentHeight($0, width: w), original.height + (p.y - start.y)) }
-                ?? w * original.height / max(original.width, 1)
-            resizeOverride = (id, CGRect(origin: original.origin, size: CGSize(width: w, height: h)))
+            if let text {
+                resizeOverride = (id, text.resizedFrame(original: original, dragFrom: start, to: p))
+            } else {
+                let w = max(24, original.width + (p.x - start.x))
+                resizeOverride = (id, CGRect(origin: original.origin, size: CGSize(width: w, height: w * original.height / max(original.width, 1))))
+            }
             return .infinite
         case .idle:
             return nil
@@ -226,7 +228,12 @@ public final class CanvasInteraction {
     public func resizeHandleRect(for b: CGRect) -> CGRect? {
         guard let sel = editor?.selection, sel.pageID == pageID,
               sel.strokeIDs.isEmpty, sel.elementIDs.count == 1 else { return nil }
-        let s = 10 / viewScale
+        return Self.cornerHandle(for: b, pointSize: 1 / viewScale)
+    }
+
+    /// Ô vuông 10 pt màn hình, tâm ở góc dưới-phải của `b`. `pointSize` = một point màn hình theo đơn vị của `b`.
+    public nonisolated static func cornerHandle(for b: CGRect, pointSize: CGFloat) -> CGRect {
+        let s = 10 * pointSize
         return CGRect(x: b.maxX - s / 2, y: b.maxY - s / 2, width: s, height: s)
     }
 
@@ -234,15 +241,15 @@ public final class CanvasInteraction {
     public func selectionDisplayBounds() -> CGRect? {
         guard let editor, let sel = editor.selection, sel.pageID == pageID, var b = editor.selectionVisualBounds() else { return nil }
         if case .move = phase { b = b.offsetBy(dx: moveOffset.width, dy: moveOffset.height) }
-        if let r = resizeOverride {
-            // Nền hộp chữ nới ra ngoài frame → viền chọn phải nằm ngoài phần nền.
-            var f = r.frame
-            if sel.elementIDs.count == 1, let id = sel.elementIDs.first,
-               let el = editor.page(pageID)?.elements.first(where: { $0.id == id }), el.visualBounds != el.frame {
-                f = f.insetBy(dx: -TextMetrics.fillOutset.width, dy: -TextMetrics.fillOutset.height)
-            }
-            b = f
+        // Đúng một hộp chữ: viền chọn = khung có lề trong (như viền đứt khi soạn), không nới thêm.
+        var single: PageElement?
+        if sel.strokeIDs.isEmpty, sel.elementIDs.count == 1, let id = sel.elementIDs.first {
+            single = editor.page(pageID)?.elements.first(where: { $0.id == id })
         }
+        if let r = resizeOverride {
+            b = single.map { PageElement.visualBounds($0.content, frame: r.frame) } ?? r.frame
+        }
+        if let single, case .text = single.content { return b }
         return b.insetBy(dx: -4, dy: -4)
     }
 

@@ -58,11 +58,12 @@ enum SnapshotDriver {
                 capture("notebook.png", dir: dir)
                 // Thanh tuỳ chọn của từng công cụ (chỉ phần trên cùng là đáng xem).
                 if let e = state.editor {
-                    for t in [Tool.highlighter, .eraser, .lasso, .text, .hand] {
+                    for t in [Tool.pen, .highlighter, .eraser, .lasso, .text, .hand] {
                         e.tool = t
                         try? await Task.sleep(for: .seconds(0.5))
                         capture("tool-\(t.rawValue).png", dir: dir)
                     }
+                    await captureTextEditing(e, prefix: "notebook", dir: dir)
                     e.tool = .pen
                 }
             }
@@ -70,11 +71,49 @@ enum SnapshotDriver {
                 state.open(wb.id, library: library)
                 try? await Task.sleep(for: .seconds(4))
                 capture("whiteboard.png", dir: dir)
+                if let e = state.editor { await captureTextEditing(e, prefix: "whiteboard", dir: dir) }
             }
             state.closeEditor(library: library)
             try? await Task.sleep(for: .seconds(0.8))
             capture("library-after.png", dir: dir)
             NSApp.terminate(nil)
+        }
+    }
+
+    /// Hộp chữ mẫu: đang soạn có bôi đen (viền đứt, lề trong, tay nắm, tô nền) → đã chốt (không được xê dịch)
+    /// → chọn bằng lasso (viền + tay nắm cùng khung có lề).
+    private static func captureTextEditing(_ e: NotebookEditor, prefix: String, dir: URL) async {
+        guard let root = window?.contentView else { return }
+        var views: [NSView] = []
+        func walk(_ v: NSView) { if v is PageCanvasView || v is WhiteboardView { views.append(v) }; v.subviews.forEach(walk) }
+        walk(root)
+        for v in views {
+            let pid = (v as? PageCanvasView)?.pageID ?? (v as? WhiteboardView)?.pageID
+            guard let pid, let el = e.page(pid)?.elements.first(where: {
+                if case .text(let t) = $0.content { return t.string.contains("biểu thức") }; return false }),
+                  case .text(let tc) = el.content else { continue }
+            e.tool = .text
+            try? await Task.sleep(for: .seconds(0.4))
+            let mid = CGPoint(x: el.frame.midX, y: el.frame.midY)
+            let range = (tc.string as NSString).range(of: "biểu thức")
+            if let c = v as? PageCanvasView {
+                c.beginTextEditing(existing: el, at: mid)
+                c.textView?.setSelectedRange(range)
+            } else if let w = v as? WhiteboardView {
+                w.beginTextEditing(existing: el, at: mid)
+                w.editingTextView?.setSelectedRange(range)
+            }
+            try? await Task.sleep(for: .seconds(0.8))
+            capture("\(prefix)-editing.png", dir: dir)
+            (v as? PageCanvasHost)?.commitTextEditing()
+            try? await Task.sleep(for: .seconds(0.8))
+            capture("\(prefix)-committed.png", dir: dir)
+            e.tool = .lasso
+            e.select(on: pid, strokes: [], elements: [el.id])
+            try? await Task.sleep(for: .seconds(0.8))
+            capture("\(prefix)-lasso-text.png", dir: dir)
+            e.clearSelection()
+            return
         }
     }
 

@@ -39,6 +39,23 @@ public final class RichTextView: NSTextView {
     }
 }
 
+/// Lớp phủ trong suốt của bảng trắng chứa ô soạn chữ. `bounds` = vùng thế giới đang nhìn, nên NSTextView bên trong
+/// có toạ độ và cỡ chữ thế giới (như trang sổ tay trong NSScrollView phóng to) và được phóng bằng bounds — bố cục
+/// chữ khi soạn trùng hệ với CoreText khi chốt ở mọi zoom. Bấm ngoài ô soạn đi thẳng xuống canvas.
+public final class TextEditingHostView: NSView {
+    public override var isFlipped: Bool { true }
+
+    /// Hiển thị đúng vùng thế giới `world` (toạ độ trên-trái, y xuống) trên toàn bộ khung view.
+    public func showWorld(_ world: CGRect) {
+        bounds = world
+    }
+
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        let v = super.hitTest(point)
+        return v === self ? nil : v
+    }
+}
+
 /// Mã dùng chung cho soạn chữ ở sổ tay và bảng trắng. `zoom` = hệ số cỡ chữ trên màn hình
 /// (bảng trắng = zoom camera; sổ tay = 1 vì ScrollView tự phóng).
 @MainActor
@@ -69,34 +86,103 @@ public enum RichTextEditing {
 
     // MARK: Layout
 
-    /// Đặt khung NSTextView quanh khung chữ `textFrame` (toạ độ view). Có nền thì khung nới ra như `visualBounds`
-    /// và phần nới là `textContainerInset` → chữ vẫn nằm đúng chỗ khi chốt.
-    public static func layout(_ tv: NSTextView, textFrame: CGRect, fill: RGBA?, scale: CGFloat) {
-        let o = fill == nil ? CGSize.zero : CGSize(width: TextMetrics.fillOutset.width * scale, height: TextMetrics.fillOutset.height * scale)
+    /// Lề trong theo đơn vị của text view (`scale` = số đơn vị view trên một đơn vị trang).
+    public static func padding(scale: CGFloat) -> CGSize {
+        CGSize(width: TextMetrics.boxPadding.width * scale, height: TextMetrics.boxPadding.height * scale)
+    }
+
+    /// Đặt khung NSTextView quanh khung chữ `textFrame` (toạ độ superview): nới ra đúng lề trong như `visualBounds`,
+    /// phần nới là `textContainerInset` → chữ nằm đúng chỗ khi chốt. `pointSize` = một point màn hình theo đơn vị
+    /// của text view (sổ tay: 1/magnification; bảng trắng: 1) — nét viền và tay nắm luôn cùng cỡ trên màn hình.
+    public static func layout(_ tv: NSTextView, textFrame: CGRect, scale: CGFloat, pointSize: CGFloat = 1) {
+        let o = padding(scale: scale)
         let f = textFrame.insetBy(dx: -o.width, dy: -o.height)
         tv.frame = f
         tv.textContainerInset = o
         tv.minSize = NSSize(width: f.width, height: f.height)
         tv.maxSize = NSSize(width: f.width, height: .greatestFiniteMagnitude)
-        updateDash(tv)
+        updateChrome(tv, pointSize: pointSize)
     }
 
+    /// Khung chữ (không gồm lề) của text view đang soạn, theo toạ độ superview.
+    public static func textFrame(of tv: NSTextView, scale: CGFloat) -> CGRect {
+        let o = padding(scale: scale)
+        return tv.frame.insetBy(dx: o.width, dy: o.height)
+    }
+
+    /// Tay nắm góc dưới-phải của khung soạn `chrome` (= `tv.frame`), cùng cỡ/vị trí với tay nắm chọn ảnh.
+    public static func handleRect(chrome: CGRect, pointSize: CGFloat) -> CGRect {
+        CanvasInteraction.cornerHandle(for: chrome, pointSize: pointSize)
+    }
+
+    /// Điểm `p` (toạ độ của `chrome`) có trúng tay nắm không (nới 4 pt màn hình cho dễ bấm).
+    public static func hitsHandle(_ p: CGPoint, chrome: CGRect, pointSize: CGFloat) -> Bool {
+        handleRect(chrome: chrome, pointSize: pointSize).insetBy(dx: -4 * pointSize, dy: -4 * pointSize).contains(p)
+    }
+
+    /// Chiều cao nội dung (đơn vị text view, cộng lề dưới 4 pt trang như `TextMetrics.contentHeight`) đo bằng
+    /// layout manager của chính text view — rẻ, không chuyển đổi attributed string, không dựng CoreText.
+    public static func measuredContentHeight(_ tv: NSTextView, scale: CGFloat) -> CGFloat {
+        guard let lm = tv.layoutManager, let tcn = tv.textContainer else { return 0 }
+        lm.ensureLayout(for: tcn)
+        return ceil(lm.usedRect(for: tcn).height) + 4 * scale
+    }
+
+    /// Kéo tay nắm khi đang soạn: chỉ bố cục lại text view (không đọc/ghi nội dung, không phát textDidChange).
+    /// Trả khung chữ mới (toạ độ superview): rộng theo chuột, cao kẹp theo chiều cao nội dung ở bề rộng mới.
+    @discardableResult
+    public static func liveResize(_ tv: NSTextView, original: CGRect, dragFrom: CGPoint, to p: CGPoint,
+                                  scale: CGFloat, pointSize: CGFloat) -> CGRect {
+        let f = TextContent.resizedFrame(original: original, dragFrom: dragFrom, to: p) { w in
+            layout(tv, textFrame: CGRect(x: original.minX, y: original.minY, width: w, height: 1), scale: scale, pointSize: pointSize)
+            return measuredContentHeight(tv, scale: scale)
+        }
+        layout(tv, textFrame: f, scale: scale, pointSize: pointSize)
+        return f
+    }
+
+    /// Nền trong suốt (thấy đúng trang/bảng phía sau, như khi đã chốt). Hộp cũ có `fill`: lớp nền riêng đúng
+    /// phần nới 8×6 như khi vẽ, nằm dưới chữ (lề trong lớn hơn phần nới nên nền không chạm viền đứt).
     public static func applyBackground(_ tv: NSTextView, fill: RGBA?, paper: NSColor, scale: CGFloat) {
         tv.wantsLayer = true
-        // Không nền thì trong suốt (thấy đúng trang/bảng phía sau, như khi đã chốt); có nền thì vẽ đúng màu nền hộp.
-        tv.layer?.backgroundColor = fill?.cgColor ?? NSColor.clear.cgColor
-        tv.layer?.cornerRadius = fill == nil ? 0 : TextMetrics.fillCornerRadius * scale
+        tv.layer?.backgroundColor = NSColor.clear.cgColor
+        guard let layer = tv.layer else { return }
+        let existing = layer.sublayers?.first(where: { $0.name == fillName })
+        guard let fill else { existing?.removeFromSuperlayer(); return }
+        let l = existing ?? CALayer()
+        l.name = fillName
+        l.zPosition = -1
+        l.backgroundColor = fill.cgColor
+        l.cornerRadius = TextMetrics.fillCornerRadius * scale
+        l.setValue(scale, forKey: "inkScale")
+        if existing == nil { layer.insertSublayer(l, at: 0) }
+        positionFill(tv)
+    }
+
+    private static let fillName = "inknote.fill"
+
+    private static func positionFill(_ tv: NSTextView) {
+        guard let l = tv.layer?.sublayers?.first(where: { $0.name == fillName }) else { return }
+        let s = (l.value(forKey: "inkScale") as? CGFloat) ?? 1
+        let o = padding(scale: s)
+        let r = tv.bounds.insetBy(dx: o.width - TextMetrics.fillOutset.width * s, dy: o.height - TextMetrics.fillOutset.height * s)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        l.frame = r
+        CATransaction.commit()
     }
 
     // MARK: Border
 
     private static let dashName = "inknote.dash"
+    private static let handleName = "inknote.handle"
 
     /// Viền đứt mảnh quanh ô đang soạn (giống viền chọn ảnh). CALayer.border không vẽ được nét đứt → dùng CAShapeLayer.
     public static func setBorderColor(_ tv: NSTextView, _ color: NSColor) {
         tv.wantsLayer = true
         tv.layer?.borderWidth = 0
         dashLayer(tv)?.strokeColor = color.cgColor
+        handleLayer(tv)?.strokeColor = color.cgColor
     }
 
     private static func dashLayer(_ tv: NSTextView) -> CAShapeLayer? {
@@ -112,13 +198,39 @@ public enum RichTextEditing {
         return d
     }
 
-    private static func updateDash(_ tv: NSTextView) {
-        guard let d = dashLayer(tv) else { return }
+    /// Tay nắm góc (ô trắng viền accent như khi chọn ảnh), tâm ở góc dưới-phải — một nửa nằm ngoài khung.
+    private static func handleLayer(_ tv: NSTextView) -> CAShapeLayer? {
+        guard let layer = tv.layer else { return nil }
+        if let h = layer.sublayers?.first(where: { $0.name == handleName }) as? CAShapeLayer { return h }
+        let h = CAShapeLayer()
+        h.name = handleName
+        h.fillColor = CGColor(gray: 1, alpha: 1)
+        h.strokeColor = dashLayer(tv)?.strokeColor
+        h.zPosition = 11
+        layer.masksToBounds = false
+        layer.addSublayer(h)
+        return h
+    }
+
+    private static func updateChrome(_ tv: NSTextView, pointSize ps: CGFloat) {
+        guard let d = dashLayer(tv), let h = handleLayer(tv) else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        d.frame = tv.bounds
-        d.path = CGPath(rect: tv.bounds.insetBy(dx: 0.5, dy: 0.5), transform: nil)
+        let b = tv.bounds
+        d.frame = b
+        d.lineWidth = ps
+        d.lineDashPattern = [NSNumber(value: Double(4 * ps)), NSNumber(value: Double(3 * ps))]
+        d.path = CGPath(rect: b.insetBy(dx: ps / 2, dy: ps / 2), transform: nil)
+        h.frame = b
+        h.lineWidth = ps
+        // Layer của view lật (isFlipped) có thể không lật hình học → đặt theo hướng thật của layer.
+        var corner = handleRect(chrome: b, pointSize: ps)
+        if !(tv.layer?.isGeometryFlipped ?? false) && tv.isFlipped {
+            corner.origin.y = b.height - corner.maxY
+        }
+        h.path = CGPath(rect: corner, transform: nil)
         CATransaction.commit()
+        positionFill(tv)
     }
 
     // MARK: Configure

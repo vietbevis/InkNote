@@ -221,6 +221,19 @@ extension TextContent {
 }
 
 extension TextContent {
+    /// Khung mới khi kéo tay nắm góc dưới-phải từ `dragFrom` tới `to` (dùng chung cho lasso và khi đang soạn):
+    /// rộng ≥ 24; cao = cao gốc + dy nhưng không dưới chiều cao nội dung ở bề rộng mới (`contentHeight(w)`).
+    public static func resizedFrame(original: CGRect, dragFrom: CGPoint, to p: CGPoint,
+                                    contentHeight: (CGFloat) -> CGFloat) -> CGRect {
+        let w = max(24, original.width + (p.x - dragFrom.x))
+        let h = max(contentHeight(w), original.height + (p.y - dragFrom.y))
+        return CGRect(x: original.minX, y: original.minY, width: w, height: h)
+    }
+
+    public func resizedFrame(original: CGRect, dragFrom: CGPoint, to p: CGPoint) -> CGRect {
+        Self.resizedFrame(original: original, dragFrom: dragFrom, to: p) { TextMetrics.contentHeight(self, width: $0) }
+    }
+
     /// Khung hợp lệ của hộp: rộng ≥ 24, cao ≥ chiều cao nội dung ở bề rộng đó (giữ chiều cao lớn hơn do người dùng kéo).
     public func fittedFrame(_ frame: CGRect) -> CGRect {
         let w = max(24, frame.width)

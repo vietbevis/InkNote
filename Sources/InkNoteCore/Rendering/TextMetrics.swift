@@ -9,6 +9,9 @@ public enum TextMetrics {
     /// Phần nền hộp nới ra ngoài khung (pt) và bo góc.
     public static let fillOutset = CGSize(width: 8, height: 6)
     public static let fillCornerRadius: CGFloat = 6
+    /// Lề trong giữa chữ và viền đứt khi soạn/chọn (đơn vị trang; bảng trắng nhân zoom). Chỉ là phần trang trí
+    /// quanh khung chữ: `frame` lưu trong sổ vẫn là khung chữ, nên bố cục cũ không bị xê dịch.
+    public static let boxPadding = CGSize(width: 10, height: 8)
 
     /// CTFont theo kiểu (font hệ thống + đậm/nghiêng). Không dùng AppKit → an toàn trên mọi luồng.
     public static func ctFont(_ style: TextStyle) -> CTFont {
@@ -92,6 +95,19 @@ public enum TextMetrics {
     }
 
     public static func height(_ tc: TextContent, width: CGFloat) -> CGFloat { contentHeight(tc, width: width) }
+
+    /// Gốc (baseline) từng dòng, tính từ góc trên-trái khung chữ (y hướng xuống) — để so với NSTextView.
+    public static func lineOrigins(_ tc: TextContent, width: CGFloat) -> [CGPoint] {
+        let fs = framesetter(tc, empty: true)
+        let h: CGFloat = 100_000
+        let path = CGPath(rect: CGRect(x: 0, y: -h, width: max(width, 1), height: h), transform: nil)
+        let frame = CTFramesetterCreateFrame(fs, CFRange(location: 0, length: 0), path, nil)
+        let n = CFArrayGetCount(CTFrameGetLines(frame))
+        var origins = [CGPoint](repeating: .zero, count: n)
+        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
+        let base = path.boundingBoxOfPath.origin
+        return origins.map { CGPoint(x: $0.x + base.x, y: -($0.y + base.y)) }
+    }
 
     /// Số dòng sau khi ngắt dòng ở bề rộng `width`.
     public static func lineCount(_ tc: TextContent, width: CGFloat) -> Int {
@@ -181,11 +197,12 @@ public enum TextMetrics {
 }
 
 extension PageElement {
-    /// Khung thực sự bị vẽ: khung + phần nền nới ra (chữ có `fill`). Dùng cho hit-test, dirty rect, tile.
-    public var visualBounds: CGRect {
-        if case .text(let tc) = content, tc.fill != nil {
-            return frame.insetBy(dx: -TextMetrics.fillOutset.width, dy: -TextMetrics.fillOutset.height)
-        }
+    /// Khung hiển thị: hộp chữ = khung chữ + lề trong (gồm cả phần nền cũ nới ra 8×6). Dùng cho hit-test,
+    /// viền chọn, dirty rect, tile.
+    public var visualBounds: CGRect { Self.visualBounds(content, frame: frame) }
+
+    public static func visualBounds(_ content: ElementContent, frame: CGRect) -> CGRect {
+        if case .text = content { return frame.insetBy(dx: -TextMetrics.boxPadding.width, dy: -TextMetrics.boxPadding.height) }
         return frame
     }
 }

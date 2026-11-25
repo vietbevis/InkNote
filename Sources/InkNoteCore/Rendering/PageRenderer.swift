@@ -211,11 +211,8 @@ public enum PageRenderer {
                                    clip: CGRect?, scale: CGFloat = 2, fullResolution: Bool = false,
                                    allowSynchronousImages: Bool = true, onImageMiss: (@Sendable (String, CGFloat) -> Void)? = nil) {
         if let clip {
-            // Chữ có nền vẽ ra ngoài `frame` (fillOutset) → cắt theo phần thực sự bị vẽ, không theo frame.
-            var visual = frame
-            if case .text(let tc) = el.content, tc.fill != nil {
-                visual = frame.insetBy(dx: -TextMetrics.fillOutset.width, dy: -TextMetrics.fillOutset.height)
-            }
+            // Nền cũ của hộp chữ vẽ ra ngoài `frame` → cắt theo khung hiển thị (có lề), không theo frame.
+            let visual = PageElement.visualBounds(el.content, frame: frame)
             if !visual.insetBy(dx: -2, dy: -2).intersects(clip) { return }
         }
         switch el.content {

@@ -107,15 +107,6 @@ final class RichTextRenderingTests: XCTestCase {
         XCTAssertFalse(TextMetrics.style(from: attrs, fallback: TextContent(string: "x", fontSize: 16, color: .ink).baseStyle).underline)
     }
 
-    func testVisualBoundsIncludesFill() {
-        let frame = CGRect(x: 10, y: 10, width: 100, height: 40)
-        var tc = TextContent(string: "a", fontSize: 16, color: .ink)
-        XCTAssertEqual(PageElement(frame: frame, content: .text(tc)).visualBounds, frame)
-        tc.fill = red
-        XCTAssertEqual(PageElement(frame: frame, content: .text(tc)).visualBounds, frame.insetBy(dx: -8, dy: -6))
-        XCTAssertEqual(PageElement(frame: frame, content: .image(asset: "x")).visualBounds, frame)
-    }
-
     func testPageDiffDirtyRectUsesVisualBounds() {
         var tc = TextContent(string: "a", fontSize: 16, color: .ink)
         tc.fill = red

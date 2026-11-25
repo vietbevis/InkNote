@@ -150,7 +150,7 @@ final class CanvasInteractionTests: XCTestCase {
         ed.mutatePage(pid) { $0.elements.append(el) }
         ed.tool = .lasso
         ed.select(on: pid, strokes: [], elements: [el.id])
-        let b = ed.selectionBounds()!.insetBy(dx: -4, dy: -4)
+        let b = try XCTUnwrap(ci.selectionDisplayBounds())
         let h = try XCTUnwrap(ci.resizeHandleRect(for: b))
         return (ed, pid, ci, el, CGPoint(x: h.midX, y: h.midY))
     }

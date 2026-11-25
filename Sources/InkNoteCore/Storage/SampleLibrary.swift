@@ -149,8 +149,8 @@ public enum SampleLibrary {
         tc = tc.applying(.italic, to: r("biểu thức"))
         tc = tc.applying(.underline, to: r("2x + 3"))
         tc = tc.applying(.color(RGBA(0.12, 0.36, 0.85)), to: r("2x + 3"))
-        tc = tc.applying(.highlight(RGBA(1.0, 0.93, 0.55)), to: r("Đáp án đúng là 7"))
-        tc = tc.applying(.highlight(RGBA(0.80, 0.92, 1.00)), to: r("biểu thức 2x + 3 khi x = 2."))
+        tc = tc.applying(.highlight(RGBA(1.00, 0.95, 0.65)), to: r("Đáp án đúng là 7"))
+        tc = tc.applying(.highlight(RGBA(0.82, 0.91, 1.00)), to: r("biểu thức 2x + 3 khi x = 2."))
         tc = tc.applying(.align(.center), to: nil)
         return tc
     }
