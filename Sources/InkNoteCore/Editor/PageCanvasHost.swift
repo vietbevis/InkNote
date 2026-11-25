@@ -9,6 +9,12 @@ public protocol PageCanvasHost: AnyObject {
     func setNeedsRedraw(_ rect: CGRect?)
     func commitTextEditing()
     func toolChanged()
+    /// Áp kiểu chữ nếu host đang soạn chữ; trả true khi đã xử lý.
+    func applyTextStyle(_ change: TextStyleChange) -> Bool
+}
+
+extension PageCanvasHost {
+    public func applyTextStyle(_ change: TextStyleChange) -> Bool { false }
 }
 
 final class WeakHost {

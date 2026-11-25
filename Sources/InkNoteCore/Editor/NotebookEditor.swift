@@ -34,7 +34,13 @@ public final class NotebookEditor: ObservableObject {
     @Published public var straightHighlighter = true
     @Published public var eraserMode: EraserMode = .stroke
     @Published public var eraserSize: CGFloat = 14
-    @Published public var textSize: CGFloat = 16
+    /// Kiểu mặc định cho hộp chữ mới (chuỗi rỗng; mang kiểu cơ sở, nền, căn lề).
+    @Published public var textDefaults = TextContent(string: "", fontSize: 16, color: .ink)
+    public var textSize: CGFloat {
+        get { textDefaults.fontSize }
+        set { textDefaults.fontSize = newValue; refreshTextStyleState() }
+    }
+    public let textStyle = TextStyleState()
     @Published public var usePressure = true
 
     // Hiển thị
@@ -56,6 +62,7 @@ public final class NotebookEditor: ObservableObject {
             guard oldValue != selection else { return }
             if let o = oldValue { refresh(o.pageID) }
             if let n = selection { refresh(n.pageID) }
+            refreshTextStyleState()
         }
     }
     @Published public private(set) var canUndo = false
@@ -475,12 +482,63 @@ public final class NotebookEditor: ObservableObject {
                 p.strokes[k].color = c
             }
             for k in p.elements.indices where sel.elementIDs.contains(p.elements[k].id) {
-                if case .text(var tc) = p.elements[k].content {
-                    tc.color = c
-                    p.elements[k].content = .text(tc)
+                if case .text(let tc) = p.elements[k].content {
+                    p.elements[k].content = .text(tc.applying(.color(c), to: nil))
                 }
             }
         }
+    }
+
+    // MARK: - Text style
+
+    public func selectedTextElements() -> [(pageID: UUID, element: PageElement)] {
+        guard let sel = selection, let p = page(sel.pageID) else { return [] }
+        return p.elements.compactMap { e in
+            if sel.elementIDs.contains(e.id), case .text = e.content { return (sel.pageID, e) }
+            return nil
+        }
+    }
+
+    /// Định tuyến lệnh kiểu: host đang soạn → hộp chữ đang chọn (có hoàn tác) → kiểu mặc định.
+    public func applyTextStyle(_ change: TextStyleChange) {
+        for h in hosts.values { if h.host?.applyTextStyle(change) == true { refreshTextStyleState(); return } }
+        let targets = selectedTextElements()
+        if let pid = targets.first?.pageID {
+            let ids = Set(targets.map(\.element.id))
+            mutatePage(pid) { p in
+                for k in p.elements.indices where ids.contains(p.elements[k].id) {
+                    guard case .text(let tc) = p.elements[k].content else { continue }
+                    let n = tc.applying(change, to: nil)
+                    p.elements[k].content = .text(n)
+                    p.elements[k].frame = n.fittedFrame(p.elements[k].frame)
+                }
+            }
+        } else {
+            textDefaults = textDefaults.applying(change, to: nil)
+        }
+        refreshTextStyleState()
+    }
+
+    /// Cập nhật `textStyle` từ hộp đang chọn hoặc mặc định (khi đang soạn thì host tự đẩy trạng thái).
+    public func refreshTextStyleState() {
+        if textStyle.isEditing { return }
+        let els = selectedTextElements().compactMap { e -> TextContent? in
+            if case .text(let tc) = e.element.content { return tc }
+            return nil
+        }
+        guard let first = els.first else {
+            let m = textDefaults.styles(in: nil)
+            textStyle.setIfChanged(current: m, fill: textDefaults.fill, align: textDefaults.align)
+            return
+        }
+        var m = first.styles(in: nil)
+        for tc in els.dropFirst() {
+            let o = tc.styles(in: nil)
+            if o.fontSize != m.fontSize { m.fontSize = nil }
+            if o.color != m.color { m.color = nil }
+            m.bold = m.bold && o.bold; m.italic = m.italic && o.italic; m.underline = m.underline && o.underline
+        }
+        textStyle.setIfChanged(current: m, fill: first.fill, align: first.align)
     }
 
     public func duplicateSelection() {
@@ -699,7 +757,7 @@ public final class NotebookEditor: ObservableObject {
         }
         if let img = NSImage(pasteboard: pb) { return addImage(img, to: pid, at: point) }
         if let s = pb.string(forType: .string), !s.isEmpty {
-            let tc = TextContent(string: s, fontSize: textSize, color: penColor)
+            var tc = textDefaults; tc.string = s; tc = tc.normalized()
             let frame: CGRect
             if notebook.isWhiteboard {
                 let w: CGFloat = 480, h = TextMetrics.contentHeight(tc, width: w)
