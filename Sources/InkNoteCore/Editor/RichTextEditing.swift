@@ -116,8 +116,13 @@ public enum RichTextEditing {
     }
 
     /// Điểm `p` (toạ độ của `chrome`) có trúng tay nắm không (nới 4 pt màn hình cho dễ bấm).
-    public static func hitsHandle(_ p: CGPoint, chrome: CGRect, pointSize: CGFloat) -> Bool {
-        handleRect(chrome: chrome, pointSize: pointSize).insetBy(dx: -4 * pointSize, dy: -4 * pointSize).contains(p)
+    /// Tay nắm và vùng nới theo point màn hình, còn lề trong theo đơn vị trang (`scale`): khi thu nhỏ nhiều vùng bấm
+    /// lớn hơn lề và lấn vào chữ → phần nằm trong khung chữ luôn để dành cho chữ (đặt con trỏ, bôi đen).
+    public static func hitsHandle(_ p: CGPoint, chrome: CGRect, pointSize: CGFloat, scale: CGFloat = 1) -> Bool {
+        let o = padding(scale: scale)
+        let text = chrome.insetBy(dx: o.width, dy: o.height)
+        if text.contains(p) { return false }
+        return handleRect(chrome: chrome, pointSize: pointSize).insetBy(dx: -4 * pointSize, dy: -4 * pointSize).contains(p)
     }
 
     /// Chiều cao nội dung (đơn vị text view, cộng lề dưới 4 pt trang như `TextMetrics.contentHeight`) đo bằng

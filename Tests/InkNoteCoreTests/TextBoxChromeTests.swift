@@ -87,6 +87,22 @@ final class TextBoxChromeTests: XCTestCase {
         }
     }
 
+    /// Thu nhỏ nhiều (< 0.6): tay nắm + vùng nới theo point màn hình lớn hơn lề trong (theo đơn vị trang) → vùng bấm
+    /// không được phủ lên chữ cuối dòng; phần ngoài khung chữ vẫn bấm được.
+    func testHandleHitZoneNeverCoversTheText() {
+        let text = CGRect(x: 40, y: 30, width: 300, height: 120)
+        let chrome = text.insetBy(dx: -pad.width, dy: -pad.height)
+        for zoom: CGFloat in [0.25, 0.4, 0.6, 1, 2] {
+            let ps = 1 / zoom
+            let insideText = CGPoint(x: text.maxX - 0.5, y: text.maxY - 0.5)
+            XCTAssertFalse(RichTextEditing.hitsHandle(insideText, chrome: chrome, pointSize: ps), "zoom \(zoom)")
+            XCTAssertTrue(RichTextEditing.hitsHandle(CGPoint(x: chrome.maxX, y: chrome.maxY), chrome: chrome, pointSize: ps), "zoom \(zoom)")
+            XCTAssertTrue(RichTextEditing.hitsHandle(CGPoint(x: chrome.maxX + 3 * ps, y: chrome.maxY + 3 * ps), chrome: chrome, pointSize: ps))
+            XCTAssertTrue(RichTextEditing.hitsHandle(CGPoint(x: text.maxX + 0.5, y: text.maxY + 0.5), chrome: chrome, pointSize: ps)
+                          || 9 * ps < pad.width, "zoom \(zoom): góc lề ngay ngoài chữ vẫn là tay nắm khi vùng nới chạm tới")
+        }
+    }
+
     /// Chữ đã chốt (CoreText) nằm đúng chỗ chữ đang soạn (NSTextView): so baseline và x đầu dòng của từng dòng.
     /// Bảng trắng soạn trong `TextEditingHostView` có bounds = vùng thế giới đang nhìn (phóng bằng bounds như
     /// NSScrollView của sổ tay) → NSTextView luôn bố cục ở cỡ chữ thật; phóng cỡ chữ theo zoom thì SF đổi
