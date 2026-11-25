@@ -58,11 +58,28 @@ enum SnapshotDriver {
                 capture("notebook.png", dir: dir)
                 // Thanh tuỳ chọn của từng công cụ (chỉ phần trên cùng là đáng xem).
                 if let e = state.editor {
-                    for t in [Tool.pen, .highlighter, .eraser, .lasso, .text, .hand] {
-                        e.tool = t
+                    // Thanh công cụ của từng công cụ ở 1280 pt (một hàng nếu vừa) và 1024 pt (hai hàng / cuộn ngang).
+                    for (width, suffix) in [(CGFloat(1280), ""), (1024, "-1024")] {
+                        window?.setContentSize(NSSize(width: width, height: width == 1280 ? 800 : 768))
+                        try? await Task.sleep(for: .seconds(0.8))
+                        for t in [Tool.pen, .highlighter, .eraser, .lasso, .text, .hand] {
+                            e.tool = t
+                            try? await Task.sleep(for: .seconds(0.5))
+                            capture("tool-\(t.rawValue)\(suffix).png", dir: dir)
+                        }
+                        e.tool = .pen
                         try? await Task.sleep(for: .seconds(0.5))
-                        capture("tool-\(t.rawValue).png", dir: dir)
+                        logToolbar("notebook \(Int(width))")
+                        // Giữa lò xo bút → chữ (~0.22 s): viên tuỳ chọn đang giãn, nội dung đang mờ chéo.
+                        e.tool = .text
+                        try? await Task.sleep(for: .milliseconds(70))
+                        capture("switch-mid\(suffix).png", dir: dir)
+                        try? await Task.sleep(for: .seconds(0.5))
+                        e.tool = .pen
+                        try? await Task.sleep(for: .seconds(0.4))
                     }
+                    window?.setContentSize(NSSize(width: 1280, height: 800))
+                    try? await Task.sleep(for: .seconds(0.8))
                     await captureTextEditing(e, prefix: "notebook", dir: dir)
                     e.tool = .pen
                 }
@@ -71,7 +88,17 @@ enum SnapshotDriver {
                 state.open(wb.id, library: library)
                 try? await Task.sleep(for: .seconds(4))
                 capture("whiteboard.png", dir: dir)
-                if let e = state.editor { await captureTextEditing(e, prefix: "whiteboard", dir: dir) }
+                if let e = state.editor {
+                    for t in [Tool.pen, .text] {
+                        e.tool = t
+                        try? await Task.sleep(for: .seconds(0.5))
+                        capture("whiteboard-tool-\(t.rawValue).png", dir: dir)
+                    }
+                    e.tool = .pen
+                    try? await Task.sleep(for: .seconds(0.5))
+                    logToolbar("whiteboard 1280")
+                    await captureTextEditing(e, prefix: "whiteboard", dir: dir)
+                }
             }
             state.closeEditor(library: library)
             try? await Task.sleep(for: .seconds(0.8))
@@ -121,6 +148,31 @@ enum SnapshotDriver {
             e.clearSelection()
             return
         }
+    }
+
+    /// Ghi số đo của thanh công cụ và hit-test cửa sổ ở hai điểm của hàng thanh công cụ: giữa viên công cụ (phải là
+    /// chrome SwiftUI) và cuối khe một hàng, chỗ trống bên phải viên tuỳ chọn của bút (phải xuyên xuống canvas).
+    private static func logToolbar(_ label: String) {
+        guard let window, let content = window.contentView else { return }
+        var canvas: NSView?
+        func walk(_ v: NSView) {
+            if canvas == nil, v is WhiteboardView || v is NSScrollView && v.frame.width > 400 { canvas = v }
+            v.subviews.forEach(walk)
+        }
+        walk(content)
+        guard let canvas else { return }
+        let m = ToolbarMetrics.shared
+        let r = canvas.convert(canvas.bounds, to: nil)
+        let rows = ToolbarLayout.rows(available: r.width, tools: m.tools, widestOptions: m.widestOptions, current: nil)
+        let slot = m.tools + ToolbarLayout.spacing + m.widestOptions
+        let left = rows == .one ? r.minX + (r.width - slot) / 2 : r.midX - m.tools / 2
+        let y = r.maxY - ToolbarLayout.topMargin - ToolbarLayout.capsuleHeight / 2
+        func hit(_ x: CGFloat) -> String {
+            let p = NSPoint(x: x, y: y)
+            guard let v = content.hitTest(content.superview?.convert(p, from: nil) ?? p) else { return "nil" }
+            return String(describing: type(of: v))
+        }
+        NSLog("toolbar \(label): canvas=\(Int(r.width)) tools=\(Int(m.tools)) widest=\(Int(m.widestOptions)) need=\(Int(ToolbarLayout.requiredWidth(tools: m.tools, widestOptions: m.widestOptions))) rows=\(rows) hit(tools)=\(hit(left + m.tools / 2)) hit(emptySlotEnd)=\(hit(left + slot - 12))")
     }
 
     private static func mainWindow() -> NSWindow? {
