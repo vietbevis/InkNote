@@ -20,6 +20,13 @@ final class TabStripTests: XCTestCase {
         XCTAssertEqual(s.ids.first, d2)
     }
 
+    func testInsertIgnoresDuplicateId() {
+        var s = TabStrip(ids: [a, b, c], selected: a)
+        s.insert(b, at: 0)
+        XCTAssertEqual(s.ids, [a, b, c])
+        XCTAssertEqual(s.selected, a)
+    }
+
     func testRemoveSelectedSelectsRightNeighbor() {
         var s = TabStrip(ids: [a, b, c], selected: b)
         XCTAssertEqual(s.remove(b), 1)

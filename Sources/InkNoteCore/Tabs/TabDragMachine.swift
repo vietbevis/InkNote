@@ -38,18 +38,44 @@ public struct TabDragMachine: Equatable, Sendable {
     /// `hit`: the bar under the cursor of the topmost other InkNote window (never the floating window, never full screen).
     public mutating func move(to point: CGPoint, sourceIndex: Int, outsideSourceBar: Bool, hit: BarHit?) -> [Effect] {
         switch phase {
-        case .idle, .floating, .overBar:
+        case .idle:
             return []
         case .pressed(let start):
             guard hypot(point.x - start.x, point.y - start.y) > TabBarGeometry.dragStartDistance else { return [] }
-            guard !singleTab else { return [] }
-            phase = .reordering(index: sourceIndex)
-            return [.reorder(index: sourceIndex)]
+            if singleTab {
+                guard canLeaveWindow else { return [] }
+                phase = .floating
+                return [.detach]
+            }
+            return reorder(to: sourceIndex, from: nil, outsideSourceBar: outsideSourceBar)
         case .reordering(let index):
-            guard sourceIndex != index else { return [] }
-            phase = .reordering(index: sourceIndex)
-            return [.reorder(index: sourceIndex)]
+            return reorder(to: sourceIndex, from: index, outsideSourceBar: outsideSourceBar)
+        case .floating:
+            guard let hit else { return [] }
+            phase = .overBar(window: hit.window, index: hit.index)
+            return [.enterBar(window: hit.window, index: hit.index)]
+        case .overBar(let window, let index):
+            guard let hit else {
+                phase = .floating
+                return [.leaveBar(window: window)]
+            }
+            if hit.window == window {
+                phase = .overBar(window: window, index: hit.index)
+                return hit.index != index ? [.moveGap(index: hit.index)] : []
+            }
+            phase = .overBar(window: hit.window, index: hit.index)
+            return [.leaveBar(window: window), .enterBar(window: hit.window, index: hit.index)]
         }
+    }
+
+    private mutating func reorder(to sourceIndex: Int, from current: Int?, outsideSourceBar: Bool) -> [Effect] {
+        if outsideSourceBar && canLeaveWindow {
+            phase = .floating
+            return [.detach]
+        }
+        guard sourceIndex != current else { return [] }
+        phase = .reordering(index: sourceIndex)
+        return [.reorder(index: sourceIndex)]
     }
 
     public mutating func release() -> [Effect] {
@@ -57,10 +83,16 @@ public struct TabDragMachine: Equatable, Sendable {
         case .reordering(let index):
             phase = .idle
             return [.commitReorder(index: index)]
+        case .floating:
+            phase = .idle
+            return [.commitFloating]
+        case .overBar(let window, let index):
+            phase = .idle
+            return [.commitMerge(window: window, index: index)]
         case .pressed:
             phase = .idle
             return []
-        case .idle, .floating, .overBar:
+        case .idle:
             return []
         }
     }
@@ -70,10 +102,16 @@ public struct TabDragMachine: Equatable, Sendable {
         case .reordering:
             phase = .idle
             return [.cancel]
+        case .floating:
+            phase = .idle
+            return [.cancel]
+        case .overBar(let window, _):
+            phase = .idle
+            return [.leaveBar(window: window), .cancel]
         case .pressed:
             phase = .idle
             return []
-        case .idle, .floating, .overBar:
+        case .idle:
             return []
         }
     }

@@ -22,6 +22,7 @@ public struct TabStrip: Equatable, Sendable {
     public func index(of id: UUID) -> Int? { ids.firstIndex(of: id) }
 
     public mutating func insert(_ id: UUID, at index: Int, select: Bool = true) {
+        guard !ids.contains(id) else { return }
         ids.insert(id, at: min(max(index, 0), ids.count))
         if select || selected == nil { selected = id }
     }
