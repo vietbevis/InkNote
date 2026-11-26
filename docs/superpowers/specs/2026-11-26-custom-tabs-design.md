@@ -89,9 +89,27 @@ kéo qua lại giữa các cửa sổ.
   - `OpenNotebookRegistry`: khoá = id sổ (UUID), giá trị = id tab; ghi **trước** khi đọc sổ (đọc là bất đồng bộ) để
     hai lần mở cùng lúc không lọt; mở lỗi → gỡ; đóng tab → gỡ; chuyển tab sang cửa sổ khác không đổi chủ (vẫn id tab).
 
-### Chỉ tab đang chọn có view
+### View của tab: giữ sống, giải phóng khi lâu không xem (sửa đổi 2026-11-27)
 
-- Tab không được chọn giữ `NotebookEditor` trong bộ nhớ nhưng **không** giữ view canvas. Chuyển tab → dựng lại view.
+Thay cho quy tắc cũ "chỉ tab đang chọn có view" (người dùng thấy mỗi lần chuyển tab như tải lại; muốn giống Chrome).
+
+- Mỗi tab có khung hiển thị riêng (`NSHostingView` riêng trong vùng nội dung của cửa sổ). Chuyển tab = ẩn khung cũ,
+  hiện khung mới: **không dựng lại**, không vẽ lại trang, giữ nguyên chỗ cuộn/thu phóng/chữ đang chọn.
+- Khung của tab nền bị **giải phóng** (gỡ view, giữ `NotebookEditor` và sổ trong bộ nhớ) khi một trong:
+  (a) tab không được chọn liên tục **10 phút**; (b) số tab đang giữ khung trên toàn app vượt **6** → giải phóng tab
+  lâu chưa xem nhất; (c) macOS báo thiếu bộ nhớ (memory pressure warning/critical) → giải phóng mọi tab nền.
+  Tab đang chọn của bất kỳ cửa sổ nào (kể cả cửa sổ thu nhỏ) **không bao giờ** bị giải phóng.
+- Tab đã giải phóng, khi được chọn lại → dựng lại view đúng vị trí cũ (cơ chế nhớ vị trí bên dưới vẫn dùng).
+- Kéo tab sang cửa sổ khác / tách ra cửa sổ mới: khung đi theo tab (chuyển `NSHostingView` sang cửa sổ mới), không dựng lại.
+- Tab nền không được tự bật sheet/thông báo: thông báo lỗi và sheet của một tab chỉ hiện khi tab đó đang được chọn
+  (thông báo đến lúc tab ở nền thì chờ, hiện khi chọn lại).
+- Tab nền không nhận bàn phím/chuột; menu và phím tắt vẫn chỉ nhắm tab đang chọn.
+- Đổi cửa sổ phía trước / thu nhỏ một cửa sổ **không** được dựng lại view của bất kỳ tab nào ở cửa sổ khác.
+- Hằng số 10 phút / 6 tab đặt ở một chỗ, dễ đổi.
+
+### Vị trí xem khi dựng lại view
+
+- Tab đã giải phóng giữ `NotebookEditor` trong bộ nhớ nhưng **không** giữ view canvas. Chọn lại → dựng lại view.
 - Vì vậy editor phải nhớ vị trí xem của sổ tay (trang + độ lệch cuộn hoặc tương đương) và thu phóng, để dựng lại
   view đúng chỗ cũ. Bảng trắng đã có camera.
 - Trước khi gỡ view (chuyển tab, kéo tab đi): chốt chữ đang nhập, ghi camera — như khi về thư viện hiện nay.
