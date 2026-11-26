@@ -84,6 +84,19 @@ final class TabBarGeometryTests: XCTestCase {
         XCTAssertEqual(o, CGPoint(x: 392, y: -82))
     }
 
+    func testFloatingWindowSizeKeepsSourceSizeUnlessFullScreen() {
+        let standard = CGSize(width: 1200, height: 808)
+        let normal = TabBarGeometry.floatingWindowSize(source: CGSize(width: 1000, height: 700), sourceIsFullScreen: false,
+                                                       standard: standard, visible: CGSize(width: 1440, height: 875))
+        XCTAssertEqual(normal, CGSize(width: 1000, height: 700))
+        let full = TabBarGeometry.floatingWindowSize(source: CGSize(width: 1440, height: 900), sourceIsFullScreen: true,
+                                                     standard: standard, visible: CGSize(width: 1440, height: 875))
+        XCTAssertEqual(full, standard)
+        let small = TabBarGeometry.floatingWindowSize(source: CGSize(width: 1024, height: 768), sourceIsFullScreen: true,
+                                                      standard: standard, visible: CGSize(width: 1024, height: 743))
+        XCTAssertEqual(small, CGSize(width: 1024, height: 743))
+    }
+
     func testDisplaySlotDuringDrag() {
         XCTAssertEqual(TabBarGeometry.displaySlot(index: 0, dragged: 1, target: 3), 0)
         XCTAssertEqual(TabBarGeometry.displaySlot(index: 2, dragged: 1, target: 3), 1)

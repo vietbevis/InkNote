@@ -71,6 +71,14 @@ public struct TabBarGeometry: Equatable, Sendable {
                 y: cursor.y + grabInTab.y - windowSize.height)
     }
 
+    /// Size of the window a tab is torn out into: the source size, except from a full-screen source, where it is the
+    /// standard window size clamped to the screen's visible area (the new window is a normal window).
+    public static func floatingWindowSize(source: CGSize, sourceIsFullScreen: Bool, standard: CGSize,
+                                          visible: CGSize) -> CGSize {
+        guard sourceIsFullScreen else { return source }
+        return CGSize(width: min(standard.width, visible.width), height: min(standard.height, visible.height))
+    }
+
     /// Slot shown for tab `index` (not the dragged one) while `dragged` heads for `target`.
     public static func displaySlot(index i: Int, dragged d: Int, target t: Int) -> Int {
         if d < t && d < i && i <= t { return i - 1 }

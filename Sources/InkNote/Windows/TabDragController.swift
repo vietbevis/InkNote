@@ -17,7 +17,8 @@ struct TabDragVisual: Equatable {
 @MainActor
 final class TabDragController {
     private var machine: TabDragMachine?
-    private weak var source: InkWindowController?
+    /// Giữ mạnh suốt lượt kéo (cửa sổ nguồn đóng giữa chừng vẫn còn để huỷ/thả xử lý cửa sổ chạy theo); `finish` nhả.
+    private var source: InkWindowController?
     /// Điểm nắm: x tính từ mép trái tab, y tính từ đỉnh cửa sổ xuống (như `TabBarGeometry.floatingWindowOrigin`).
     private var grab: CGPoint = .zero
     /// Dải tab nguồn lúc bấm (chỉ số tab kéo, số tab, tab chọn); đổi dưới tay trước khi tách (tab bị đóng, ⌘T, ⇧⌘[…)
@@ -32,13 +33,17 @@ final class TabDragController {
     /// Cửa sổ đang mở khoảng trống chờ tab thả vào.
     private weak var target: InkWindowController?
     private var monitor: Any?
+    /// App mất active giữa lúc kéo (chuyển app, ⌘Tab…) → huỷ như Esc.
+    private var resignObserver: NSObjectProtocol?
 
     var isActive: Bool { machine != nil }
+    /// Monitor sự kiện còn gắn (chỉ khi đang kéo).
+    var isMonitoring: Bool { monitor != nil }
 
     func begin(tab: TabModel, in source: InkWindowController, event: NSEvent) {
         if isActive { cancel() }
         guard let index = source.strip.index(of: tab.id) else { return }
-        let p = Self.screenPoint(of: event)
+        let p = screenPoint(of: event)
         let frame = source.window.frame
         let g = source.tabBarGeometry
         let tabLeft = g.slotX(index) - g.clampedOffset(source.scrollOffset)
@@ -50,9 +55,13 @@ final class TabDragController {
         let singleTab = source.strip.count == 1
         machine = TabDragMachine(tab: tab.id, sourceWindow: source.id, singleTab: singleTab,
                                  canLeaveWindow: !tab.isBusy && !(singleTab && source.isFullScreen), start: p)
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .keyDown]) { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown]) { [weak self] event in
             let swallow = MainActor.assumeIsolated { self?.handle(event) ?? false }
             return swallow ? nil : event
+        }
+        resignObserver = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if self?.isActive == true { self?.cancel() } }
         }
     }
 
@@ -62,9 +71,15 @@ final class TabDragController {
             cancel()
             return false
         }
+        // Mất cú nhả chuột (lượt kéo còn treo): một cú bấm mới, hoặc phím bấm khi nút trái không còn giữ → huỷ như Esc,
+        // sự kiện đi tiếp bình thường. (Không xét trên `leftMouseDragged`: đã có sự kiện kéo là nút đang giữ.)
+        if event.type == .leftMouseDown || (event.type == .keyDown && NSEvent.pressedMouseButtons & 1 == 0) {
+            cancel()
+            return event.type == .keyDown && event.keyCode == 53
+        }
         switch event.type {
         case .leftMouseDragged:
-            move(to: Self.screenPoint(of: event), tab: tab, source: source)
+            move(to: screenPoint(of: event), tab: tab, source: source)
             return true
         case .leftMouseUp:
             apply(machine?.release() ?? [])
@@ -159,8 +174,9 @@ final class TabDragController {
     }
 
     /// Tách: cửa sổ ≥ 2 tab → chụp nội dung, gỡ tab (cửa sổ nguồn chọn tab bên cạnh), mở cửa sổ mới cùng kích thước
-    /// hiện ảnh chụp, đặt tab dưới con trỏ đúng độ lệch lúc bấm, không thành cửa sổ chính (menu vẫn nhắm cửa sổ nguồn
-    /// tới khi thả). Cửa sổ 1 tab → chính nó chạy theo.
+    /// (nguồn toàn màn hình → cửa sổ thường cỡ chuẩn, kẹp trong màn hình) hiện ảnh chụp, đặt tab dưới con trỏ đúng độ
+    /// lệch lúc bấm, không thành cửa sổ chính (menu vẫn nhắm cửa sổ nguồn tới khi thả). Cửa sổ 1 tab → chính nó chạy
+    /// theo.
     private func detach(_ tab: UUID, from source: InkWindowController, cursor: CGPoint) {
         source.dragVisual = nil
         let snapshot = source.contentSnapshot()
@@ -171,7 +187,10 @@ final class TabDragController {
             return
         }
         guard let moved = source.takeTab(tab) else { return }
-        let size = source.window.frame.size
+        let visible = (source.window.screen ?? NSScreen.main)?.visibleFrame.size ?? source.window.frame.size
+        let size = TabBarGeometry.floatingWindowSize(source: source.window.frame.size,
+                                                     sourceIsFullScreen: source.isFullScreen,
+                                                     standard: WindowManager.standardWindowSize, visible: visible)
         let inset = TabBarGeometry.leadingInset(isFullScreen: false, trafficLightInset: Theme.Chrome.trafficLightInset)
         let origin = TabBarGeometry.floatingWindowOrigin(cursor: cursor, grabInTab: grab, tabMinXInWindow: inset,
                                                          windowSize: size)
@@ -216,6 +235,7 @@ final class TabDragController {
     private func restore(_ tab: UUID, to source: InkWindowController) {
         guard let floating else { return }
         if floating === source {
+            guard isOpen(floating) else { return }
             floating.window.setFrame(originalFrame, display: true)
             floating.window.alphaValue = 1
             floating.floatingSnapshot = nil
@@ -236,6 +256,8 @@ final class TabDragController {
     private func finish() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        resignObserver = nil
         if let source, source.dragVisual != nil { source.dragVisual = nil }
         if let target, target.gapIndex != nil { target.gapIndex = nil }
         machine = nil
@@ -253,9 +275,12 @@ final class TabDragController {
         return g.slotX(source.strip.index(of: tab) ?? 0) - g.clampedOffset(source.scrollOffset)
     }
 
-    /// Toạ độ màn hình của sự kiện (không dùng `NSEvent.mouseLocation`, để sự kiện tổng hợp cũng đúng; sự kiện không
-    /// gắn cửa sổ — `windowNumber` 0 — đã ở toạ độ màn hình).
-    private static func screenPoint(of event: NSEvent) -> CGPoint {
-        event.window.map { $0.convertPoint(toScreen: event.locationInWindow) } ?? event.locationInWindow
+    /// Toạ độ màn hình của sự kiện. Sự kiện của cửa sổ đang chạy theo con trỏ → `NSEvent.mouseLocation` (đổi
+    /// `locationInWindow` theo khung đã dời sau sự kiện trước sẽ lệch, kéo giật). Sự kiện của cửa sổ khác → đổi theo
+    /// cửa sổ đó (sự kiện tổng hợp cũng đúng). Sự kiện không gắn cửa sổ (`windowNumber` 0) đã ở toạ độ màn hình.
+    private func screenPoint(of event: NSEvent) -> CGPoint {
+        guard let window = event.window else { return event.locationInWindow }
+        if let floating, window === floating.window { return NSEvent.mouseLocation }
+        return window.convertPoint(toScreen: event.locationInWindow)
     }
 }

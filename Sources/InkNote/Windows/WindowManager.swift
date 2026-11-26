@@ -116,10 +116,15 @@ final class WindowManager: ObservableObject {
         return frame.integral
     }
 
+    /// Khung chuẩn của cửa sổ mới (nội dung 1200×780).
+    static var standardWindowSize: CGSize {
+        NSWindow.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 1200, height: 780),
+                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]).size
+    }
+
     private static func defaultFrame() -> NSRect {
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        var frame = NSWindow.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 1200, height: 780),
-                                       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
+        var frame = NSRect(origin: .zero, size: standardWindowSize)
         frame.origin = NSPoint(x: visible.midX - frame.width / 2, y: visible.midY - frame.height / 2)
         return frame.integral
     }

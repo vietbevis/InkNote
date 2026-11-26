@@ -326,12 +326,12 @@ enum SnapshotDriver {
                                windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1,
                                pressure: type == .leftMouseUp ? 0 : 1)
         }
-        /// Tâm tab `i` của cửa sổ `w`, toạ độ màn hình; `slots`: tính trên thanh có ngần ấy chỗ (thanh có chỗ trống).
         func press(_ w: InkWindowController, _ p: NSPoint) {
             post(NSEvent.mouseEvent(with: .leftMouseDown, location: w.window.convertPoint(fromScreen: p), modifierFlags: [],
                                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.window.windowNumber,
                                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         }
+        /// Tâm tab `i` của cửa sổ `w`, toạ độ màn hình; `slots`: tính trên thanh có ngần ấy chỗ (thanh có chỗ trống).
         func tabCenter(_ w: InkWindowController, _ i: Int, slots: Int? = nil) -> NSPoint {
             let g = w.tabBarGeometry(barWidth: w.tabBarWidth, slots: slots)
             let f = w.window.frame
@@ -402,6 +402,97 @@ enum SnapshotDriver {
         try? await Task.sleep(for: .milliseconds(600))
         emit("DRAG esc-tearout windows=\(manager.windows.count) order=\(order()) unchanged=\(order() == beforeEsc) "
              + "active=\(manager.drag.isActive) gap=\(c.gapIndex.map(String.init) ?? "nil") selected=\(c.selectedTab?.title ?? "none")")
+
+        func copies(_ tab: TabModel) -> Int { manager.windows.flatMap(\.orderedTabs).filter { $0 === tab }.count }
+        func size(_ s: CGSize) -> String { "\(Int(s.width))x\(Int(s.height))" }
+        /// Bấm tab 1 của cửa sổ 1, kéo xuống 120 pt (tách ra cửa sổ chạy theo). Trả điểm cuối.
+        func tearOut() async -> NSPoint {
+            let a = tabCenter(c, 1), b = NSPoint(x: a.x, y: a.y - 120)
+            press(c, a)
+            await pause()
+            await dragPath(a, b, steps: 8)
+            try? await Task.sleep(for: .milliseconds(300))
+            return b
+        }
+
+        // Nguồn toàn màn hình (giả bằng phương thức delegate) có ≥ 2 tab: cửa sổ chạy theo cỡ chuẩn kẹp trong màn hình,
+        // không toàn màn hình; Esc → tab về chỗ cũ.
+        var before2 = order()
+        c.windowWillEnterFullScreen(Notification(name: NSWindow.willEnterFullScreenNotification, object: window))
+        try? await Task.sleep(for: .milliseconds(400))
+        end = await tearOut()
+        if let fs = manager.windows.first(where: { $0 !== c }) {
+            let visible = (window.screen ?? NSScreen.main)?.visibleFrame.size ?? .zero
+            let expected = TabBarGeometry.floatingWindowSize(source: window.frame.size, sourceIsFullScreen: true,
+                                                             standard: WindowManager.standardWindowSize, visible: visible)
+            emit("DRAG fullscreen-tearout size=\(size(fs.window.frame.size)) expected=\(size(expected)) "
+                 + "source=\(size(window.frame.size)) ok=\(fs.window.frame.size == expected) floatingFullScreen=\(fs.isFullScreen)")
+        } else {
+            emit("DRAG fullscreen-tearout no floating window")
+        }
+        escape()
+        await pause()
+        post(screenMouse(.leftMouseUp, end))
+        try? await Task.sleep(for: .milliseconds(600))
+        c.windowWillExitFullScreen(Notification(name: NSWindow.willExitFullScreenNotification, object: window))
+        try? await Task.sleep(for: .milliseconds(400))
+        emit("DRAG fullscreen-esc windows=\(manager.windows.count) unchanged=\(order() == before2) active=\(manager.drag.isActive)")
+
+        // App mất active giữa lúc kéo (đang rê trên thanh, có chỗ trống) → huỷ như Esc, gỡ monitor, không mất tab.
+        before2 = order()
+        var movingTab = c.orderedTabs[1]
+        end = await tearOut()
+        await dragPath(end, tabCenter(c, 0, slots: c.strip.count + 1), steps: 8)
+        try? await Task.sleep(for: .milliseconds(300))
+        emit("DRAG resign-over windows=\(manager.windows.count) gap=\(c.gapIndex.map(String.init) ?? "nil")")
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        try? await Task.sleep(for: .milliseconds(400))
+        emit("DRAG resign windows=\(manager.windows.count) active=\(manager.drag.isActive) monitoring=\(manager.drag.isMonitoring) "
+             + "unchanged=\(order() == before2) gap=\(c.gapIndex.map(String.init) ?? "nil") copies=\(copies(movingTab))")
+        post(screenMouse(.leftMouseUp, end))
+        try? await Task.sleep(for: .milliseconds(300))
+
+        // Mất cú nhả chuột: lượt kéo còn treo, cú bấm kế tiếp → huỷ (cú bấm đi tiếp bình thường).
+        end = await tearOut()
+        post(screenMouse(.leftMouseDown, NSPoint(x: end.x, y: end.y - 200)))
+        try? await Task.sleep(for: .milliseconds(400))
+        emit("DRAG lost-up windows=\(manager.windows.count) active=\(manager.drag.isActive) monitoring=\(manager.drag.isMonitoring) "
+             + "unchanged=\(order() == before2) copies=\(copies(movingTab))")
+        post(screenMouse(.leftMouseUp, NSPoint(x: end.x, y: end.y - 200)))
+        try? await Task.sleep(for: .milliseconds(300))
+
+        // Đóng cửa sổ nguồn (⇧⌘W) khi tab đã tách ra; Esc → cửa sổ chạy theo ở lại thành cửa sổ thường, tab còn đúng 1.
+        movingTab = c.orderedTabs[1]
+        end = await tearOut()
+        let floating2 = manager.windows.first { $0 !== c }
+        window.performClose(nil)
+        try? await Task.sleep(for: .milliseconds(600))
+        emit("DRAG source-closed-mid windows=\(manager.windows.count) sourceOpen=\(manager.windows.contains { $0 === c }) "
+             + "active=\(manager.drag.isActive)")
+        escape()
+        await pause()
+        post(screenMouse(.leftMouseUp, end))
+        try? await Task.sleep(for: .milliseconds(600))
+        emit("DRAG source-closed windows=\(manager.windows.count) copies=\(copies(movingTab)) "
+             + "inFloating=\(floating2?.tabs[movingTab.id] != nil) snapshot=\(floating2?.floatingSnapshot != nil) "
+             + "alpha=\(floating2?.window.alphaValue ?? -1) active=\(manager.drag.isActive) monitoring=\(manager.drag.isMonitoring)")
+
+        // Cửa sổ 1 tab: kéo cả cửa sổ đi, Esc → về khung cũ.
+        guard let solo = floating2, manager.windows.contains(where: { $0 === solo }) else { return }
+        let frame0 = solo.window.frame
+        start = tabCenter(solo, 0)
+        end = NSPoint(x: start.x + 150, y: start.y - 100)
+        press(solo, start)
+        await pause()
+        await dragPath(start, end, steps: 8)
+        try? await Task.sleep(for: .milliseconds(300))
+        let moved = solo.window.frame.origin != frame0.origin
+        escape()
+        await pause()
+        post(screenMouse(.leftMouseUp, end))
+        try? await Task.sleep(for: .milliseconds(400))
+        emit("DRAG solo-esc moved=\(moved) restored=\(solo.window.frame == frame0) snapshot=\(solo.floatingSnapshot != nil) "
+             + "windows=\(manager.windows.count) active=\(manager.drag.isActive)")
     }
 
     /// Đóng cửa sổ và thoát trên các sổ tay mới tạo (xoá ở cuối): (z) tab bận → đóng cửa sổ và thoát đều bị từ chối;
