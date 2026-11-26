@@ -184,6 +184,22 @@ enum SnapshotDriver {
         capture("tabs-fullscreen.png", dir: dir)
         Self.window?.toggleFullScreen(nil)
         try? await Task.sleep(for: .seconds(2))
+
+        // Đóng 10 tab thư viện thêm, rồi phím tắt và đóng/mở lại sổ.
+        for tab in c.orderedTabs.filter({ $0.isLibrary && $0.id != libraryTab.id }) { c.closeTab(tab.id) }
+        try? await Task.sleep(for: .seconds(0.5))
+        c.selectShortcut(9)
+        emit("TABS shortcut9=\(c.selectedTab?.title ?? "none")")
+        c.selectNeighbor(1)
+        emit("TABS next=\(c.selectedTab?.title ?? "none")")
+        if let notebookTab, let id = notebookTab.editor?.id {
+            manager.open(id, in: libraryTab)
+            try? await Task.sleep(for: .seconds(0.5))
+            emit("TABS reopen count=\(c.strip.count) selected=\(c.selectedTab?.title ?? "none")")
+            c.closeTab(notebookTab.id)
+            try? await Task.sleep(for: .seconds(0.5))
+            emit("TABS after-close count=\(c.strip.count) selected=\(c.selectedTab?.title ?? "none")")
+        }
     }
 
     /// Dòng log cho grep (`print` + `fflush`, không dùng NSLog vì tiền tố của nó).

@@ -79,12 +79,33 @@ struct InkNoteCommands: Commands {
         CommandGroup(replacing: .appSettings) {}
 
         CommandGroup(replacing: .newItem) {
+            Button("Tab mới") { manager.ensureFront().newLibraryTab() }
+                .keyboardShortcut("t")
+            Button("Cửa sổ mới") { manager.newWindow() }   // xếp so le: Task 9
+                .keyboardShortcut("n", modifiers: [.command, .control])
+            Divider()
             Button("Sổ tay mới…") { manager.requestNewNotebook() }
                 .keyboardShortcut("n")
                 .disabled(libraryBusy)
             Button("Bảng trắng mới") { if let tab = commandTab() { manager.newWhiteboard(from: tab) } }
                 .keyboardShortcut("n", modifiers: [.command, .option])
                 .disabled(libraryBusy)
+        }
+        CommandGroup(replacing: .saveItem) {
+            Button("Đóng tab") {
+                if let c = manager.front, let id = c.strip.selected { c.closeTab(id) }
+            }
+            .keyboardShortcut("w")
+            .disabled(manager.activeTab?.isBusy ?? false)
+            Button("Đóng cửa sổ") { manager.front?.window.performClose(nil) }   // bận thì từ chối: Task 11
+                .keyboardShortcut("w", modifiers: [.command, .shift])
+        }
+
+        CommandGroup(before: .windowList) {
+            Button("Tab kế") { manager.front?.selectNeighbor(1) }
+                .keyboardShortcut(.tab, modifiers: .control)
+            Button("Tab trước") { manager.front?.selectNeighbor(-1) }
+                .keyboardShortcut(.tab, modifiers: [.control, .shift])
         }
         // (M4) Trong lúc nhập/xuất chạy nền: khoá tạo mới, nhập/xuất, lệnh trang và việc rời trình soạn.
 
@@ -144,11 +165,19 @@ struct InkNoteCommands: Commands {
         }
     }
 
-    /// Khi đang gõ chữ thì ⌘Z hoàn tác trong ô chữ, còn lại hoàn tác trên trang của tab đang chọn.
+    /// Sheet / alert / panel hoặc ô chữ đang nhận phím → ⌘Z đi theo chuỗi responder (không đụng nét vẽ của sổ phía
+    /// sau). Còn lại hoàn tác trên trang của tab đang chọn.
     @MainActor
     private func performUndo(redo: Bool) {
-        if let tv = manager.front?.window.firstResponder as? NSTextView, let um = tv.undoManager {
-            if redo { um.redo() } else { um.undo() }
+        let key = NSApp.keyWindow
+        let inkWindow = key is InkWindow
+        let textView = (key as? InkWindow)?.firstResponder as? NSTextView
+        if !inkWindow || textView != nil {
+            if let um = textView?.undoManager {
+                if redo { um.redo() } else { um.undo() }
+            } else {
+                NSApp.sendAction(Selector(redo ? "redo:" : "undo:"), to: nil, from: nil)
+            }
             return
         }
         guard !notebookDisabled else { return }

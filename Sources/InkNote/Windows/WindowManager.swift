@@ -162,14 +162,14 @@ final class WindowManager: ObservableObject {
     /// Lưu và đóng sổ của tab, tab hiện lại thư viện. Lưu lỗi → `closeFailure` (có "Đóng không lưu"), trả `false`.
     /// `force`: đóng kể cả khi lưu lỗi (người dùng đã chọn "Đóng không lưu").
     @discardableResult
-    func backToLibrary(_ tab: TabModel, force: Bool = false) -> Bool {
+    func backToLibrary(_ tab: TabModel, force: Bool = false, failureAction: TabModel.PendingClose = .backToLibrary) -> Bool {
         guard let editor = tab.editor else { return tab.isLibrary }
         if force {
             editor.close()
         } else if !editor.closeIfSaved() {
             let title = editor.notebook.title.isEmpty ? TabModel.untitled : editor.notebook.title
             tab.closeFailure = ("Không lưu được “\(title)”. Kiểm tra dung lượng đĩa hoặc quyền ghi, các thay đổi gần nhất có thể bị mất.",
-                                .backToLibrary)
+                                failureAction)
             return false
         }
         registry.release(editor.id, from: tab.id)

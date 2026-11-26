@@ -32,7 +32,10 @@ struct TabBarView: View {
 
     private func reveal(_ g: TabBarGeometry) {
         guard let i = controller.strip.selectedIndex else { return }
-        let target = g.revealOffset(for: i, current: g.clampedOffset(controller.scrollOffset))
+        // Tab cuối đang chọn: cuộn hết cỡ để ＋ cũng hiện.
+        let target = i == controller.strip.count - 1
+            ? g.clampedOffset(.greatestFiniteMagnitude)
+            : g.revealOffset(for: i, current: g.clampedOffset(controller.scrollOffset))
         if controller.scrollOffset != target { controller.scrollOffset = target }
     }
 
@@ -57,6 +60,13 @@ struct TabBarView: View {
                 .clipped()
                 .mask { edgeFade(leading: offset > 0.5, trailing: offset < g.clampedOffset(.greatestFiniteMagnitude) - 0.5) }
                 .offset(x: g.leadingInset)
+            // Tab cuộn ra ngoài khung nhìn bị cắt hình nhưng vẫn nhận chuột: che hai bên bằng vùng kéo cửa sổ.
+            WindowDragArea(onScroll: { scroll(by: $0, g) })
+                .frame(width: g.leadingInset, height: TabBarGeometry.height)
+            WindowDragArea(onScroll: { scroll(by: $0, g) })
+                .frame(maxWidth: .infinity)
+                .frame(height: TabBarGeometry.height)
+                .padding(.leading, g.leadingInset + g.viewportWidth)
             if g.overflows {
                 overflowMenu(tabs)
                     .position(x: g.leadingInset + g.viewportWidth + TabBarGeometry.overflowButtonWidth / 2,
@@ -99,7 +109,7 @@ struct TabBarView: View {
                     .allowsHitTesting(false)
             }
             IconButton(symbol: "plus", size: 28, help: "Tab mới (⌘T)") {
-                controller.insertTabAfterSelected(TabModel())
+                controller.newLibraryTab()
             }
             .frame(width: TabBarGeometry.plusButtonWidth, height: Self.rowHeight)
             .offset(x: g.slotX(tabs.count) - offset, y: TabBarGeometry.tabTopInset)
@@ -113,7 +123,23 @@ struct TabBarView: View {
                          if inside { hovered = tab.id } else if hovered == tab.id { hovered = nil }
                      },
                      onScroll: { scroll(by: $0, g) },
-                     menu: { nil })
+                     menu: { contextMenu(for: tab) })
+    }
+
+    private func contextMenu(for tab: TabModel) -> NSMenu {
+        let strip = controller.strip
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(ClosureMenuItem(title: "Đóng tab", enabled: !tab.isBusy) { [weak controller] in
+            controller?.closeTab(tab.id)
+        })
+        menu.addItem(ClosureMenuItem(title: "Đóng các tab khác", enabled: strip.count > 1) { [weak controller] in
+            controller?.closeOtherTabs(tab.id)
+        })
+        menu.addItem(ClosureMenuItem(title: "Đóng các tab bên phải", enabled: !strip.ids(rightOf: tab.id).isEmpty) { [weak controller] in
+            controller?.closeTabsRight(of: tab.id)
+        })
+        return menu
     }
 
     private func overflowMenu(_ tabs: [TabModel]) -> some View {
@@ -135,4 +161,20 @@ private struct OverflowMenuItem: View {
             Label(tab.title, systemImage: tab.kind.symbol)
         }
     }
+}
+
+/// Mục menu AppKit chạy một closure (tự làm target của chính nó).
+private final class ClosureMenuItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(title: String, enabled: Bool, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+        isEnabled = enabled
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) không dùng") }
+
+    @objc private func run() { handler() }
 }

@@ -6,6 +6,13 @@ import SwiftUI
 /// Cửa sổ của InkNote (biết controller của nó, để tìm cửa sổ InkNote trong `NSApp.orderedWindows`).
 final class InkWindow: NSWindow {
     weak var controller: InkWindowController?
+
+    /// Phím tắt tab xử lý trước `super` để ô chữ không nuốt ⌃Tab: ⌃Tab / ⌃⇧Tab, ⇧⌘] / ⇧⌘[, ⌃1…⌃9.
+    /// ⌘1–⌘9 không đụng tới (⌘0 và ⌘1 là thu phóng).
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, let controller, controller.handleTabKey(event) { return }
+        super.sendEvent(event)
+    }
 }
 
 /// Một cửa sổ: dải tab có thứ tự + tab đang chọn, nội dung SwiftUI trong `NSHostingView`.
@@ -89,9 +96,66 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
         return tab
     }
 
-    /// Đóng tab (lưu, gỡ khỏi bảng sổ đang mở, đóng cửa sổ khi hết tab). Task 8 viết phần thân.
+    func newLibraryTab() {
+        insertTabAfterSelected(TabModel())
+    }
+
+    /// Đóng tab: tab đang mở sổ phải lưu được (lỗi → `closeFailure` "Đóng không lưu", chọn tab đó để thấy thông báo),
+    /// rồi nhả khỏi bảng sổ đang mở và gỡ khỏi dải; hết tab thì đóng cửa sổ. Tab đang bận (nhập/xuất) không đóng.
     @discardableResult
-    func closeTab(_ tabID: UUID, force: Bool = false) -> Bool { false }
+    func closeTab(_ tabID: UUID, force: Bool = false) -> Bool {
+        guard let tab = tabs[tabID], !tab.isBusy else { return false }
+        if tab.editor != nil, !manager.backToLibrary(tab, force: force, failureAction: .closeTab) {
+            select(tabID)
+            return false
+        }
+        manager.registry.releaseAll(tab: tabID)
+        strip.remove(tabID)
+        tabs[tabID] = nil
+        if strip.count == 0 { window.performClose(nil) }
+        return true
+    }
+
+    /// Đóng mọi tab khác, dừng ở tab đầu tiên không đóng được.
+    func closeOtherTabs(_ tabID: UUID) {
+        guard tabs[tabID] != nil else { return }
+        select(tabID)
+        for id in strip.ids(otherThan: tabID) where !closeTab(id) { return }
+    }
+
+    func closeTabsRight(of tabID: UUID) {
+        guard tabs[tabID] != nil else { return }
+        select(tabID)
+        for id in strip.ids(rightOf: tabID) where !closeTab(id) { return }
+    }
+
+    /// ±1, quay vòng.
+    func selectNeighbor(_ offset: Int) {
+        guard let current = strip.selected, let next = strip.neighbor(of: current, offset: offset) else { return }
+        select(next)
+    }
+
+    /// 1…9 (9 = tab cuối).
+    func selectShortcut(_ n: Int) {
+        guard let id = strip.id(forShortcut: n) else { return }
+        select(id)
+    }
+
+    /// Phím tắt chọn tab (gọi từ `InkWindow.sendEvent`); `true` nếu đã xử lý.
+    func handleTabKey(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+        switch (event.keyCode, flags) {
+        case (48, [.control]): selectNeighbor(1)
+        case (48, [.control, .shift]): selectNeighbor(-1)
+        case (30, [.command, .shift]): selectNeighbor(1)
+        case (33, [.command, .shift]): selectNeighbor(-1)
+        case (_, [.control]):
+            guard let c = event.charactersIgnoringModifiers, let n = Int(c), (1...9).contains(n) else { return false }
+            selectShortcut(n)
+        default: return false
+        }
+        return true
+    }
 
     /// "Đóng không lưu" sau khi đóng cửa sổ thất bại ở tab `tabID`. Task 11 viết phần thân.
     func closeWindowDiscardingUnsaved(_ tabID: UUID) {}
