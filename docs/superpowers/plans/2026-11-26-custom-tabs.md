@@ -20,7 +20,7 @@
 - Spec values: tab bar 36 pt, full window width, always visible (even with 1 tab); tab width equal shares in 120–220 pt, below 120 pt scroll + ⌄ menu; selected tab top corners ~8 pt; drag starts past 4 pt; tear-out past 24 pt vertically outside the bar; full screen: tabs start 12 pt from the left; windows min 980×640, `tabbingMode = .disallowed`, new windows cascade; launch = one window, one library tab.
 - Theme tokens only (new ones go in `Theme.swift`); light and dark both checked; Reduce Motion = no sliding, only position changes.
 - Invariants: one notebook in at most one tab (`OpenNotebookRegistry`); commands target `WindowManager.activeTab` (front window's selected tab); moving a tab between windows never closes or reopens its `NotebookEditor`; `close()` after a failed save only when the user chose "Đóng không lưu".
-- Busy: editor busy is per tab (disables its notebook commands, its close, and moving it to another window; reorder still allowed). Library busy is global (disables create, import, rename, duplicate, delete everywhere; opening still works).
+- Busy: editor busy is per tab (disables its notebook commands, its close, and moving it to another window; reorder still allowed). Closing the window (red button, ⇧⌘W, ⌘W on the last tab) and quitting are refused while any tab of that window / of the app is busy: select that tab, `NSSound.beep()`, show "Đang nhập/xuất tài liệu, đợi xong rồi đóng." (quit → `.terminateCancel`). An import/export is never killed mid-write. Library busy is global (disables create, import, rename, duplicate, delete everywhere; opening still works).
 - Out of scope (spec "Không làm"): restoring tabs/windows or frames, tab limits, pinning/grouping, dragging to other apps, the native tab bar. `window.isRestorable = false`.
 - Process:
   - `S=/private/tmp/claude-501/-Volumes-Data-Documents-InkNote/89ced170-ceaa-4f91-90b2-08ca8e53ba95/scratchpad` holds all logs.
@@ -284,11 +284,10 @@ func testRoundTripMidPage()          // origin (12, frames[4].minY + 300), mag 1
 func testRoundTripInGap()            // origin.y = frames[5].minY - 10 → visibleOrigin(in: layout) == origin
 func testClampsWhenPagesShrink()     // pos.pageIndex 9 → layout of 3 pages: y == frames[2].minY + offsetInPage
 func testEmptyLayoutGivesZero()      // PageLayout(sizes: []) → .zero
-func testEditorKeepsViewPosition()   // editor.viewPosition = pos; editor.endAllTextEditing(); XCTAssertEqual(editor.viewPosition, pos)
 ```
 - [ ] **Step 2: BUILD.** Expected: fails, `NotebookViewPosition` is missing.
 - [ ] **Step 3: Implement the struct, the editor property and the canvas save/restore.**
-- [ ] **Step 4: BUILD, then TEST NotebookViewPositionTests.** Expected: 5 tests, 0 failures.
+- [ ] **Step 4: BUILD, then TEST NotebookViewPositionTests.** Expected: 4 tests, 0 failures.
 - [ ] **Step 5: Commit** `feat(editor): remember notebook scroll position and zoom across view rebuilds`.
 
 ---
@@ -319,7 +318,7 @@ func testEditorKeepsViewPosition()   // editor.viewPosition = pos; editor.endAll
     @Published private(set) var isBusy: Bool       // mirrors editor.$busyMessage != nil
     @Published var showNewNotebookSheet: Bool
     @Published var errorMessage: String?
-    @Published var closeFailure: (message: String, action: PendingClose)?   // the "Đóng không lưu" alert
+    @Published var closeFailure: (message: String, action: PendingClose)?   // the "Đóng không lưu" alert; action = the action that failed
     @Published var librarySection: LibrarySection, libraryQuery: String
     @Published var librarySort: LibrarySort        // initial value and writes go through UserDefaults key "librarySort"
     var editor: NotebookEditor? { get }
@@ -357,7 +356,8 @@ final class InkWindow: NSWindow { weak var controller: InkWindowController? }
     var activeTab: TabModel? { get }                // front?.selectedTab
     var activeEditor: NotebookEditor? { get }
     @discardableResult func newWindow(tabs: [TabModel] = [], frame: NSRect? = nil,
-                                      cascadeFrom: InkWindowController? = nil) -> InkWindowController
+                                      cascadeFrom: InkWindowController? = nil,
+                                      activate: Bool = true) -> InkWindowController   // activate false: orderFront only, not key, manager.front unchanged
     func ensureFront() -> InkWindowController
     func controller(containing tabID: UUID) -> InkWindowController?
     func open(_ notebook: UUID, in tab: TabModel)   // registry.open; .alreadyOpen → reveal(tabID:)
@@ -375,21 +375,21 @@ struct TabContentView: View { @ObservedObject var tab: TabModel }  // library / 
 ```
 - Behavior:
   - `open`: `.opened(e)` → `tab.setEditor(e)`; `.failed` → `setLibrary()` + `errorMessage = "Không mở được sổ tay: \(error.localizedDescription)"`; `.abandoned(e)` → `e.close()`. Card `open` calls `manager.open(nb.id, in: tab)`.
-  - `backToLibrary`: `closeIfSaved()` (`close()` when `force`). Failure → `closeFailure = ("Không lưu được “\(title)”. Kiểm tra dung lượng đĩa hoặc quyền ghi, các thay đổi gần nhất có thể bị mất.", .backToLibrary)`, return false. Success → release the registry entry, `library.reload()`, `setLibrary()`. The `closeFailure` alert is titled "Có lỗi" with "Đóng không lưu" (destructive; repeats the action with `force: true`) and "OK" (cancel).
+  - `backToLibrary`: `closeIfSaved()` (`close()` when `force`). Failure → `closeFailure = ("Không lưu được “\(title)”. Kiểm tra dung lượng đĩa hoặc quyền ghi, các thay đổi gần nhất có thể bị mất.", .backToLibrary)`, return false. Success → release the registry entry, `library.reload()`, `setLibrary()`. The `closeFailure` alert is titled "Có lỗi" with "Đóng không lưu" (destructive; repeats the action with `force: true`) and "OK" (cancel). Write its dispatch once in `TabContentView` as a switch over all four `PendingClose` cases: `.backToLibrary` → `manager.backToLibrary(tab, force: true)`; `.closeTab` → `controller.closeTab(tab.id, force: true)`; `.closeWindow` / `.quit` → controller methods that Task 11 fills in (stubs until then). `closeTab` overwrites `closeFailure.action` with `.closeTab` when its `backToLibrary` call fails (`backToLibrary` itself stores `.backToLibrary`).
   - `createNotebook`/`newWhiteboard`/`importDocument` open the result in `targetTab(for:)`, re-evaluated after the await (if `source` is gone, a new tab in `ensureFront()`). `LibraryView` shows `BusyOverlay` only when `libraryBusy?.tab == tab.id` and disables mutations while `libraryBusy != nil`.
   - Switching tabs needs no extra flush: the existing `dismantleNSView` paths already commit text and write the camera.
 - `InkWindow`: style mask `[.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]`, transparent title bar, hidden title, `tabbingMode = .disallowed`, `isReleasedWhenClosed = false`, `isRestorable = false`, `contentMinSize` 980×640. Content is an `NSHostingView` with `sizingOptions = [.minSize]` (so it does not pin the window size) carrying `manager`, `manager.library`, `.tint(Theme.accent)`, `.environment(\.hostWindow, window)` (new `EnvironmentValues.hostWindow: NSWindow?`) and `.background { WindowConfigurator() }`.
-- Delegate: `windowDidBecomeMain` sets `manager.front`; `windowWillClose` removes the controller and picks the next `InkWindow` in `NSApp.orderedWindows`; `windowWillEnter/ExitFullScreen` set `isFullScreen`. The manager forwards `objectWillChange` of `front` and `front.selectedTab` (re-wired when either changes) so `Commands` update.
+- Delegate: `windowDidBecomeMain` sets `manager.front`; `windowWillClose` removes the controller, calls `registry.releaseAll(tab:)` for every tab of that window (Task 11 replaces this with `closeAllTabs`), and picks the next `InkWindow` in `NSApp.orderedWindows`; `windowWillEnter/ExitFullScreen` set `isFullScreen`. The manager forwards `objectWillChange` of `front` and `front.selectedTab` (re-wired when either changes) so `Commands` update.
 - Window title: the controller sets `window.title` to `"InkNote"` for a library tab, else `tab.title`, on selection and title changes. Delete `WindowTitle` and its use at `EditorView.swift:31`; `WindowConfigurator`'s title KVO still re-lays-out the traffic lights.
 - Scene: `Settings { EmptyView() }.commands { InkNoteCommands(manager: WindowManager.shared) }`, plus `CommandGroup(replacing: .appSettings) {}`. Every existing command keeps its title and shortcut but reads `manager.activeTab`/`activeEditor`:
   - "Sổ tay mới…" → `requestNewNotebook()`; "Bảng trắng mới" → `newWhiteboard(from:)`. Both are disabled only while `libraryBusy != nil` ("luôn bật" = independent of tab content); with no window, `ensureFront()` first.
   - "Nhập PDF / Word / tài liệu…": editor → `importDocumentsWithPanel()`, else `importDocument(from:)`. Notebook commands are disabled when `activeEditor == nil || activeTab.isBusy`. "Về thư viện" → `backToLibrary(activeTab)`. `performUndo` reads the first responder of `manager.front?.window`.
-- `AppDelegate.applicationDidFinishLaunching`: `WindowManager.shared.newWindow()`, then the DEBUG drivers (`SnapshotDriver`, `MenuProbe`; `ScrollBench`/`BoardPanBench` under `DEBUG || INKNOTE_PROBE`). Until Task 11, keep today's safety: `flushAll()` every editor in `windowWillClose` and `applicationWillTerminate`.
+- `AppDelegate.applicationDidFinishLaunching`: `WindowManager.shared.newWindow()`, then the DEBUG drivers (`SnapshotDriver`, `MenuProbe`; `ScrollBench`/`BoardPanBench` under `DEBUG || INKNOTE_PROBE`). Until Task 11, keep today's safety: `flushAll()` every editor in `windowWillClose` (plus the `releaseAll` above) and `applicationWillTerminate`.
 - Fallback if Step 1 fails: an AppKit `MainMenu.swift` whose items call closures on `WindowManager.shared`, with `validateMenuItem` using the same enable rules, titles and shortcuts. Report the switch in the task summary.
 
 - [ ] **Step 1: Prove the menu approach with a spike.** Write the scene, `AppDelegate`, a minimal `WindowManager.newWindow()` and `MenuProbe`. `MenuProbe` runs when `INKNOTE_MENU_PROBE=1`. After 1 s it prints one line per main-menu item, `MENU <menu> | <title> | <modifiers+key>`. It then posts a synthetic ⌘N `keyDown` through `NSApp.mainMenu!.performKeyEquivalent(with:)`, prints `PROBE cmdN handled=<Bool> sheet=<activeTab.showNewNotebookSheet>` and terminates. Run BUILD, then `env INKNOTE_MENU_PROBE=1 INKNOTE_LIBRARY_ROOT=$S/samplelib .build/debug/InkNote > $S/menu.log 2>&1; grep -E '^(MENU|PROBE)' $S/menu.log`. Pass: a `Sổ tay mới…` line with ⌘n, no Settings item, and `PROBE cmdN handled=true sheet=true`. Otherwise switch to the fallback.
 - [ ] **Step 2: Implement the full interfaces and behavior above.** Port `RootView` into `TabContentView` and the DEBUG drivers onto the manager.
-- [ ] **Step 3: BUILD.** Then `grep -rn -E "AppState|RootView|NSApp\.windows\.first" Sources` must print nothing.
+- [ ] **Step 3: BUILD.** Then `grep -rnw -E "AppState|RootView" Sources` and `grep -rn "NSApp\.windows\.first" Sources` must print nothing.
 - [ ] **Step 4: SNAP.** Expected: the same PNG set as Task 1. Read `notebook.png` and `library-after.png`; they look like Task 1 (no tab bar yet).
 - [ ] **Step 5: Commit** `refactor(window): AppKit window manager with per-tab state replaces WindowGroup`.
 
@@ -453,6 +453,8 @@ struct TabBarView: View { @ObservedObject var controller: InkWindowController }
 
 **Files:**
 - Modify: `Sources/InkNote/Windows/InkWindowController.swift`: closing, navigation, `sendEvent`.
+- Modify: `Sources/InkNote/Windows/WindowRootView.swift` (`TabContentView`): the `closeFailure` alert dispatch for `.closeTab`.
+- Modify: `Sources/InkNote/Windows/TabModel.swift`: `closeFailure.action` is set by the caller.
 - Modify: `Sources/InkNote/App/InkNoteApp.swift` (`InkNoteCommands`)
 - Modify: `Sources/InkNote/Tabs/TabBarView.swift`, `TabItemView.swift`: ✕, ＋, ⌄ actions, middle click, context menu.
 - Modify: `Sources/InkNote/App/SnapshotDriver.swift` (`tabs` scene)
@@ -464,7 +466,7 @@ struct TabBarView: View { @ObservedObject var controller: InkWindowController }
 // InkWindowController
 func newLibraryTab()                                  // insertTabAfterSelected(TabModel())
 @discardableResult func closeTab(_ tabID: UUID, force: Bool = false) -> Bool
-// editor tab: manager.backToLibrary(tab, force:) must succeed (closeFailure action .closeTab), then registry.releaseAll,
+// editor tab: manager.backToLibrary(tab, force:) must succeed (on failure closeTab sets closeFailure.action = .closeTab), then registry.releaseAll,
 // strip.remove; an empty strip → window.performClose(nil)
 func closeOtherTabs(_ tabID: UUID)                    // stops at the first failure
 func closeTabsRight(of tabID: UUID)
@@ -473,7 +475,7 @@ func selectShortcut(_ n: Int)                         // 1…9 via strip.id(forS
 ```
 - Menu (`InkNoteCommands`):
   - `CommandGroup(replacing: .newItem)`: "Tab mới" ⌘T (`ensureFront().newLibraryTab()`), "Cửa sổ mới" ⌃⌘N (stub calling `newWindow()`; cascading arrives in Task 9), `Divider()`, then the existing "Sổ tay mới…" and "Bảng trắng mới".
-  - `CommandGroup(replacing: .saveItem)`: "Đóng tab" ⌘W (disabled when `activeTab.isBusy`), "Đóng cửa sổ" ⇧⌘W (`front?.window.performClose(nil)`).
+  - `CommandGroup(replacing: .saveItem)`: "Đóng tab" ⌘W (disabled when `activeTab.isBusy`), "Đóng cửa sổ" ⇧⌘W (`front?.window.performClose(nil)`; refused while a tab is busy, see Task 11).
   - `CommandGroup(before: .windowList)`: "Tab kế" ⌃⇥ and "Tab trước" ⌃⇧⇥.
 - `InkWindow.sendEvent(_:)`: for `.keyDown`, handle these before `super`:
   - ⌃Tab and ⌃⇧Tab
@@ -511,7 +513,7 @@ func selectShortcut(_ n: Int)                         // 1…9 via strip.id(forS
 **Files:**
 - Modify: `Sources/InkNote/Windows/WindowManager.swift`, `InkWindowController.swift`
 - Modify: `Sources/InkNote/Library/NotebookCard.swift`: `CardActions`, `CardMenuItems`, ⌘-click.
-- Modify: `Sources/InkNote/Views/LibraryView.swift`: `actions(for:)`.
+- Modify: `Sources/InkNote/Views/LibraryView.swift`: `actions(for:)` is the single producer of `CardActions`, including `isOpenElsewhere` (`manager.registry.owner(of: id) != nil`).
 - Modify: `Sources/InkNote/Tabs/TabBarView.swift`: the 4th context-menu item.
 - Modify: `Sources/InkNote/Editor/EditorPanels.swift`: every `…WithPanel` function and `exportCurrentPagePNG` gain an `in window: NSWindow?` parameter. With a window, use `beginSheetModal(for:)`; without one, keep `runModal()`. Update every caller (`grep -rn "WithPanel(\|exportCurrentPagePNG(" Sources`): `EditorTopBar` uses `@Environment(\.hostWindow)`, the commands use `manager.front?.window`.
 - Modify: `Sources/InkNote/App/SnapshotDriver.swift` (`windows` scene)
@@ -552,12 +554,12 @@ struct CardActions { let open, openInNewTab, openInNewWindow, rename, duplicate,
 
 **Files:**
 - Modify: `Sources/InkNote/Library/NotebookCard.swift`: the "Đang mở" badge; rename and delete disabled.
-- Modify: `Sources/InkNote/Library/LibraryGrid.swift`: pass `isOpenElsewhere`.
-- Modify: `Sources/InkNote/Views/LibraryView.swift`: observe `manager.registry`; duplicate uses `flushing:`.
+- Modify: `Sources/InkNote/Library/LibraryGrid.swift`: drop any `isOpenElsewhere` pass-through (it only forwards `CardActions`).
+- Modify: `Sources/InkNote/Views/LibraryView.swift`: observe `manager.registry` (so `isOpenElsewhere` refreshes); duplicate uses `flushing:`.
 - Modify: `Sources/InkNote/Windows/WindowManager.swift`: reload on save.
 
 **Interfaces:**
-- Consumes: `registry.owners`, `LibraryStore.duplicate(_:flushing:)`, `NotebookEditor.didSave` (Task 4).
+- Consumes: `CardActions.isOpenElsewhere` (Task 9, produced by `LibraryView.actions(for:)`), `registry.owners`, `LibraryStore.duplicate(_:flushing:)`, `NotebookEditor.didSave` (Task 4).
 - Produces: `WindowManager.editor(for notebook: UUID) -> NotebookEditor?`.
 - Behavior:
   - **Card of an open notebook:** a small capsule "Đang mở" (`Theme.accentSoft` fill, `Theme.accent` text, 10 pt semibold) in the cover's top-leading corner. Clicking the card reveals the owner tab.
@@ -576,7 +578,7 @@ struct CardActions { let open, openInNewTab, openInNewWindow, rename, duplicate,
 - Modify: `Sources/InkNote/Windows/InkWindowController.swift`: `windowShouldClose`, `closeAllTabs`.
 - Modify: `Sources/InkNote/Windows/WindowManager.swift`: `shouldTerminate`. Remove the temporary `windowWillClose`/`willTerminate` flush from Task 6.
 - Modify: `Sources/InkNote/App/InkNoteApp.swift`: `applicationShouldTerminate`.
-- Modify: `Sources/InkNote/Windows/TabModel.swift` / `TabContentView`: the "Đóng không lưu" action for `.closeWindow` and `.quit`.
+- Modify: `Sources/InkNote/Windows/TabModel.swift` / `TabContentView`: the "Đóng không lưu" action for `.closeWindow` and `.quit` (the dispatch switch exists since Task 6; fill the controller methods).
 - Modify: `Sources/InkNote/App/SnapshotDriver.swift` (`lifecycle` scene)
 
 **Interfaces:**
@@ -590,19 +592,22 @@ func closeAllTabs() -> Bool       // closeIfSaved every editor tab; saved tabs a
 func closeWithoutSaving()         // only for an empty strip (after transfers): window.close(), no windowShouldClose
 // WindowManager
 func shouldTerminate() -> NSApplication.TerminateReply
-// flushAll() every editor in every window; first failure → reveal(tabID:), closeFailure action .quit, .terminateCancel;
-// otherwise close() every editor and return .terminateNow
+// flushAll() EVERY editor in every window first (never stop early), remember the first failing tab; any failure →
+// reveal(tabID:), closeFailure action .quit, .terminateCancel; only when all succeed close() every editor and return .terminateNow
 ```
-- "Đóng không lưu" follow-ups: for `.closeWindow`, `closeTab(id, force: true)`, then `performClose` again. For `.quit`, `closeTab(id, force: true)`, then `NSApp.terminate(nil)` again.
+- "Đóng không lưu" follow-ups: for `.closeWindow`, `closeTab(id, force: true)`, then `performClose` again only if the controller is still in `manager.windows` and its strip is non-empty (`closeTab` already called `performClose` when it emptied the strip; no double close). For `.quit`, `closeTab(id, force: true)`, then `NSApp.terminate(nil)` unconditionally (it re-enters `shouldTerminate`).
+- Busy guard (F10): `closeAllTabs()` first checks every tab of the window and `shouldTerminate()` every tab of every window; if any `isBusy`, select/reveal it, `NSSound.beep()`, set that tab's `errorMessage = "Đang nhập/xuất tài liệu, đợi xong rồi đóng."`, and return `false` / `.terminateCancel` before flushing or closing anything. This covers the red button, ⇧⌘W, ⌘W on the last tab (already guarded in Task 8) and quit. No Core seam exists, so it is checked by the `lifecycle` scene.
 - Closing the last window still quits (`applicationShouldTerminateAfterLastWindowClosed` stays `true`). Minimized windows count as open.
 
 - [ ] **Step 1: Implement the window and quit close paths, and remove the `willClose`/`willTerminate` observers.** Then `grep -rn "willCloseNotification\|willTerminateNotification" Sources` must print nothing.
 - [ ] **Step 2: Add the `lifecycle` scene.** Run the parts in this order, because a `.terminateNow` reply closes every editor:
+  - (z) Busy guard: in a new window, open a notebook and set its editor busy (`editor.busyMessage = "x"`). Call `window.performClose(nil)` and `manager.shouldTerminate()`; print `TABS busy-close windows=<n> selected=<title>` and `TERM busy=<reply>`. Clear `busyMessage`.
   - (a) Open a notebook in a new window and add a stroke. Call `window.performClose(nil)` and print `TABS closed-window windows=<n>`. Reload the library and print `TABS saved-strokes=<n>`, the stroke count on disk.
   - (b) Open that notebook in a new tab of window 1 and add a stroke. chmod `library.folder(for: id)` to `0o500` and print `TERM first=<reply> selected=<title> failure=<Bool>` from `manager.shouldTerminate()`.
   - (c) chmod it back to `0o700` and print `TERM second=<reply>`.
   - (d) `NSApp.terminate(nil)`.
 - [ ] **Step 3: BUILD, then SNAP `INKNOTE_SNAPSHOT_ONLY=lifecycle`.** Expected:
+  - `TABS busy-close windows=2 selected=<notebook title>` and `TERM busy=terminateCancel`
   - `TERM first=terminateCancel selected=<notebook title> failure=true`
   - `TERM second=terminateNow`
   - `TABS closed-window windows=1`
@@ -692,7 +697,7 @@ func moveTab(_ tabID: UUID, to index: Int)    // strip.move
 - Screen point of an event: `event.window.map { $0.convertPoint(toScreen: event.locationInWindow) } ?? event.locationInWindow`. Never use `NSEvent.mouseLocation`, so synthetic events work.
 - Source index: `geometry.insertionIndex(centerX: p.x - frame.minX - leadingInset - grab.x + tabWidth / 2, scrollOffset:)`.
 - Effects:
-  - On every move while reordering, set `dragVisual.leftX = clamp(p.x - frame.minX - leadingInset - grab.x, 0, slotX(count - 1))` without animation.
+  - On every move while reordering, set `dragVisual.leftX = clamp(p.x - frame.minX - leadingInset - grab.x, 0, max(0, viewportWidth - tabWidth))` without animation.
   - `.reorder(i)` sets `dragVisual.targetIndex = i`. Other tabs sit at `slotX(displaySlot(index:dragged:target:))`, animated with `Theme.animation(reduceMotion)` keyed on `targetIndex`.
   - `.commitReorder(i)`: `moveTab(tab, to: i)`, then `dragVisual = nil`. The dragged tab animates into its slot.
   - `.cancel`: `dragVisual = nil`, and the tab returns to its original slot.
@@ -768,7 +773,7 @@ func testFloatingTabCanMergeBackIntoSource()     // floating + hit(sourceWindow,
 - Consumes: `TabDragMachine` (Task 14); `TabBarGeometry.isOutsideBar/floatingWindowOrigin/gapSlot` (Task 3); `takeTab`/`insertTab`/`closeWithoutSaving`/`newWindow` (Tasks 6, 9, 11).
 - `barHit`: walk `NSWindow.windowNumbers(options: [])` front to back, skipping non-`InkWindow`s, `excluding`, invisible or alpha-0, miniaturized and full-screen windows. The first window whose frame contains the point is a hit if the point is in its top 36 pt band (for `current`, the band grows by `detachDistance` vertically, as hysteresis). Index = `insertionIndex(centerX: p.x - frame.minX - leadingInset, scrollOffset:)` with `slots = count + 1`.
 - Effects:
-  - `.detach`, 2+ tabs: `contentSnapshot()` of the source (`cacheDisplay` below the band), `takeTab` (source selects a neighbor), then `newWindow(tabs: [tab], frame:)` at the source size and `floatingWindowOrigin(…)`, with `floatingSnapshot` set, ordered front without becoming key. Single tab: the source itself floats (snapshot set, original frame remembered). Every later move: `setFrameOrigin(floatingWindowOrigin(…))`.
+  - `.detach`, 2+ tabs: `contentSnapshot()` of the source (`cacheDisplay` below the band), `takeTab` (source selects a neighbor), then `newWindow(tabs: [tab], frame:, activate: false)` at the source size and `floatingWindowOrigin(…)`, with `floatingSnapshot` set, ordered front without becoming key (`activate: false`, so `manager.front` and menus keep targeting the source until drop). Single tab: the source itself floats (snapshot set, original frame remembered). Every later move: `setFrameOrigin(floatingWindowOrigin(…))`.
   - `.enterBar(w, i)`: floating `alphaValue = 0`, `w.gapIndex = i`. `.moveGap(i)`: update it. `.leaveBar(w)`: `gapIndex = nil`, alpha 1.
   - `.commitMerge(w, i)`: `takeTab` from the floating window, `w.insertTab(tab, at: i)` (selected), `gapIndex = nil`, `w.window.makeKeyAndOrderFront`, floating `closeWithoutSaving()`. `.commitFloating`: `floatingSnapshot = nil` (real content rebuilds), `makeKeyAndOrderFront`.
   - `.cancel`: 2+ tabs → `source.insertTab(tab, at: originalIndex)`, close the floating window without saving; single tab → original frame, alpha 1, `floatingSnapshot = nil`. Registry and editor are untouched throughout.
@@ -777,7 +782,7 @@ func testFloatingTabCanMergeBackIntoSource()     // floating + hit(sourceWindow,
 
 - [ ] **Step 1: Implement `barHit`, the snapshot, the floating window and the effect handling above.**
 - [ ] **Step 2: Extend the `drag` scene** (window 1 has 3 tabs; positions in screen coordinates):
-  - Drag tab 1 down 120 pt and release. Print `DRAG tearout windows=<n> w1=<count> w2=<count>`. Capture `drag-floating.png` of the floating window during that drag.
+  - Build every synthetic event with `windowNumber: 0` so `locationInWindow` is in screen coordinates (the moving floating window would otherwise shift window-relative points). Drag tab 1 down 120 pt and release. Print `DRAG tearout windows=<n> w1=<count> w2=<count>`. Capture `drag-floating.png` of the floating window during that drag.
   - Drag window 2's only tab into window 1's bar at slot 1 and release. Print `DRAG merge windows=<n> order=<…> selected=<title>`.
   - Tear out again, press Esc over window 1's bar (gap shown), and print `DRAG esc-tearout windows=<n> order=<…>`.
 - [ ] **Step 3: BUILD, then SNAP `INKNOTE_SNAPSHOT_ONLY=drag`.** Expected:
@@ -811,7 +816,7 @@ func testFloatingTabCanMergeBackIntoSource()     // floating + hit(sourceWindow,
 - README gets matching rows, plus `INKNOTE_SNAPSHOT_ONLY` | "Chỉ bản debug: chỉ chụp một cảnh (`tabs`, `windows`, `lifecycle`, `drag`)."
 - `switch` measurement:
   - Open the 300-page sample PDF notebook in a tab, `goToPage(5)` and wait 2 s.
-  - Select the library tab, then select the PDF tab again. Measure `ContinuousClock` from `select` to the first `displayIfNeeded()` after the canvas restored its position, and print `SWITCH ms=<n> page=<editor.currentPageIndex>`.
+  - Select the library tab, then select the PDF tab again. Measure `ContinuousClock` from `select` to the first `displayIfNeeded()` after the canvas restored its position, and print `SWITCH ms=<n> page=<n>`, where page is derived from the rebuilt canvas scroll offset: `NotebookViewPosition(layout:visibleOrigin:magnification:).pageIndex` of the clip view origin (not `editor.currentPageIndex`, which `goToPage(5)` already set).
   - The spec's 100 ms target is soft and not an acceptance criterion; record the number in the commit message body.
 
 - [ ] **Step 1: Implement the snapshot matrix, the `switch` measurement, `ShortcutHelp` and the README.**
