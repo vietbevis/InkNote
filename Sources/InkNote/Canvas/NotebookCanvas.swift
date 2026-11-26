@@ -107,6 +107,9 @@ struct NotebookCanvas: NSViewRepresentable {
     func makeCoordinator() -> CanvasCoordinator { CanvasCoordinator(editor: editor) }
 
     func makeNSView(context: Context) -> NSScrollView {
+        #if DEBUG
+        ViewBuildProbe.canvases += 1
+        #endif
         let sv = NSScrollView()
         sv.contentView = CenteringClipView()
         sv.hasVerticalScroller = true

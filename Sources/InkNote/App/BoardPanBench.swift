@@ -120,7 +120,7 @@ enum BoardPanBench {
             var wb: WhiteboardView?
             for _ in 0..<100 {
                 try? await Task.sleep(for: .milliseconds(100))
-                wb = find(in: window.contentView)
+                wb = find(in: manager.windows.first?.selectedContentView)
                 if wb != nil { break }
             }
             guard let wb, let editor = tab.editor else { NSLog("board bench: không thấy bảng trắng"); NSApp.terminate(nil); return }

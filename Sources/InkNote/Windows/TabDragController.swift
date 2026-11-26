@@ -207,7 +207,8 @@ final class TabDragController {
         if floating.window.frame.origin != origin { floating.window.setFrameOrigin(origin) }
     }
 
-    /// Thả ngoài mọi thanh tab: cửa sổ chạy theo thành cửa sổ bình thường, nội dung thật dựng lại.
+    /// Thả ngoài mọi thanh tab: cửa sổ chạy theo thành cửa sổ bình thường, nội dung thật (view của tab, giữ suốt lúc
+    /// kéo) hiện lại thay cho ảnh chụp, không dựng lại.
     private func land(_ floating: InkWindowController) {
         guard isOpen(floating) else { return }
         floating.window.alphaValue = 1

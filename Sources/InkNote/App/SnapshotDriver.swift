@@ -12,6 +12,7 @@ import SwiftUI
 /// - `windows`: chuyển tab sang cửa sổ mới, mở lại sổ đang ở cửa sổ thu nhỏ (chỉ log `TABS …`);
 /// - `drag`: kéo tab đổi thứ tự bằng sự kiện chuột tổng hợp, thả và huỷ bằng Esc; kéo tab ra cửa sổ mới, gộp vào
 ///   cửa sổ khác, Esc khi đã kéo ra (log `DRAG …`, ảnh giữa lúc kéo, cửa sổ chạy theo, chỗ trống);
+/// - `keep`: view của tab được giữ khi chuyển tab, đổi cửa sổ trước, thu nhỏ, đóng tab nền (log `PROBE keep-…`);
 /// - `lifecycle` (chỉ chạy khi chọn riêng): đóng cửa sổ / thoát app khi bận, khi lưu được, khi lưu lỗi (log `TABS`/`TERM`).
 @MainActor
 enum SnapshotDriver {
@@ -72,6 +73,7 @@ enum SnapshotDriver {
             if shouldRun("switch") { await switchScene(manager: manager) }
             if shouldRun("windows") { await windowsScene(manager: manager, dir: dir) }
             if shouldRun("drag") { await dragScene(manager: manager, dir: dir) }
+            if shouldRun("keep") { await keepScene(manager: manager) }
             // `lifecycle` đóng mọi editor (`.terminateNow`): không nằm trong lượt chạy mặc định.
             if ProcessInfo.processInfo.environment[onlyVariable] == "lifecycle" { await lifecycleScene(manager: manager) }
             NSApp.terminate(nil)
@@ -236,36 +238,11 @@ enum SnapshotDriver {
         editor.goToPage(5)
         try? await Task.sleep(for: .seconds(2))
 
-        func canvasPage() -> Int? {
-            let layout = PageLayout(sizes: editor.notebook.pages.map(\.size))
-            var found: NSScrollView?
-            func walk(_ v: NSView) {
-                if found == nil, let sv = v as? NSScrollView, let doc = sv.documentView as? PagesContainerView,
-                   abs(doc.frame.height - layout.documentSize.height) < 1 { found = sv; return }
-                v.subviews.forEach(walk)
-            }
-            if let root = Self.window?.contentView { walk(root) }
-            guard let sv = found else { return nil }
-            return NotebookViewPosition(layout: layout, visibleOrigin: sv.contentView.bounds.origin,
-                                        magnification: sv.magnification).pageIndex
-        }
-
         // `goToPage(5)` đặt gốc clip ngay trên đầu trang 5 (trong khe giữa hai trang) nên có thể ra 4: so với giá trị này.
-        let before = canvasPage()
+        let before = canvasPage(of: editor, in: c)
         c.select(libraryTab.id)
         try? await Task.sleep(for: .seconds(1))
-        let clock = ContinuousClock()
-        let start = clock.now
-        c.select(tab.id)
-        var page = canvasPage()
-        var elapsed = clock.now - start
-        while page == nil || page != before, clock.now - start < .seconds(3) {
-            try? await Task.sleep(for: .milliseconds(1))
-            page = canvasPage()
-        }
-        Self.window?.displayIfNeeded()
-        elapsed = clock.now - start
-        let ms = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+        let (ms, page) = await selectAndMeasure(tab, in: c, editor: editor, until: before)
         emit("SWITCH ms=\(ms) page=\(page.map(String.init) ?? "none") before=\(before.map(String.init) ?? "none") restored=\(page == before && before != nil)")
         c.closeTab(tab.id)
         try? await Task.sleep(for: .seconds(0.5))
@@ -284,11 +261,15 @@ enum SnapshotDriver {
         let points = (0..<8).map { InkPoint(x: 120 + CGFloat($0) * 12, y: 140 + CGFloat($0 % 2) * 6, pressure: 0.5) }
         editor.addStroke(Stroke(kind: .pen, color: .ink, width: 2, points: points), to: page.id)
 
+        let hostBefore = tab.view.map(ObjectIdentifier.init)
+        ViewBuildProbe.reset()
         manager.moveTabToNewWindow(tab.id)
         try? await Task.sleep(for: .seconds(1))
         let w2 = manager.controller(containing: tab.id)
         emit("TABS windows=\(manager.windows.count) w1=\(c1.strip.count) w2=\(w2?.strip.count ?? 0) w2front=\(manager.front === w2 && w2 != nil)")
         emit("TABS undo-after-move=\(editor.canUndo)")
+        emit("PROBE windows-move sameHost=\(hostBefore != nil && tab.view.map(ObjectIdentifier.init) == hostBefore) "
+             + "hosts=\(ViewBuildProbe.hosts) canvases=\(ViewBuildProbe.canvases)")
 
         // Sheet gắn vào cửa sổ 1 tab: ⌘W qua menu chỉ bíp, số tab và cửa sổ giữ nguyên. Đóng sheet trước khi đi tiếp
         // (`NSApp.terminate` không chạy khi còn sheet ở cuối cảnh).
@@ -434,9 +415,24 @@ enum SnapshotDriver {
                                   isARepeat: false, keyCode: 53))
         }
 
+        // Mỗi tab giữ sẵn view trước khi kéo ra (chọn lần lượt rồi trả lại tab đang chọn).
+        if let selected = c.selectedTab {
+            for tab in c.orderedTabs {
+                c.select(tab.id)
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+            c.select(selected.id)
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        func sameHost(_ tab: TabModel, _ before: ObjectIdentifier?) -> Bool {
+            before != nil && tab.view.map(ObjectIdentifier.init) == before
+        }
+
         // Kéo tab 1 xuống 120 pt rồi thả → cửa sổ mới chỉ có tab đó (editor giữ nguyên).
         let moving = c.orderedTabs[1]
         let movingEditor = moving.editor
+        let movingHost = moving.view.map(ObjectIdentifier.init)
+        ViewBuildProbe.reset()
         var start = tabCenter(c, 1)
         var end = NSPoint(x: start.x, y: start.y - 120)
         press(c, start)
@@ -452,7 +448,9 @@ enum SnapshotDriver {
         let w2 = manager.controller(containing: moving.id)
         emit("DRAG tearout windows=\(manager.windows.count) w1=\(c.strip.count) w2=\(w2?.strip.count ?? 0) "
              + "snapshot=\(w2?.floatingSnapshot != nil) sameEditor=\(moving.editor === movingEditor)")
+        emit("PROBE drag-host tearout same=\(sameHost(moving, movingHost)) hosts=\(ViewBuildProbe.hosts) canvases=\(ViewBuildProbe.canvases)")
         guard let w2, w2 !== c else { emit("DRAG tearout failed"); return }
+        ViewBuildProbe.reset()
 
         // Kéo tab duy nhất của cửa sổ 2 (cả cửa sổ chạy theo) vào thanh tab cửa sổ 1 ở chỗ 1 rồi thả → gộp.
         start = tabCenter(w2, 0)
@@ -467,6 +465,7 @@ enum SnapshotDriver {
         try? await Task.sleep(for: .milliseconds(600))
         emit("DRAG merge windows=\(manager.windows.count) order=\(order()) index=\(c.strip.index(of: moving.id).map(String.init) ?? "nil") "
              + "selected=\(c.selectedTab?.title ?? "none") gap=\(c.gapIndex.map(String.init) ?? "nil") sameEditor=\(moving.editor === movingEditor)")
+        emit("PROBE drag-host merge same=\(sameHost(moving, movingHost)) hosts=\(ViewBuildProbe.hosts) canvases=\(ViewBuildProbe.canvases)")
 
         // Kéo ra lần nữa, rê lại vào thanh tab cửa sổ 1 (có chỗ trống), Esc → tab về chỗ cũ, cửa sổ tạm đóng.
         let beforeEsc = order()
@@ -575,6 +574,111 @@ enum SnapshotDriver {
         try? await Task.sleep(for: .milliseconds(400))
         emit("DRAG solo-esc moved=\(moved) restored=\(solo.window.frame == frame0) snapshot=\(solo.floatingSnapshot != nil) "
              + "windows=\(manager.windows.count) active=\(manager.drag.isActive)")
+    }
+
+    /// Các tab của cảnh `keep` (cửa sổ 1): thư viện L, sổ PDF 300 trang A (`editorA`), bảng trắng B; `w2` mở ở bước
+    /// `keep-front` và để nguyên cho các bước sau.
+    private struct KeepTabs {
+        let c1: InkWindowController
+        let library: TabModel
+        let pdf: TabModel
+        let editorA: NotebookEditor
+        let board: TabModel
+        var w2: InkWindowController?
+    }
+
+    /// Giữ view của tab: chuyển tab, đổi cửa sổ trước, thu nhỏ, đóng tab nền không dựng lại gì (log `PROBE keep-…`).
+    /// Mỗi bước là một hàm; bước cuối luôn là `keep-close-hidden`, bước mới chèn trước nó.
+    private static func keepScene(manager: WindowManager) async {
+        guard var k = await keepSetup(manager: manager) else { return }
+        await keepSwitch(k)
+        await keepSwitchBoard(k)
+        k.w2 = await keepFront(k, manager: manager)
+        // (Bước mới chèn ở đây.)
+        await keepCloseHidden(k, manager: manager)
+    }
+
+    private static func keepSetup(manager: WindowManager) async -> KeepTabs? {
+        guard let c1 = manager.windows.first, let library = c1.selectedTab else { emit("PROBE keep no window"); return nil }
+        let notebooks = manager.library.notebooks
+        guard let pdfMeta = notebooks.first(where: { $0.kind == .notebook && $0.title.contains("300") }),
+              let boardMeta = notebooks.first(where: { $0.kind == .whiteboard }) else { emit("PROBE keep no samples"); return nil }
+        func openInNewTab(_ id: UUID) async -> (TabModel, NotebookEditor)? {
+            let tab = TabModel()
+            c1.insertTabAfterSelected(tab)
+            manager.open(id, in: tab)
+            for _ in 0..<100 where tab.editor == nil { try? await Task.sleep(for: .milliseconds(100)) }
+            return tab.editor.map { (tab, $0) }
+        }
+        guard let (pdf, editorA) = await openInNewTab(pdfMeta.id), let (board, _) = await openInNewTab(boardMeta.id)
+        else { emit("PROBE keep open failed"); return nil }
+        try? await Task.sleep(for: .seconds(1))
+        return KeepTabs(c1: c1, library: library, pdf: pdf, editorA: editorA, board: board)
+    }
+
+    /// A → trang 5 → L → A: đo như `switchScene`; không dựng host hay canvas nào.
+    private static func keepSwitch(_ k: KeepTabs) async {
+        k.c1.select(k.pdf.id)
+        try? await Task.sleep(for: .seconds(1))
+        k.editorA.goToPage(5)
+        try? await Task.sleep(for: .seconds(2))
+        let before = canvasPage(of: k.editorA, in: k.c1)
+        ViewBuildProbe.reset()
+        k.c1.select(k.library.id)
+        try? await Task.sleep(for: .seconds(1))
+        let (ms, page) = await selectAndMeasure(k.pdf, in: k.c1, editor: k.editorA, until: before)
+        emit("PROBE keep-switch hosts=\(ViewBuildProbe.hosts) canvases=\(ViewBuildProbe.canvases) "
+             + "page=\(page.map(String.init) ?? "none") before=\(before.map(String.init) ?? "none") ms=\(ms)")
+    }
+
+    /// A → B → A.
+    private static func keepSwitchBoard(_ k: KeepTabs) async {
+        ViewBuildProbe.reset()
+        k.c1.select(k.board.id)
+        try? await Task.sleep(for: .seconds(1))
+        k.c1.select(k.pdf.id)
+        try? await Task.sleep(for: .seconds(1))
+        emit("PROBE keep-switch-board hosts=\(ViewBuildProbe.hosts) canvases=\(ViewBuildProbe.canvases)")
+    }
+
+    /// Cửa sổ 2 (tab thư viện): đưa cửa sổ 1 rồi cửa sổ 2 lên trước, thu nhỏ rồi mở lại cửa sổ 2. Trả cửa sổ 2 (để mở).
+    private static func keepFront(_ k: KeepTabs, manager: WindowManager) async -> InkWindowController {
+        let w2 = manager.newWindow(cascadeFrom: k.c1)
+        try? await Task.sleep(for: .seconds(1))
+        ViewBuildProbe.reset()
+        k.c1.window.makeKeyAndOrderFront(nil)
+        try? await Task.sleep(for: .seconds(0.5))
+        w2.window.makeKeyAndOrderFront(nil)
+        try? await Task.sleep(for: .seconds(0.5))
+        w2.window.miniaturize(nil)
+        try? await Task.sleep(for: .seconds(1.5))
+        w2.window.deminiaturize(nil)
+        try? await Task.sleep(for: .seconds(1.5))
+        emit("PROBE keep-front hosts=\(ViewBuildProbe.hosts) canvases=\(ViewBuildProbe.canvases) bodies=\(ViewBuildProbe.bodies)")
+        return w2
+    }
+
+    /// Bước cuối: sổ kẻ dòng ở tab C, chọn C một lần, chọn A, đóng C (đang ở nền) → host của C gỡ khỏi cây view và
+    /// được giải phóng, editor đóng, bảng sổ đang mở nhả sổ, tab đang chọn giữ nguyên.
+    private static func keepCloseHidden(_ k: KeepTabs, manager: WindowManager) async {
+        guard let meta = manager.library.notebooks.first(where: { $0.kind == .notebook && $0.title.contains("Ghi chép") })
+        else { emit("PROBE keep-close-hidden no lined notebook"); return }
+        let tab = TabModel()
+        k.c1.insertTabAfterSelected(tab)
+        manager.open(meta.id, in: tab)
+        for _ in 0..<100 where tab.editor == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        guard let editor = tab.editor else { emit("PROBE keep-close-hidden open failed"); return }
+        k.c1.select(tab.id)
+        try? await Task.sleep(for: .seconds(1))
+        k.c1.select(k.pdf.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        let hostFreed = { [weak host = tab.view] in host == nil }
+        let hostingView = tab.view?.hostingView
+        let closed = k.c1.closeTab(tab.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        emit("PROBE keep-close-hidden hostRemoved=\(hostingView != nil && hostingView?.superview == nil) "
+             + "closed=\(closed && editor.isClosed && k.c1.tabs[tab.id] == nil) released=\(manager.registry.owner(of: meta.id) == nil) "
+             + "freed=\(hostFreed()) selected=\(k.c1.selectedTab === k.pdf ? "same" : k.c1.selectedTab?.title ?? "none")")
     }
 
     /// Đóng cửa sổ và thoát trên các sổ tay mới tạo (xoá ở cuối): (z) tab bận → đóng cửa sổ và thoát đều bị từ chối;
@@ -747,6 +851,39 @@ enum SnapshotDriver {
         return nil
     }
 
+    /// Trang đang thấy của canvas sổ `editor` trong nội dung tab đang chọn của `c` (gốc clip view của canvas, không phải
+    /// `editor.currentPageIndex`). `nil` khi chưa có canvas.
+    private static func canvasPage(of editor: NotebookEditor, in c: InkWindowController) -> Int? {
+        let layout = PageLayout(sizes: editor.notebook.pages.map(\.size))
+        var found: NSScrollView?
+        func walk(_ v: NSView) {
+            if found == nil, let sv = v as? NSScrollView, let doc = sv.documentView as? PagesContainerView,
+               abs(doc.frame.height - layout.documentSize.height) < 1 { found = sv; return }
+            v.subviews.forEach(walk)
+        }
+        if let root = c.selectedContentView { walk(root) }
+        guard let sv = found else { return nil }
+        return NotebookViewPosition(layout: layout, visibleOrigin: sv.contentView.bounds.origin,
+                                    magnification: sv.magnification).pageIndex
+    }
+
+    /// Chọn `tab` rồi đo từ `select` tới lần `displayIfNeeded()` đầu tiên sau khi canvas của nó về đúng trang `before`
+    /// (chờ tối đa 3 s). Trả số ms và trang thấy được lúc dừng.
+    private static func selectAndMeasure(_ tab: TabModel, in c: InkWindowController, editor: NotebookEditor,
+                                         until before: Int?) async -> (ms: Int, page: Int?) {
+        let clock = ContinuousClock()
+        let start = clock.now
+        c.select(tab.id)
+        var page = canvasPage(of: editor, in: c)
+        while page == nil || page != before, clock.now - start < .seconds(3) {
+            try? await Task.sleep(for: .milliseconds(1))
+            page = canvasPage(of: editor, in: c)
+        }
+        c.window.displayIfNeeded()
+        let elapsed = clock.now - start
+        return (Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000), page)
+    }
+
     /// Dòng log cho grep (`print` + `fflush`, không dùng NSLog vì tiền tố của nó).
     private static func emit(_ line: String) {
         print(line)
@@ -756,7 +893,7 @@ enum SnapshotDriver {
     /// Hộp chữ mẫu: đang soạn có bôi đen (viền đứt, lề trong, tay nắm, tô nền) → đã chốt (không được xê dịch)
     /// → chọn bằng lasso (viền + tay nắm cùng khung có lề).
     private static func captureTextEditing(_ e: NotebookEditor, prefix: String, dir: URL) async {
-        guard let root = window?.contentView else { return }
+        guard let root = selectedContentView(of: window) else { return }
         var views: [NSView] = []
         func walk(_ v: NSView) { if v is PageCanvasView || v is WhiteboardView { views.append(v) }; v.subviews.forEach(walk) }
         walk(root)
@@ -873,13 +1010,13 @@ enum SnapshotDriver {
     /// Ghi số đo của thanh công cụ và hit-test cửa sổ ở hai điểm của hàng thanh công cụ: giữa viên công cụ (phải là
     /// chrome SwiftUI) và cuối khe một hàng, chỗ trống bên phải viên tuỳ chọn của bút (phải xuyên xuống canvas).
     private static func logToolbar(_ label: String) {
-        guard let window, let content = window.contentView else { return }
+        guard let window, let content = window.contentView, let tabContent = selectedContentView(of: window) else { return }
         var canvas: NSView?
         func walk(_ v: NSView) {
             if canvas == nil, v is WhiteboardView || v is NSScrollView && v.frame.width > 400 { canvas = v }
             v.subviews.forEach(walk)
         }
-        walk(content)
+        walk(tabContent)
         guard let canvas else { return }
         let m = ToolbarMetrics.shared
         let r = canvas.convert(canvas.bounds, to: nil)
@@ -893,6 +1030,11 @@ enum SnapshotDriver {
             return String(describing: type(of: v))
         }
         NSLog("toolbar \(label): canvas=\(Int(r.width)) tools=\(Int(m.tools)) widest=\(Int(m.widestOptions)) need=\(Int(ToolbarLayout.requiredWidth(tools: m.tools, widestOptions: m.widestOptions))) rows=\(rows) hit(tools)=\(hit(left + m.tools / 2)) hit(emptySlotEnd)=\(hit(left + slot - 12))")
+    }
+
+    /// Gốc để dò cây view của cửa sổ: view của tab đang chọn (view của tab nền ẩn không được tìm thấy).
+    private static func selectedContentView(of window: NSWindow?) -> NSView? {
+        (window as? InkWindow)?.controller?.selectedContentView
     }
 
     private static func mainWindow() -> NSWindow? {

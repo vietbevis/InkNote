@@ -23,10 +23,15 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     let id = UUID()
     let window: InkWindow
     unowned let manager: WindowManager
-    /// Đổi tab đang chọn → theo dõi tiêu đề của tab mới (trong `didSet`: `$strip` phát trong willSet, lúc đó
-    /// `selectedTab` còn là tab cũ).
+    /// Đổi tab đang chọn → ẩn view của tab cũ (nếu tab còn trong cửa sổ), hiện view của tab mới và theo dõi tiêu đề
+    /// của nó (trong `didSet`: `$strip` phát trong willSet, lúc đó `selectedTab` còn là tab cũ).
     @Published private(set) var strip: TabStrip {
-        didSet { if strip.selected != oldValue.selected { watchTitle(of: selectedTab) } }
+        didSet {
+            guard strip.selected != oldValue.selected else { return }
+            if let old = oldValue.selected { tabs[old]?.view?.hide() }
+            showSelectedView()
+            watchTitle(of: selectedTab)
+        }
     }
     @Published private(set) var isFullScreen = false
     /// Độ lệch cuộn của thanh tab.
@@ -35,13 +40,20 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     @Published var dragVisual: TabDragVisual?
     /// Chỗ trống trên thanh tab chờ tab kéo từ cửa sổ khác thả vào (`TabDragController` đặt; thanh có thêm 1 chỗ).
     @Published var gapIndex: Int?
-    /// Cửa sổ đang chạy theo con trỏ khi kéo tab: hiện ảnh chụp nội dung thay cho nội dung thật (`nil` = nội dung thật).
-    @Published var floatingSnapshot: NSImage?
+    /// Cửa sổ đang chạy theo con trỏ khi kéo tab: hiện ảnh chụp nội dung thay cho nội dung thật (`nil` = nội dung thật,
+    /// view của tab đang chọn hiện lại, không dựng lại).
+    @Published var floatingSnapshot: NSImage? {
+        didSet { selectedTab?.view?.hostingView.isHidden = floatingSnapshot != nil }
+    }
+    /// Lớp chứa view của các tab trong cửa sổ này, nằm dưới thanh tab và lấp kín nội dung cửa sổ (mỗi view lấp kín lớp).
+    let tabLayer = NSView()
     /// Cập nhật trước `strip` khi thêm tab và sau `strip` khi bớt tab, để `strip.selected` luôn có trong đây.
     private(set) var tabs: [UUID: TabModel]
     private var titleWatch: AnyCancellable?
 
     var selectedTab: TabModel? { strip.selected.flatMap { tabs[$0] } }
+    /// View nội dung của tab đang chọn (gốc để dò cây view: view của tab nền ẩn nằm cạnh nó trong `tabLayer`).
+    var selectedContentView: NSView? { selectedTab?.view?.hostingView }
     var orderedTabs: [TabModel] { strip.ids.compactMap { tabs[$0] } }
 
     init(manager: WindowManager, tabs: [TabModel], frame: NSRect, floatingSnapshot: NSImage? = nil) {
@@ -70,11 +82,22 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
             .tint(Theme.accent)
             .environment(\.hostWindow, window)
             .background { WindowConfigurator() }
-        let host = NSHostingView(rootView: root)
-        host.sizingOptions = [.minSize]   // không ghim kích thước cửa sổ theo nội dung
-        window.contentView = host
+        // Nội dung cửa sổ là view AppKit thường: lớp tab ở dưới, gốc SwiftUI (thanh tab) ở trên. Lớp tab không nằm trong
+        // `NSHostingView` nào: một `NSHostingView` lồng trong cây của `NSHostingView` khác bị SwiftUI dựng lại cả cây
+        // view (canvas tạo mới) khi chuyển sang cửa sổ khác.
+        let content = NSView(frame: NSRect(origin: .zero, size: window.contentRect(forFrameRect: frame).size))
+        let host = WindowChromeHostingView(rootView: root)
+        host.sizingOptions = []   // không ghim kích thước cửa sổ theo nội dung (cỡ tối thiểu: `contentMinSize`)
+        for view in [tabLayer, host] as [NSView] {
+            view.frame = content.bounds
+            view.autoresizingMask = [.width, .height]
+            content.addSubview(view)
+        }
+        window.contentView = content
         window.setFrame(frame, display: false)
 
+        for tab in tabs { attachHidden(tab) }
+        showSelectedView()
         watchTitle(of: selectedTab)
     }
 
@@ -92,15 +115,18 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
 
     func insertTab(_ tab: TabModel, at index: Int, select: Bool = true) {
         tabs[tab.id] = tab
+        attachHidden(tab)
         strip.insert(tab.id, at: index, select: select)
     }
 
     func insertTabAfterSelected(_ tab: TabModel, select: Bool = true) {
         tabs[tab.id] = tab
+        attachHidden(tab)
         strip.insertAfterSelected(tab.id, select: select)
     }
 
-    /// Gỡ tab khỏi cửa sổ mà không lưu và không đụng tới bảng sổ đang mở (để chuyển tab sang cửa sổ khác).
+    /// Gỡ tab khỏi cửa sổ mà không lưu và không đụng tới bảng sổ đang mở (để chuyển tab sang cửa sổ khác). View của
+    /// tab đi theo tab: `strip` ẩn nó, cửa sổ nhận tab chuyển nó sang lớp tab của mình.
     func takeTab(_ tabID: UUID) -> TabModel? {
         guard let tab = tabs[tabID] else { return nil }
         strip.remove(tabID)
@@ -141,11 +167,32 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
         return true
     }
 
-    /// Nhả tab khỏi bảng sổ đang mở và gỡ khỏi dải (sổ của tab đã đóng hoặc tab không mở sổ).
+    /// Nhả tab khỏi bảng sổ đang mở, gỡ khỏi dải và bỏ view của nó (sổ của tab đã đóng hoặc tab không mở sổ).
     private func removeTab(_ tabID: UUID) {
         manager.registry.releaseAll(tab: tabID)
         strip.remove(tabID)
-        tabs[tabID] = nil
+        let tab = tabs.removeValue(forKey: tabID)
+        tab?.view?.tearDown()
+        tab?.view = nil
+    }
+
+    // MARK: - View của tab
+
+    /// Tab mang sẵn view (chuyển từ cửa sổ khác): đặt vào lớp tab, ẩn; `strip` hiện nó nếu tab được chọn.
+    private func attachHidden(_ tab: TabModel) {
+        guard let view = tab.view else { return }
+        view.attach(to: tabLayer, in: window)
+        view.hide()
+    }
+
+    /// Hiện view của tab đang chọn (dựng lần đầu nếu chưa có); cửa sổ chạy theo con trỏ thì vẫn ẩn sau ảnh chụp.
+    private func showSelectedView() {
+        guard let tab = selectedTab else { return }
+        let view = tab.view ?? TabViewHost(tab: tab, manager: manager)
+        tab.view = view
+        view.attach(to: tabLayer, in: window)
+        view.show()
+        view.hostingView.isHidden = floatingSnapshot != nil
     }
 
     /// Đóng mọi tab khác, dừng ở tab đầu tiên không đóng được.

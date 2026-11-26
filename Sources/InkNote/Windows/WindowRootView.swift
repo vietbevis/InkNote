@@ -15,8 +15,9 @@ extension EnvironmentValues {
     }
 }
 
-/// Nội dung của một cửa sổ: chỉ tab đang chọn có view, lấp cả cửa sổ; thanh tab 36 pt phủ lên trên cùng (nền nội
-/// dung kéo dài lên sau thanh tab, lộ ra ở chỗ khoét của tab đang chọn).
+/// Phần SwiftUI của một cửa sổ, phủ lên lớp tab (`InkWindowController.tabLayer`: view của mọi tab, chỉ tab đang chọn
+/// hiện, lấp cả cửa sổ): thanh tab 36 pt trên cùng (nền nội dung kéo dài lên sau thanh tab, lộ ra ở chỗ khoét của tab
+/// đang chọn) và ảnh chụp nội dung khi cửa sổ chạy theo con trỏ.
 struct WindowRootView: View {
     @ObservedObject var controller: InkWindowController
 
@@ -24,8 +25,6 @@ struct WindowRootView: View {
         ZStack(alignment: .top) {
             if let snapshot = controller.floatingSnapshot {
                 FloatingSnapshotView(image: snapshot, libraryBand: controller.selectedTab?.editor == nil)
-            } else if let tab = controller.selectedTab {
-                TabContentView(tab: tab).id(tab.id)
             }
             TabBarView(controller: controller)
                 .frame(height: Theme.Chrome.tabBarHeight)
@@ -33,6 +32,17 @@ struct WindowRootView: View {
         }
         .ignoresSafeArea(.container, edges: .top)   // tràn viền dưới thanh tiêu đề ẩn
         .frame(minWidth: InkWindowController.minContentSize.width, minHeight: InkWindowController.minContentSize.height)
+    }
+}
+
+/// `NSHostingView` của `WindowRootView`, nằm trên lớp tab: chỉ nhận chuột ở dải thanh tab, phần còn lại để xuyên
+/// xuống view của tab đang chọn bên dưới.
+final class WindowChromeHostingView<Content: View>: NSHostingView<Content> {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let p = convert(point, from: superview)
+        let band = Theme.Chrome.tabBarHeight
+        let inTabBar = isFlipped ? p.y < band : p.y > bounds.height - band
+        return inTabBar ? super.hitTest(point) : nil
     }
 }
 
@@ -71,6 +81,9 @@ struct TabContentView: View {
     @Environment(\.hostWindow) private var hostWindow
 
     var body: some View {
+        #if DEBUG
+        let _ = ViewBuildProbe.bodies += 1
+        #endif
         Group {
             switch tab.content {
             case .library:

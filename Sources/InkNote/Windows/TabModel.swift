@@ -42,6 +42,9 @@ final class TabModel: ObservableObject, Identifiable {
         didSet { UserDefaults.standard.set(librarySort.rawValue, forKey: Self.sortKey) }
     }
 
+    /// View của tab (dựng khi tab được chọn lần đầu), đi theo tab khi chuyển cửa sổ. Không `@Published`.
+    var view: TabViewHost?
+
     private var editorWatch: Set<AnyCancellable> = []
 
     init(id: UUID = UUID()) {

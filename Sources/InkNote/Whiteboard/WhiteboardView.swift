@@ -11,6 +11,9 @@ struct WhiteboardCanvas: NSViewRepresentable {
     var topInset: CGFloat
 
     func makeNSView(context: Context) -> WhiteboardView {
+        #if DEBUG
+        ViewBuildProbe.canvases += 1
+        #endif
         let v = WhiteboardView(editor: editor)
         v.topInset = topInset
         return v

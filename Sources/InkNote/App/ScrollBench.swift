@@ -82,7 +82,7 @@ enum ScrollBench {
             }
             manager.open(nb.id, in: tab)
             try? await Task.sleep(for: .seconds(4))
-            guard let editor = tab.editor, let sv = findScrollView(in: window.contentView),
+            guard let editor = tab.editor, let sv = findScrollView(in: manager.windows.first?.selectedContentView),
                   let container = sv.documentView as? PagesContainerView else {
                 NSLog("scroll bench: không tìm thấy canvas"); NSApp.terminate(nil); return
             }
