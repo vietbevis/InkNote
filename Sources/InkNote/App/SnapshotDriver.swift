@@ -5,10 +5,13 @@ import SwiftUI
 
 /// Chỉ trong bản debug: tự chụp cửa sổ của chính app để kiểm tra giao diện (không cần quyền Ghi màn hình).
 /// `INKNOTE_SNAPSHOT_DIR=<thư mục>` (+ `INKNOTE_LIBRARY_ROOT`, `INKNOTE_SNAPSHOT_APPEARANCE=dark|light`):
-/// chụp thư viện → mở sổ tay đầu tiên → mở bảng trắng đầu tiên → thoát.
+/// chạy lần lượt các cảnh rồi thoát. `INKNOTE_SNAPSHOT_ONLY=<cảnh>` chỉ chạy một cảnh:
+/// - `main`: thư viện → sheet sổ mới → sổ tay đầu tiên (các công cụ, hộp chữ) → bảng trắng đầu tiên → thư viện;
+/// - `tabs`: thanh tab (thư viện + sổ tay + bảng trắng, tab thư viện, tràn, toàn màn hình).
 @MainActor
 enum SnapshotDriver {
     static let dirVariable = "INKNOTE_SNAPSHOT_DIR"
+    static let onlyVariable = "INKNOTE_SNAPSHOT_ONLY"
     private static var started = false
     private static weak var window: NSWindow?
     private static weak var manager: WindowManager?
@@ -53,66 +56,140 @@ enum SnapshotDriver {
             guard let tab = manager.windows.first?.selectedTab else {
                 NSLog("snapshot: không có tab"); NSApp.terminate(nil); return
             }
-            capture("library.png", dir: dir)
-            tab.showNewNotebookSheet = true
-            try? await Task.sleep(for: .seconds(1))
-            if let sheet = window?.attachedSheet { capture("sheet.png", dir: dir, window: sheet) }
-            tab.showNewNotebookSheet = false
-            try? await Task.sleep(for: .seconds(0.6))
-            if let nb = library.notebooks.first(where: { $0.kind == .notebook }) {
-                manager.open(nb.id, in: tab)
-                try? await Task.sleep(for: .seconds(3))
-                capture("notebook.png", dir: dir)
-                // Thanh tuỳ chọn của từng công cụ (chỉ phần trên cùng là đáng xem).
-                if let e = tab.editor {
-                    // Thanh công cụ của từng công cụ ở 1280 pt (một hàng nếu vừa) và 1024 pt (hai hàng / cuộn ngang).
-                    for (width, suffix) in [(CGFloat(1280), ""), (1024, "-1024")] {
-                        window?.setContentSize(NSSize(width: width, height: width == 1280 ? 800 : 768))
-                        try? await Task.sleep(for: .seconds(0.8))
-                        for t in [Tool.pen, .highlighter, .eraser, .lasso, .text, .hand] {
-                            e.tool = t
-                            try? await Task.sleep(for: .seconds(0.5))
-                            capture("tool-\(t.rawValue)\(suffix).png", dir: dir)
-                        }
-                        e.tool = .pen
-                        try? await Task.sleep(for: .seconds(0.5))
-                        logToolbar("notebook \(Int(width))")
-                        // Giữa lò xo bút → chữ (~0.22 s): viên tuỳ chọn đang giãn, nội dung đang mờ chéo.
-                        e.tool = .text
-                        try? await Task.sleep(for: .milliseconds(70))
-                        capture("switch-mid\(suffix).png", dir: dir)
-                        try? await Task.sleep(for: .seconds(0.5))
-                        e.tool = .pen
-                        try? await Task.sleep(for: .seconds(0.4))
-                    }
-                    window?.setContentSize(NSSize(width: 1280, height: 800))
+            if shouldRun("main") { await mainScene(tab: tab, manager: manager, dir: dir) }
+            if shouldRun("tabs") { await tabsScene(manager: manager, dir: dir) }
+            NSApp.terminate(nil)
+        }
+    }
+
+    private static func shouldRun(_ scene: String) -> Bool {
+        let only = ProcessInfo.processInfo.environment[onlyVariable] ?? ""
+        return only.isEmpty || only == scene
+    }
+
+    /// Thư viện → sheet sổ mới → sổ tay đầu tiên → bảng trắng đầu tiên → về thư viện (trên `tab`).
+    private static func mainScene(tab: TabModel, manager: WindowManager, dir: URL) async {
+        let library = manager.library
+        capture("library.png", dir: dir)
+        tab.showNewNotebookSheet = true
+        try? await Task.sleep(for: .seconds(1))
+        if let sheet = Self.window?.attachedSheet { capture("sheet.png", dir: dir, window: sheet) }
+        tab.showNewNotebookSheet = false
+        try? await Task.sleep(for: .seconds(0.6))
+        if let nb = library.notebooks.first(where: { $0.kind == .notebook }) {
+            manager.open(nb.id, in: tab)
+            try? await Task.sleep(for: .seconds(3))
+            capture("notebook.png", dir: dir)
+            // Thanh tuỳ chọn của từng công cụ (chỉ phần trên cùng là đáng xem).
+            if let e = tab.editor {
+                // Thanh công cụ của từng công cụ ở 1280 pt (một hàng nếu vừa) và 1024 pt (hai hàng / cuộn ngang).
+                for (width, suffix) in [(CGFloat(1280), ""), (1024, "-1024")] {
+                    Self.window?.setContentSize(NSSize(width: width, height: width == 1280 ? 800 : 768))
                     try? await Task.sleep(for: .seconds(0.8))
-                    await captureTextEditing(e, prefix: "notebook", dir: dir)
-                    e.tool = .pen
-                }
-            }
-            if let wb = library.notebooks.first(where: { $0.kind == .whiteboard }) {
-                manager.backToLibrary(tab)
-                manager.open(wb.id, in: tab)
-                try? await Task.sleep(for: .seconds(4))
-                capture("whiteboard.png", dir: dir)
-                if let e = tab.editor {
-                    for t in [Tool.pen, .text] {
+                    for t in [Tool.pen, .highlighter, .eraser, .lasso, .text, .hand] {
                         e.tool = t
                         try? await Task.sleep(for: .seconds(0.5))
-                        capture("whiteboard-tool-\(t.rawValue).png", dir: dir)
+                        capture("tool-\(t.rawValue)\(suffix).png", dir: dir)
                     }
                     e.tool = .pen
                     try? await Task.sleep(for: .seconds(0.5))
-                    logToolbar("whiteboard 1280")
-                    await captureTextEditing(e, prefix: "whiteboard", dir: dir)
+                    logToolbar("notebook \(Int(width))")
+                    // Giữa lò xo bút → chữ (~0.22 s): viên tuỳ chọn đang giãn, nội dung đang mờ chéo.
+                    e.tool = .text
+                    try? await Task.sleep(for: .milliseconds(70))
+                    capture("switch-mid\(suffix).png", dir: dir)
+                    try? await Task.sleep(for: .seconds(0.5))
+                    e.tool = .pen
+                    try? await Task.sleep(for: .seconds(0.4))
                 }
+                Self.window?.setContentSize(NSSize(width: 1280, height: 800))
+                try? await Task.sleep(for: .seconds(0.8))
+                await captureTextEditing(e, prefix: "notebook", dir: dir)
+                e.tool = .pen
             }
-            manager.backToLibrary(tab)
-            try? await Task.sleep(for: .seconds(0.8))
-            capture("library-after.png", dir: dir)
-            NSApp.terminate(nil)
         }
+        if let wb = library.notebooks.first(where: { $0.kind == .whiteboard }) {
+            manager.backToLibrary(tab)
+            manager.open(wb.id, in: tab)
+            try? await Task.sleep(for: .seconds(4))
+            capture("whiteboard.png", dir: dir)
+            if let e = tab.editor {
+                for t in [Tool.pen, .text] {
+                    e.tool = t
+                    try? await Task.sleep(for: .seconds(0.5))
+                    capture("whiteboard-tool-\(t.rawValue).png", dir: dir)
+                }
+                e.tool = .pen
+                try? await Task.sleep(for: .seconds(0.5))
+                logToolbar("whiteboard 1280")
+                await captureTextEditing(e, prefix: "whiteboard", dir: dir)
+            }
+        }
+        manager.backToLibrary(tab)
+        try? await Task.sleep(for: .seconds(0.8))
+        capture("library-after.png", dir: dir)
+    }
+
+    /// Thanh tab: tab 1 thư viện, tab 2 sổ tay đầu tiên, tab 3 bảng trắng đầu tiên → `tabs.png` (chọn sổ tay) →
+    /// `tabs-library.png` (chọn thư viện, sổ tay có •) → thêm 10 tab thư viện → `tabs-overflow.png` →
+    /// `tabs-fullscreen.png`.
+    private static func tabsScene(manager: WindowManager, dir: URL) async {
+        guard let c = manager.windows.first, let libraryTab = c.selectedTab else { emit("TABS no window"); return }
+        let library = manager.library
+        Self.window?.setContentSize(NSSize(width: 1280, height: 800))
+        try? await Task.sleep(for: .seconds(0.5))
+
+        func openInNewTab(_ kind: NotebookKind) async -> TabModel? {
+            guard let meta = library.notebooks.first(where: { $0.kind == kind }) else { return nil }
+            let tab = TabModel()
+            c.insertTabAfterSelected(tab)
+            manager.open(meta.id, in: tab)
+            for _ in 0..<60 where tab.editor == nil { try? await Task.sleep(for: .milliseconds(100)) }
+            return tab
+        }
+        let notebookTab = await openInNewTab(.notebook)
+        _ = await openInNewTab(.whiteboard)
+
+        if let notebookTab { c.select(notebookTab.id) }
+        try? await Task.sleep(for: .seconds(3))
+        emit("TABS selected=\(c.selectedTab?.title ?? "none") count=\(c.strip.count)")
+        capture("tabs.png", dir: dir)
+
+        c.select(libraryTab.id)
+        // Nét vẽ thêm ngay trước khi chụp: tự lưu sau 1,2 s sẽ xoá chấm •. Hoàn tác sau đó để sổ mẫu giữ nguyên.
+        let editor = notebookTab?.editor
+        if let editor, let page = editor.notebook.pages.first {
+            let points = (0..<8).map { InkPoint(x: 120 + CGFloat($0) * 12, y: 140 + CGFloat($0 % 2) * 6, pressure: 0.5) }
+            editor.addStroke(Stroke(kind: .pen, color: .ink, width: 2, points: points), to: page.id)
+        }
+        try? await Task.sleep(for: .seconds(0.6))
+        emit("TABS dot-state=\(editor.map { "\($0.saveStatus.state)" } ?? "none")")
+        capture("tabs-library.png", dir: dir)
+        editor?.undo()
+
+        for _ in 0..<10 { c.insertTabAfterSelected(TabModel()) }
+        try? await Task.sleep(for: .seconds(0.8))
+        let width = Self.window?.contentView?.bounds.width ?? 0
+        let g = TabBarGeometry(barWidth: width,
+                               leadingInset: TabBarGeometry.leadingInset(isFullScreen: c.isFullScreen,
+                                                                         trafficLightInset: Theme.Chrome.trafficLightInset),
+                               slots: c.strip.count)
+        emit("TABS overflow=\(g.overflows) count=\(c.strip.count)")
+        emit("TABS scrollOffset=\(Int(c.scrollOffset))")
+        capture("tabs-overflow.png", dir: dir)
+
+        Self.window?.toggleFullScreen(nil)
+        try? await Task.sleep(for: .seconds(2))
+        emit("TABS fullscreen=\(c.isFullScreen)")
+        capture("tabs-fullscreen.png", dir: dir)
+        Self.window?.toggleFullScreen(nil)
+        try? await Task.sleep(for: .seconds(2))
+    }
+
+    /// Dòng log cho grep (`print` + `fflush`, không dùng NSLog vì tiền tố của nó).
+    private static func emit(_ line: String) {
+        print(line)
+        fflush(stdout)
     }
 
     /// Hộp chữ mẫu: đang soạn có bôi đen (viền đứt, lề trong, tay nắm, tô nền) → đã chốt (không được xê dịch)

@@ -16,13 +16,16 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     let id = UUID()
     let window: InkWindow
     unowned let manager: WindowManager
-    @Published private(set) var strip: TabStrip
+    /// Đổi tab đang chọn → theo dõi tiêu đề của tab mới (trong `didSet`: `$strip` phát trong willSet, lúc đó
+    /// `selectedTab` còn là tab cũ).
+    @Published private(set) var strip: TabStrip {
+        didSet { if strip.selected != oldValue.selected { watchTitle(of: selectedTab) } }
+    }
     @Published private(set) var isFullScreen = false
     /// Độ lệch cuộn của thanh tab (Task 7).
     @Published var scrollOffset: CGFloat = 0
     /// Cập nhật trước `strip` khi thêm tab và sau `strip` khi bớt tab, để `strip.selected` luôn có trong đây.
     private(set) var tabs: [UUID: TabModel]
-    private var selectionWatch: AnyCancellable?
     private var titleWatch: AnyCancellable?
 
     var selectedTab: TabModel? { strip.selected.flatMap { tabs[$0] } }
@@ -58,12 +61,7 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
         window.contentView = host
         window.setFrame(frame, display: false)
 
-        // `$strip` phát trong willSet: dùng id được phát ra, không đọc `selectedTab` (còn giá trị cũ).
-        selectionWatch = $strip.map(\.selected).removeDuplicates()
-            .sink { [weak self] selected in
-                guard let self else { return }
-                self.watchTitle(of: selected.flatMap { self.tabs[$0] })
-            }
+        watchTitle(of: selectedTab)
     }
 
     // MARK: - Tab
@@ -110,6 +108,9 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
             .combineLatest(tab.$content.map { if case .library = $0 { return true } else { return false } })
             .map { title, isLibrary in isLibrary ? "InkNote" : title }
             .removeDuplicates()
+            // `$title`/`$content` phát trong willSet: đặt tiêu đề (và bố cục lại cửa sổ) ở lượt kế tiếp, không ép
+            // SwiftUI dựng lại giữa chừng với giá trị cũ.
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.setWindowTitle($0) }
     }
 

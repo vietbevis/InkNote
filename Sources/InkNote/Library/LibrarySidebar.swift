@@ -10,7 +10,7 @@ struct LibrarySidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Color.clear.frame(height: Theme.Chrome.topBarHeight)   // chỗ cho ba nút đèn giao thông
+            Color.clear.frame(height: Theme.Chrome.tabBarHeight + 12)   // phần trên nằm sau thanh tab
             Wordmark()
                 .padding(.horizontal, 18)
                 .padding(.bottom, 20)

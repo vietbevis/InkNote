@@ -32,7 +32,7 @@ struct LibraryHeader: View {
         }
         .padding(.leading, 32)
         .padding(.trailing, 24)
-        .padding(.top, 30)
+        .padding(.top, Theme.Chrome.tabBarHeight + 18)
         .padding(.bottom, 18)
         .background { WindowDragArea() }
     }

@@ -3,12 +3,27 @@ import SwiftUI
 
 /// Vùng trống kéo được cửa sổ (cửa sổ dùng `.hiddenTitleBar`, thanh trên cùng tự vẽ).
 /// Nhấp đúp = phóng to/thu nhỏ cửa sổ theo cài đặt hệ thống. Hoạt động trên macOS 14 (không cần WindowDragGesture).
+/// `onScroll`: cuộn chuột/bàn di trên vùng trống (thanh tab dùng để cuộn dải tab); `nil` thì chuyển tiếp như thường.
 struct WindowDragArea: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { DragView() }
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    var onScroll: ((CGFloat) -> Void)? = nil
+
+    func makeNSView(context: Context) -> DragView {
+        let view = DragView()
+        view.onScroll = onScroll
+        return view
+    }
+
+    func updateNSView(_ nsView: DragView, context: Context) { nsView.onScroll = onScroll }
 
     final class DragView: NSView {
+        var onScroll: ((CGFloat) -> Void)?
+
         override var mouseDownCanMoveWindow: Bool { true }
+
+        override func scrollWheel(with event: NSEvent) {
+            if let onScroll { onScroll(event.tabBarScrollDelta) } else { super.scrollWheel(with: event) }
+        }
+
         override func mouseDown(with event: NSEvent) {
             guard let window else { return }
             if event.clickCount == 2 {
@@ -21,7 +36,7 @@ struct WindowDragArea: NSViewRepresentable {
     }
 }
 
-/// Cấu hình cửa sổ chính một lần: nền, tắt tab hệ thống, và căn giữa ba nút đèn giao thông theo chiều cao thanh trên cùng.
+/// Cấu hình cửa sổ chính một lần: nền, tắt tab hệ thống, và căn giữa ba nút đèn giao thông theo chiều cao thanh tab.
 struct WindowConfigurator: NSViewRepresentable {
     func makeNSView(context: Context) -> Probe { Probe() }
 
@@ -75,7 +90,7 @@ struct WindowConfigurator: NSViewRepresentable {
     }
 }
 
-/// Đặt lại vị trí ba nút đóng/thu nhỏ/phóng to sao cho tâm của chúng nằm giữa thanh trên cùng 48 pt.
+/// Đặt lại vị trí ba nút đóng/thu nhỏ/phóng to sao cho tâm của chúng nằm giữa thanh tab 36 pt.
 /// Cách làm giống Electron (`trafficLightPosition`): đổi chiều cao vùng chứa thanh tiêu đề, giữ toạ độ x của hệ thống.
 @MainActor
 enum TrafficLights {
@@ -95,9 +110,9 @@ enum TrafficLights {
         layoutTopBar(in: window, container: container)
     }
 
-    /// Căn giữa ba nút theo thanh trên cùng 48 pt.
+    /// Căn giữa ba nút theo thanh tab 36 pt.
     private static func layoutTopBar(in window: NSWindow, container: NSView) {
-        let height = Theme.Chrome.topBarHeight
+        let height = Theme.Chrome.tabBarHeight
         setFrame(of: container, height: height, in: window)
         for (i, type) in buttonTypes.enumerated() {
             guard let b = window.standardWindowButton(type) else { continue }

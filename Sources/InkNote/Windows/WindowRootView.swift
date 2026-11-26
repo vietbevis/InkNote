@@ -15,7 +15,8 @@ extension EnvironmentValues {
     }
 }
 
-/// Nội dung của một cửa sổ: chỉ tab đang chọn có view (thanh tab thêm ở Task 7).
+/// Nội dung của một cửa sổ: chỉ tab đang chọn có view, lấp cả cửa sổ; thanh tab 36 pt phủ lên trên cùng (nền nội
+/// dung kéo dài lên sau thanh tab, lộ ra ở chỗ khoét của tab đang chọn).
 struct WindowRootView: View {
     @ObservedObject var controller: InkWindowController
 
@@ -24,7 +25,11 @@ struct WindowRootView: View {
             if let tab = controller.selectedTab {
                 TabContentView(tab: tab).id(tab.id)
             }
+            TabBarView(controller: controller)
+                .frame(height: Theme.Chrome.tabBarHeight)
+                .frame(maxHeight: .infinity, alignment: .top)
         }
+        .ignoresSafeArea(.container, edges: .top)   // tràn viền dưới thanh tiêu đề ẩn
         .frame(minWidth: InkWindowController.minContentSize.width, minHeight: InkWindowController.minContentSize.height)
     }
 }

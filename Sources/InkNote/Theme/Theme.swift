@@ -1,4 +1,5 @@
 import AppKit
+import InkNoteCore
 import SwiftUI
 
 /// Hệ thống thiết kế của InkNote: màu ngữ nghĩa (tự đổi sáng/tối), khoảng cách, bo góc, bóng, font.
@@ -13,6 +14,10 @@ enum Theme {
     static let surfaceElevated = Color(nsColor: NS.surfaceElevated)
     static let chrome = Color(nsColor: NS.chrome)
     static let sidebar = Color(nsColor: NS.sidebar)
+    /// Nền thanh tab: chìm hơn `chrome`, `sidebar` và `canvasBackground` một bậc.
+    static let tabBar = Color(nsColor: NS.tabBar)
+    /// Nền tab không được chọn khi rê chuột: sáng nhẹ lên trên nền chìm của thanh tab.
+    static let tabHover = Color(nsColor: NS.tabHover)
     /// Viền mảnh: màu đục (đen/trắng) + opacity của SwiftUI — màu NSColor động có alpha vẽ viền (stroke) không đúng.
     static let hairline = Color(nsColor: NS.contrast).opacity(0.09)
     static let hover = Color(nsColor: NS.hover)
@@ -34,6 +39,8 @@ enum Theme {
         /// Thanh trên cùng (đặc, hơi ấm) và thanh bên.
         static let chrome = dynamic(light: hex(0xF8F7F4), dark: hex(0x222227))
         static let sidebar = dynamic(light: hex(0xE6E3DC), dark: hex(0x17171A))
+        static let tabBar = dynamic(light: hex(0xDFDCD5), dark: hex(0x131316))
+        static let tabHover = dynamic(light: NSColor.white.withAlphaComponent(0.45), dark: NSColor.white.withAlphaComponent(0.06))
         static let hairline = dynamic(light: NSColor.black.withAlphaComponent(0.08), dark: NSColor.white.withAlphaComponent(0.10))
         static let contrast = dynamic(light: .black, dark: .white)
         static let hover = dynamic(light: NSColor.black.withAlphaComponent(0.06), dark: NSColor.white.withAlphaComponent(0.08))
@@ -67,8 +74,10 @@ enum Theme {
         static let sm: CGFloat = 8, md: CGFloat = 12, lg: CGFloat = 16, pill: CGFloat = 999
     }
 
-    /// Chiều cao thanh trên cùng (cũng là vùng căn giữa ba nút đèn giao thông) và chỗ chừa cho chúng.
+    /// Chiều cao thanh tab (cũng là vùng căn giữa ba nút đèn giao thông), thanh trên cùng của trình soạn, và chỗ
+    /// chừa cho đèn giao thông ở đầu thanh tab.
     enum Chrome {
+        static let tabBarHeight: CGFloat = TabBarGeometry.height
         static let topBarHeight: CGFloat = 48
         static let trafficLightInset: CGFloat = 78
     }
