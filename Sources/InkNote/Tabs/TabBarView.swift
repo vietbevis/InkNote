@@ -4,10 +4,12 @@ import SwiftUI
 
 /// Thanh tab tự vẽ (36 pt, hết chiều ngang cửa sổ, luôn hiện). Từ sau ra trước: vùng kéo cửa sổ (vùng trống, bấm
 /// đúp theo hệ thống, cuộn dải tab) → nền chìm khoét hình tab đang chọn → các tab (đặt tuyệt đối, cắt theo khung
-/// nhìn) + ＋ ngay sau tab cuối → ⌄ (chỉ khi tràn).
+/// nhìn) + ＋ ngay sau tab cuối → ⌄ (chỉ khi tràn). Khi kéo đổi thứ tự (`controller.dragVisual`), tab kéo bám theo
+/// con trỏ, các tab khác trượt sang nhường chỗ (`SlotLayout`).
 struct TabBarView: View {
     @ObservedObject var controller: InkWindowController
     @State private var hovered: UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let rowHeight = TabItemView.height
     private static let rowMidY = TabBarGeometry.tabTopInset + TabItemView.height / 2
@@ -24,10 +26,7 @@ struct TabBarView: View {
     }
 
     private func geometry(width: CGFloat) -> TabBarGeometry {
-        TabBarGeometry(barWidth: width,
-                       leadingInset: TabBarGeometry.leadingInset(isFullScreen: controller.isFullScreen,
-                                                                 trafficLightInset: Theme.Chrome.trafficLightInset),
-                       slots: controller.strip.count)
+        controller.tabBarGeometry(barWidth: width)
     }
 
     private func reveal(_ g: TabBarGeometry) {
@@ -48,14 +47,15 @@ struct TabBarView: View {
         let tabs = controller.orderedTabs
         let offset = g.clampedOffset(controller.scrollOffset)
         let selectedIndex = controller.strip.selectedIndex
+        let layout = SlotLayout(geometry: g, offset: offset, drag: controller.dragVisual, tabs: tabs)
         let selectedRect = selectedIndex.map {
-            CGRect(x: g.leadingInset + g.slotX($0) - offset, y: TabBarGeometry.tabTopInset,
+            CGRect(x: g.leadingInset + layout.x($0), y: TabBarGeometry.tabTopInset,
                    width: g.tabWidth, height: Self.rowHeight)
         }
         return ZStack(alignment: .topLeading) {
             WindowDragArea(onScroll: { scroll(by: $0, g) })
             TabBarBackground(selectedRect: selectedRect, viewport: g.leadingInset...(g.leadingInset + g.viewportWidth))
-            strip(tabs, selectedIndex: selectedIndex, g, offset: offset)
+            strip(tabs, selectedIndex: selectedIndex, layout)
                 .frame(width: g.viewportWidth, height: TabBarGeometry.height, alignment: .topLeading)
                 .clipped()
                 .mask { edgeFade(leading: offset > 0.5, trailing: offset < g.clampedOffset(.greatestFiniteMagnitude) - 0.5) }
@@ -87,37 +87,49 @@ struct TabBarView: View {
     }
 
     /// Các tab, vạch ngăn và ＋, theo toạ độ của khung nhìn (x = 0 ở đầu dải tab).
-    private func strip(_ tabs: [TabModel], selectedIndex: Int?, _ g: TabBarGeometry, offset: CGFloat) -> some View {
-        /// Vạch ngăn bên phải tab `i` ẩn khi tab đó hoặc tab kế bên phải đang chọn / đang rê.
-        func emphasized(_ i: Int) -> Bool {
-            guard tabs.indices.contains(i) else { return false }
-            return i == selectedIndex || tabs[i].id == hovered
-        }
+    private func strip(_ tabs: [TabModel], selectedIndex: Int?, _ layout: SlotLayout) -> some View {
+        let g = layout.geometry, offset = layout.offset
+        // Chỗ (slot) đang hiện tab chọn / tab rê / tab kéo: vạch ngăn bên phải chỗ `k` ẩn khi chỗ `k` hoặc `k + 1`
+        // nằm trong đây.
+        let emphasized = Set(tabs.indices.filter { i in
+            i == selectedIndex || tabs[i].id == hovered || i == layout.draggedIndex
+        }.map(layout.slot))
+        // Tab khác trượt nhường chỗ khi chỗ thả đổi; tab kéo bám con trỏ, không hoạt ảnh.
+        let slide = Theme.animation(reduceMotion)
         return ZStack(alignment: .topLeading) {
             ForEach(Array(tabs.enumerated()), id: \.element.id) { i, tab in
                 TabItemView(tab: tab, selected: i == selectedIndex, width: g.tabWidth,
                             onClose: { controller.closeTab(tab.id) },
                             mouse: mouse(for: tab, g))
-                    .offset(x: g.slotX(i) - offset, y: TabBarGeometry.tabTopInset)
+                    .offset(x: layout.x(i), y: TabBarGeometry.tabTopInset)
+                    .animation(i == layout.draggedIndex ? nil : slide, value: layout.drag?.targetIndex)
+                    // Tab chọn (cũng là tab đang kéo) vẽ sau cùng: nó xoá phần tab khác nằm dưới nó.
+                    .zIndex(i == selectedIndex ? 2 : 0)
             }
-            ForEach(tabs.indices, id: \.self) { i in
+            ForEach(tabs.indices, id: \.self) { k in
                 Rectangle()
                     .fill(Theme.hairline)
                     .frame(width: 1, height: 16)
-                    .opacity(emphasized(i) || emphasized(i + 1) ? 0 : 1)
-                    .offset(x: g.slotX(i + 1) - offset - 0.5, y: Self.rowMidY - 8)
+                    .opacity(emphasized.contains(k) || emphasized.contains(k + 1) ? 0 : 1)
+                    .offset(x: g.slotX(k + 1) - offset - 0.5, y: Self.rowMidY - 8)
                     .allowsHitTesting(false)
+                    .zIndex(1)
             }
             IconButton(symbol: "plus", size: 28, help: "Tab mới (⌘T)") {
                 controller.newLibraryTab()
             }
             .frame(width: TabBarGeometry.plusButtonWidth, height: Self.rowHeight)
             .offset(x: g.slotX(tabs.count) - offset, y: TabBarGeometry.tabTopInset)
+            .zIndex(1)
         }
+        .compositingGroup()   // tab chọn chỉ xoá các tab trong dải, không xoá nền thanh bên dưới
     }
 
     private func mouse(for tab: TabModel, _ g: TabBarGeometry) -> TabMouseView {
-        TabMouseView(onPress: { _ in controller.select(tab.id) },
+        TabMouseView(onPress: { event in
+                         controller.select(tab.id)
+                         controller.manager.drag.begin(tab: tab, in: controller, event: event)
+                     },
                      onMiddleClick: { controller.closeTab(tab.id) },
                      onHover: { inside in
                          if inside { hovered = tab.id } else if hovered == tab.id { hovered = nil }
@@ -152,6 +164,33 @@ struct TabBarView: View {
                 OverflowMenuItem(tab: tab) { controller.select(tab.id) }
             }
         }
+    }
+}
+
+/// Chỗ hiện của từng tab, theo toạ độ khung nhìn. Không kéo: tab `i` ở chỗ `i`. Đang kéo: tab kéo ở `drag.leftX`
+/// (bám con trỏ), tab khác ở `TabBarGeometry.displaySlot` (dồn chỗ cho chỗ thả `drag.targetIndex`).
+private struct SlotLayout {
+    let geometry: TabBarGeometry
+    let offset: CGFloat
+    let drag: TabDragVisual?
+    let draggedIndex: Int?
+
+    init(geometry: TabBarGeometry, offset: CGFloat, drag: TabDragVisual?, tabs: [TabModel]) {
+        self.geometry = geometry
+        self.offset = offset
+        let index = drag.flatMap { d in tabs.firstIndex { $0.id == d.tab } }
+        self.drag = index == nil ? nil : drag
+        draggedIndex = index
+    }
+
+    func slot(_ i: Int) -> Int {
+        guard let drag, let d = draggedIndex else { return i }
+        return i == d ? drag.targetIndex : TabBarGeometry.displaySlot(index: i, dragged: d, target: drag.targetIndex)
+    }
+
+    func x(_ i: Int) -> CGFloat {
+        if let drag, i == draggedIndex { return drag.leftX }
+        return geometry.slotX(slot(i)) - offset
     }
 }
 

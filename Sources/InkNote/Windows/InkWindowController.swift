@@ -31,6 +31,8 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     @Published private(set) var isFullScreen = false
     /// Độ lệch cuộn của thanh tab (Task 7).
     @Published var scrollOffset: CGFloat = 0
+    /// Tab đang kéo trong thanh tab của cửa sổ này (`TabDragController` đặt; `nil` khi không kéo).
+    @Published var dragVisual: TabDragVisual?
     /// Cập nhật trước `strip` khi thêm tab và sau `strip` khi bớt tab, để `strip.selected` luôn có trong đây.
     private(set) var tabs: [UUID: TabModel]
     private var titleWatch: AnyCancellable?
@@ -76,6 +78,11 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     func select(_ tabID: UUID) {
         guard tabs[tabID] != nil else { return }
         strip.select(tabID)
+    }
+
+    /// Chuyển tab tới chỉ số cuối cùng `index` trong dải (thả sau khi kéo đổi thứ tự).
+    func moveTab(_ tabID: UUID, to index: Int) {
+        strip.move(tabID, to: index)
     }
 
     func insertTab(_ tab: TabModel, at index: Int, select: Bool = true) {
@@ -160,6 +167,21 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
         default: return false
         }
         return true
+    }
+
+    // MARK: - Hình học thanh tab
+
+    /// Hình học thanh tab ở bề rộng `barWidth` (thanh trải hết chiều ngang cửa sổ).
+    func tabBarGeometry(barWidth: CGFloat) -> TabBarGeometry {
+        TabBarGeometry(barWidth: barWidth,
+                       leadingInset: TabBarGeometry.leadingInset(isFullScreen: isFullScreen,
+                                                                 trafficLightInset: Theme.Chrome.trafficLightInset),
+                       slots: strip.count)
+    }
+
+    /// Hình học thanh tab theo bề rộng hiện tại của cửa sổ.
+    var tabBarGeometry: TabBarGeometry {
+        tabBarGeometry(barWidth: window.contentView?.bounds.width ?? window.frame.width)
     }
 
     // MARK: - Đóng cửa sổ

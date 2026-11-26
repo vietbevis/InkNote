@@ -9,6 +9,7 @@ import SwiftUI
 /// - `main`: thư viện → sheet sổ mới → sổ tay đầu tiên (các công cụ, hộp chữ) → bảng trắng đầu tiên → thư viện;
 /// - `tabs`: thanh tab (thư viện + sổ tay + bảng trắng, tab thư viện, tràn, toàn màn hình);
 /// - `windows`: chuyển tab sang cửa sổ mới, mở lại sổ đang ở cửa sổ thu nhỏ (chỉ log `TABS …`);
+/// - `drag`: kéo tab đổi thứ tự bằng sự kiện chuột tổng hợp, thả và huỷ bằng Esc (log `DRAG …`, ảnh giữa lúc kéo);
 /// - `lifecycle` (chỉ chạy khi chọn riêng): đóng cửa sổ / thoát app khi bận, khi lưu được, khi lưu lỗi (log `TABS`/`TERM`).
 @MainActor
 enum SnapshotDriver {
@@ -61,6 +62,7 @@ enum SnapshotDriver {
             if shouldRun("main") { await mainScene(tab: tab, manager: manager, dir: dir) }
             if shouldRun("tabs") { await tabsScene(manager: manager, dir: dir) }
             if shouldRun("windows") { await windowsScene(manager: manager, dir: dir) }
+            if shouldRun("drag") { await dragScene(manager: manager, dir: dir) }
             // `lifecycle` đóng mọi editor (`.terminateNow`): không nằm trong lượt chạy mặc định.
             if ProcessInfo.processInfo.environment[onlyVariable] == "lifecycle" { await lifecycleScene(manager: manager) }
             NSApp.terminate(nil)
@@ -246,6 +248,73 @@ enum SnapshotDriver {
         }
 
         editor.undo()   // sổ mẫu giữ nguyên
+    }
+
+    /// Ba tab (thư viện, sổ tay, bảng trắng): kéo tab đầu sang phải 400 pt (tâm tab rơi vào chỗ 2) rồi thả → thứ tự
+    /// mới; kéo lại như thế nhưng bấm Esc trước khi thả → thứ tự giữ nguyên. Sự kiện đi qua hàng đợi của app
+    /// (`postEvent`), cách nhau 30 ms, như chuột thật.
+    private static func dragScene(manager: WindowManager, dir: URL) async {
+        guard let c = manager.windows.first, let libraryTab = c.selectedTab else { emit("DRAG no window"); return }
+        let library = manager.library
+        let window = c.window
+        window.setContentSize(NSSize(width: 1280, height: 800))
+        for kind in [NotebookKind.notebook, .whiteboard] {
+            guard let meta = library.notebooks.first(where: { $0.kind == kind }) else { emit("DRAG no \(kind)"); return }
+            let tab = TabModel()
+            c.insertTab(tab, at: c.strip.count)
+            manager.open(meta.id, in: tab)
+            for _ in 0..<60 where tab.editor == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        }
+        c.select(libraryTab.id)
+        try? await Task.sleep(for: .seconds(1.5))
+
+        func order() -> String { c.orderedTabs.map(\.title).joined(separator: ",") }
+        func pause() async { try? await Task.sleep(for: .milliseconds(30)) }
+        func post(_ event: NSEvent?) { if let event { NSApp.postEvent(event, atStart: false) } }
+        func mouse(_ type: NSEvent.EventType, _ p: NSPoint) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                               pressure: type == .leftMouseUp ? 0 : 1)
+        }
+        /// Bấm giữa tab 0, kéo 8 × 50 pt sang phải; `escape`: Esc trước khi thả; `captureMid`: chụp sau bước 4.
+        func drag(escape: Bool, captureMid: Bool) async {
+            let g = c.tabBarGeometry
+            let x = g.leadingInset + g.slotX(0) - g.clampedOffset(c.scrollOffset) + g.tabWidth / 2
+            let start = NSPoint(x: x, y: window.frame.height - (TabBarGeometry.tabTopInset + TabItemView.height / 2))
+            let origin = window.frame.origin
+            post(mouse(.leftMouseDown, start))
+            await pause()
+            for i in 1...8 {
+                post(mouse(.leftMouseDragged, NSPoint(x: start.x + CGFloat(50 * i), y: start.y)))
+                await pause()
+                if captureMid && i == 4 {
+                    try? await Task.sleep(for: .milliseconds(400))   // tab khác trượt xong
+                    let v = c.dragVisual
+                    emit("DRAG mid active=\(manager.drag.isActive) target=\(v.map { "\($0.targetIndex)" } ?? "nil") leftX=\(v.map { "\(Int($0.leftX))" } ?? "nil")")
+                    capture("drag-mid.png", dir: dir, window: window)
+                }
+            }
+            let v = c.dragVisual
+            emit("DRAG end-of-drag target=\(v.map { "\($0.targetIndex)" } ?? "nil") leftX=\(v.map { "\(Int($0.leftX))" } ?? "nil")")
+            if escape {
+                post(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                      context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                                      isARepeat: false, keyCode: 53))
+                await pause()
+            }
+            post(mouse(.leftMouseUp, NSPoint(x: start.x + 400, y: start.y)))
+            try? await Task.sleep(for: .milliseconds(600))
+            emit("DRAG after active=\(manager.drag.isActive) visual=\(c.dragVisual == nil ? "nil" : "set") "
+                 + "windowMoved=\(window.frame.origin != origin) selected=\(c.selectedTab?.title ?? "none")")
+        }
+
+        emit("DRAG before order=\(order())")
+        await drag(escape: false, captureMid: true)
+        emit("DRAG reorder order=\(order())")
+        let before = order()
+        await drag(escape: true, captureMid: false)
+        emit("DRAG esc order=\(order()) unchanged=\(order() == before)")
     }
 
     /// Đóng cửa sổ và thoát trên các sổ tay mới tạo (xoá ở cuối): (z) tab bận → đóng cửa sổ và thoát đều bị từ chối;

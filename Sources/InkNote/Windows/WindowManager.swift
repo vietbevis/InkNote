@@ -17,6 +17,8 @@ final class WindowManager: ObservableObject {
 
     let library: LibraryStore
     let registry = OpenNotebookRegistry()
+    /// Kéo tab (một lúc chỉ một tab được kéo, trong mọi cửa sổ).
+    let drag = TabDragController()
     @Published private(set) var windows: [InkWindowController] = []
     @Published private(set) var front: InkWindowController? {
         didSet { if front !== oldValue { watchFront() } }

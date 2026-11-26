@@ -3,7 +3,8 @@ import SwiftUI
 
 /// Một tab trong thanh tab: biểu tượng loại (hoặc vòng xoay khi đang mở / đang bận), tên một dòng, ô phụ 16×16 ở
 /// cuối (✕ khi chọn hoặc rê chuột, không thì chấm trạng thái lưu). Tab đang chọn không có nền: nó là chỗ khoét
-/// trên nền thanh (`TabBarBackground`). Nhãn không nhận chuột để cú bấm tới `mouse` nằm dưới.
+/// trên nền thanh (`TabBarBackground`), và xoá phần các tab khác nằm dưới nó trong dải (khi kéo, tab chọn trôi đè
+/// lên tab bên cạnh; dải tab là một compositing group). Nhãn không nhận chuột để cú bấm tới `mouse` nằm dưới.
 struct TabItemView: View {
     @ObservedObject var tab: TabModel
     let selected: Bool
@@ -40,6 +41,11 @@ struct TabItemView: View {
                 .padding(.trailing, 8)
         }
         .frame(width: width, height: Self.height)
+        .background {
+            if selected {
+                SelectedTabShape(flare: 0).fill(.black).blendMode(.destinationOut).allowsHitTesting(false)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(tab.title)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
