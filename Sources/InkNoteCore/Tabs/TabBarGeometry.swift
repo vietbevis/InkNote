@@ -1,0 +1,85 @@
+import CoreGraphics
+
+/// Pure layout math for the custom tab bar: tab widths, overflow, insertion
+/// index, scroll reveal, tear-out threshold and drag slot remapping.
+public struct TabBarGeometry: Equatable, Sendable {
+    public static let height: CGFloat = 36
+    public static let tabTopInset: CGFloat = 6
+    public static let minTabWidth: CGFloat = 120, maxTabWidth: CGFloat = 220
+    public static let plusButtonWidth: CGFloat = 32, overflowButtonWidth: CGFloat = 32, trailingPadding: CGFloat = 8
+    public static let fullScreenLeadingInset: CGFloat = 12
+    public static let dragStartDistance: CGFloat = 4, detachDistance: CGFloat = 24
+
+    public let slots: Int, leadingInset: CGFloat
+    public let tabWidth: CGFloat, overflows: Bool
+    /// Visible width for tabs + plus button (overflow button excluded).
+    public let viewportWidth: CGFloat
+    /// `slots * tabWidth + plusButtonWidth`.
+    public let contentWidth: CGFloat
+
+    public init(barWidth: CGFloat, leadingInset: CGFloat, slots: Int) {
+        let slots = max(0, slots)
+        self.slots = slots
+        self.leadingInset = leadingInset
+        let avail = max(0, barWidth - leadingInset - Self.trailingPadding)
+        let fit = slots == 0 ? Self.maxTabWidth : (avail - Self.plusButtonWidth) / CGFloat(slots)
+        let over = slots > 0 && fit < Self.minTabWidth
+        overflows = over
+        tabWidth = over ? Self.minTabWidth : min(fit, Self.maxTabWidth)
+        viewportWidth = max(0, over ? avail - Self.overflowButtonWidth : avail)
+        contentWidth = CGFloat(slots) * tabWidth + Self.plusButtonWidth
+    }
+
+    public static func leadingInset(isFullScreen: Bool, trafficLightInset: CGFloat) -> CGFloat {
+        isFullScreen ? fullScreenLeadingInset : trafficLightInset
+    }
+
+    public func slotX(_ index: Int) -> CGFloat { CGFloat(index) * tabWidth }
+
+    public func insertionIndex(centerX: CGFloat, scrollOffset: CGFloat) -> Int {
+        guard slots > 0 else { return 0 }
+        let raw = ((centerX + scrollOffset) / tabWidth).rounded(.down)
+        return Int(min(max(raw, 0), CGFloat(slots - 1)))
+    }
+
+    public func clampedOffset(_ offset: CGFloat) -> CGFloat {
+        min(max(offset, 0), max(0, contentWidth - viewportWidth))
+    }
+
+    public func revealOffset(for index: Int, current: CGFloat) -> CGFloat {
+        let x = slotX(index)
+        let target: CGFloat
+        if x < current {
+            target = x
+        } else if x + tabWidth > current + viewportWidth {
+            target = x + tabWidth - viewportWidth
+        } else {
+            target = current
+        }
+        return clampedOffset(target)
+    }
+
+    /// Screen coordinates, y up.
+    public static func isOutsideBar(cursorY: CGFloat, barMinY: CGFloat, barMaxY: CGFloat) -> Bool {
+        cursorY < barMinY - detachDistance || cursorY > barMaxY + detachDistance
+    }
+
+    /// `grabInTab.y` is measured down from the window top.
+    public static func floatingWindowOrigin(cursor: CGPoint, grabInTab: CGPoint, tabMinXInWindow: CGFloat,
+                                            windowSize: CGSize) -> CGPoint {
+        CGPoint(x: cursor.x - tabMinXInWindow - grabInTab.x,
+                y: cursor.y + grabInTab.y - windowSize.height)
+    }
+
+    /// Slot shown for tab `index` (not the dragged one) while `dragged` heads for `target`.
+    public static func displaySlot(index i: Int, dragged d: Int, target t: Int) -> Int {
+        if d < t && d < i && i <= t { return i - 1 }
+        if t < d && t <= i && i < d { return i + 1 }
+        return i
+    }
+
+    public static func gapSlot(index: Int, gap: Int?) -> Int {
+        if let gap, index >= gap { return index + 1 }
+        return index
+    }
+}
