@@ -87,13 +87,15 @@ final class WindowManager: ObservableObject {
 
     /// Cửa sổ mới: có cửa sổ nguồn (`cascadeFrom` hoặc cửa sổ trước) → khung của nó dời (+28, −28) và giữ trong vùng nhìn
     /// thấy của màn hình, không vừa thì đặt giữa; không có cửa sổ nào → 1200×780 ở giữa màn hình.
-    /// `activate == false`: chỉ `orderFront`, không thành cửa sổ chính, `front` giữ nguyên.
+    /// `activate == false`: chỉ `orderFront`, không thành cửa sổ chính, `front` giữ nguyên. `floatingSnapshot`: cửa sổ
+    /// chạy theo con trỏ khi kéo tab ra (hiện ảnh này ngay từ lần vẽ đầu, không dựng nội dung thật).
     @discardableResult
-    func newWindow(tabs: [TabModel] = [], frame: NSRect? = nil,
-                   cascadeFrom: InkWindowController? = nil, activate: Bool = true) -> InkWindowController {
+    func newWindow(tabs: [TabModel] = [], frame: NSRect? = nil, cascadeFrom: InkWindowController? = nil,
+                   activate: Bool = true, floatingSnapshot: NSImage? = nil) -> InkWindowController {
         let source = frame == nil ? (cascadeFrom ?? front) : nil
         let c = InkWindowController(manager: self, tabs: tabs,
-                                    frame: frame ?? source.map(Self.cascadedFrame(from:)) ?? Self.defaultFrame())
+                                    frame: frame ?? source.map(Self.cascadedFrame(from:)) ?? Self.defaultFrame(),
+                                    floatingSnapshot: floatingSnapshot)
         windows.append(c)
         if activate {
             c.window.makeKeyAndOrderFront(nil)
@@ -170,6 +172,27 @@ final class WindowManager: ObservableObject {
               let tab = source.tabs[tabID], !tab.isBusy,
               let moved = source.takeTab(tabID) else { return }
         newWindow(tabs: [moved], cascadeFrom: source)
+    }
+
+    /// Thanh tab dưới điểm `p` (toạ độ màn hình) khi kéo tab: cửa sổ InkNote trên cùng có khung chứa `p` (bỏ qua
+    /// `excluding` — cửa sổ chạy theo —, cửa sổ ẩn, trong suốt, thu nhỏ, toàn màn hình) và `p` nằm trong dải 36 pt trên
+    /// cùng của nó; cửa sổ đang mở chỗ trống (`current`) có dải nới thêm `detachDistance` mỗi chiều dọc (trễ, để không
+    /// chập chờn ở mép). Chỉ số chèn tính trên thanh có thêm 1 chỗ.
+    func barHit(at p: CGPoint, excluding: InkWindowController?, current: UUID?) -> TabDragMachine.BarHit? {
+        for number in NSWindow.windowNumbers(options: []) ?? [] {
+            guard let w = NSApp.window(withWindowNumber: number.intValue) as? InkWindow, let c = w.controller,
+                  c !== excluding, windows.contains(where: { $0 === c }),
+                  w.isVisible, w.alphaValue > 0, !w.isMiniaturized, !c.isFullScreen else { continue }
+            let slack = c.id == current ? TabBarGeometry.detachDistance : 0
+            let frame = w.frame.insetBy(dx: 0, dy: -slack)
+            guard frame.contains(p) else { continue }
+            guard p.y >= w.frame.maxY - TabBarGeometry.height - slack else { return nil }   // trên nội dung cửa sổ
+            let g = c.tabBarGeometry(barWidth: c.tabBarWidth, slots: c.strip.count + 1)
+            let index = g.insertionIndex(centerX: p.x - w.frame.minX - g.leadingInset,
+                                         scrollOffset: g.clampedOffset(c.scrollOffset))
+            return TabDragMachine.BarHit(window: c.id, index: index)
+        }
+        return nil
     }
 
     func windowDidBecomeMain(_ c: InkWindowController) {

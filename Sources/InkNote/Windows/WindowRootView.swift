@@ -22,7 +22,9 @@ struct WindowRootView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            if let tab = controller.selectedTab {
+            if let snapshot = controller.floatingSnapshot {
+                FloatingSnapshotView(image: snapshot, libraryBand: controller.selectedTab?.editor == nil)
+            } else if let tab = controller.selectedTab {
                 TabContentView(tab: tab).id(tab.id)
             }
             TabBarView(controller: controller)
@@ -31,6 +33,34 @@ struct WindowRootView: View {
         }
         .ignoresSafeArea(.container, edges: .top)   // tràn viền dưới thanh tiêu đề ẩn
         .frame(minWidth: InkWindowController.minContentSize.width, minHeight: InkWindowController.minContentSize.height)
+    }
+}
+
+/// Nội dung cửa sổ đang chạy theo con trỏ khi kéo tab: ảnh chụp nội dung (bên dưới thanh tab) thay cho view thật, để
+/// kéo mượt với sổ nặng. Dải 36 pt sau thanh tab giả nền của nội dung kéo dài lên: thư viện → thanh bên mờ 220 pt +
+/// nền canvas, sổ/bảng trắng → nền chrome.
+private struct FloatingSnapshotView: View {
+    let image: NSImage
+    let libraryBand: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            band.frame(height: Theme.Chrome.tabBarHeight)
+            Image(nsImage: image)
+                .resizable()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder private var band: some View {
+        if libraryBand {
+            HStack(spacing: 0) {
+                VisualEffectBackground(material: .sidebar).frame(width: 220)
+                Theme.canvasBackground
+            }
+        } else {
+            Theme.chrome
+        }
     }
 }
 

@@ -5,7 +5,8 @@ import SwiftUI
 /// Thanh tab tự vẽ (36 pt, hết chiều ngang cửa sổ, luôn hiện). Từ sau ra trước: vùng kéo cửa sổ (vùng trống, bấm
 /// đúp theo hệ thống, cuộn dải tab) → nền chìm khoét hình tab đang chọn → các tab (đặt tuyệt đối, cắt theo khung
 /// nhìn) + ＋ ngay sau tab cuối → ⌄ (chỉ khi tràn). Khi kéo đổi thứ tự (`controller.dragVisual`), tab kéo bám theo
-/// con trỏ, các tab khác trượt sang nhường chỗ (`SlotLayout`).
+/// con trỏ, các tab khác trượt sang nhường chỗ (`SlotLayout`). Khi tab từ cửa sổ khác rê tới (`controller.gapIndex`),
+/// thanh có thêm 1 chỗ trống ở chỗ chèn.
 struct TabBarView: View {
     @ObservedObject var controller: InkWindowController
     @State private var hovered: UUID?
@@ -47,7 +48,7 @@ struct TabBarView: View {
         let tabs = controller.orderedTabs
         let offset = g.clampedOffset(controller.scrollOffset)
         let selectedIndex = controller.strip.selectedIndex
-        let layout = SlotLayout(geometry: g, offset: offset, drag: controller.dragVisual, tabs: tabs)
+        let layout = SlotLayout(geometry: g, offset: offset, drag: controller.dragVisual, gap: controller.gapIndex, tabs: tabs)
         let selectedRect = selectedIndex.map {
             CGRect(x: g.leadingInset + layout.x($0), y: TabBarGeometry.tabTopInset,
                    width: g.tabWidth, height: Self.rowHeight)
@@ -89,11 +90,12 @@ struct TabBarView: View {
     /// Các tab, vạch ngăn và ＋, theo toạ độ của khung nhìn (x = 0 ở đầu dải tab).
     private func strip(_ tabs: [TabModel], selectedIndex: Int?, _ layout: SlotLayout) -> some View {
         let g = layout.geometry, offset = layout.offset
-        // Chỗ (slot) đang hiện tab chọn / tab rê / tab kéo: vạch ngăn bên phải chỗ `k` ẩn khi chỗ `k` hoặc `k + 1`
-        // nằm trong đây.
-        let emphasized = Set(tabs.indices.filter { i in
+        // Chỗ (slot) đang hiện tab chọn / tab rê / tab kéo, và chỗ trống: vạch ngăn bên phải chỗ `k` ẩn khi chỗ `k`
+        // hoặc `k + 1` nằm trong đây.
+        var emphasized = Set(tabs.indices.filter { i in
             i == selectedIndex || tabs[i].id == hovered || i == layout.draggedIndex
         }.map(layout.slot))
+        if let gap = layout.gap { emphasized.insert(gap) }
         // Tab khác trượt nhường chỗ khi chỗ thả đổi; tab kéo bám con trỏ, không hoạt ảnh.
         let slide = Theme.animation(reduceMotion)
         return ZStack(alignment: .topLeading) {
@@ -103,10 +105,11 @@ struct TabBarView: View {
                             mouse: mouse(for: tab, g))
                     .offset(x: layout.x(i), y: TabBarGeometry.tabTopInset)
                     .animation(i == layout.draggedIndex ? nil : slide, value: layout.drag?.targetIndex)
+                    .animation(slide, value: layout.gap)
                     // Tab chọn (cũng là tab đang kéo) vẽ sau cùng: nó xoá phần tab khác nằm dưới nó.
                     .zIndex(i == selectedIndex ? 2 : 0)
             }
-            ForEach(tabs.indices, id: \.self) { k in
+            ForEach(0..<g.slots, id: \.self) { k in
                 Rectangle()
                     .fill(Theme.hairline)
                     .frame(width: 1, height: 16)
@@ -119,7 +122,8 @@ struct TabBarView: View {
                 controller.newLibraryTab()
             }
             .frame(width: TabBarGeometry.plusButtonWidth, height: Self.rowHeight)
-            .offset(x: g.slotX(tabs.count) - offset, y: TabBarGeometry.tabTopInset)
+            .offset(x: g.slotX(g.slots) - offset, y: TabBarGeometry.tabTopInset)
+            .animation(slide, value: layout.gap)
             .zIndex(1)
         }
         .compositingGroup()   // tab chọn chỉ xoá các tab trong dải, không xoá nền thanh bên dưới
@@ -168,23 +172,26 @@ struct TabBarView: View {
 }
 
 /// Chỗ hiện của từng tab, theo toạ độ khung nhìn. Không kéo: tab `i` ở chỗ `i`. Đang kéo: tab kéo ở `drag.leftX`
-/// (bám con trỏ), tab khác ở `TabBarGeometry.displaySlot` (dồn chỗ cho chỗ thả `drag.targetIndex`).
+/// (bám con trỏ), tab khác ở `TabBarGeometry.displaySlot` (dồn chỗ cho chỗ thả `drag.targetIndex`). Có chỗ trống
+/// (`gap`, tab từ cửa sổ khác rê tới): tab từ chỗ trống trở đi lùi 1 chỗ (`TabBarGeometry.gapSlot`).
 private struct SlotLayout {
     let geometry: TabBarGeometry
     let offset: CGFloat
     let drag: TabDragVisual?
     let draggedIndex: Int?
+    let gap: Int?
 
-    init(geometry: TabBarGeometry, offset: CGFloat, drag: TabDragVisual?, tabs: [TabModel]) {
+    init(geometry: TabBarGeometry, offset: CGFloat, drag: TabDragVisual?, gap: Int?, tabs: [TabModel]) {
         self.geometry = geometry
         self.offset = offset
+        self.gap = gap
         let index = drag.flatMap { d in tabs.firstIndex { $0.id == d.tab } }
         self.drag = index == nil ? nil : drag
         draggedIndex = index
     }
 
     func slot(_ i: Int) -> Int {
-        guard let drag, let d = draggedIndex else { return i }
+        guard let drag, let d = draggedIndex else { return TabBarGeometry.gapSlot(index: i, gap: gap) }
         return i == d ? drag.targetIndex : TabBarGeometry.displaySlot(index: i, dragged: d, target: drag.targetIndex)
     }
 

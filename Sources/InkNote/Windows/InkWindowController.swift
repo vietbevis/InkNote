@@ -33,6 +33,10 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     @Published var scrollOffset: CGFloat = 0
     /// Tab đang kéo trong thanh tab của cửa sổ này (`TabDragController` đặt; `nil` khi không kéo).
     @Published var dragVisual: TabDragVisual?
+    /// Chỗ trống trên thanh tab chờ tab kéo từ cửa sổ khác thả vào (`TabDragController` đặt; thanh có thêm 1 chỗ).
+    @Published var gapIndex: Int?
+    /// Cửa sổ đang chạy theo con trỏ khi kéo tab: hiện ảnh chụp nội dung thay cho nội dung thật (`nil` = nội dung thật).
+    @Published var floatingSnapshot: NSImage?
     /// Cập nhật trước `strip` khi thêm tab và sau `strip` khi bớt tab, để `strip.selected` luôn có trong đây.
     private(set) var tabs: [UUID: TabModel]
     private var titleWatch: AnyCancellable?
@@ -40,9 +44,10 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     var selectedTab: TabModel? { strip.selected.flatMap { tabs[$0] } }
     var orderedTabs: [TabModel] { strip.ids.compactMap { tabs[$0] } }
 
-    init(manager: WindowManager, tabs: [TabModel], frame: NSRect) {
+    init(manager: WindowManager, tabs: [TabModel], frame: NSRect, floatingSnapshot: NSImage? = nil) {
         let tabs = tabs.isEmpty ? [TabModel()] : tabs
         self.manager = manager
+        self.floatingSnapshot = floatingSnapshot
         self.tabs = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
         strip = TabStrip(ids: tabs.map(\.id), selected: tabs.first?.id)
         window = InkWindow(contentRect: frame,
@@ -171,17 +176,34 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
 
     // MARK: - Hình học thanh tab
 
-    /// Hình học thanh tab ở bề rộng `barWidth` (thanh trải hết chiều ngang cửa sổ).
-    func tabBarGeometry(barWidth: CGFloat) -> TabBarGeometry {
+    /// Hình học thanh tab ở bề rộng `barWidth` (thanh trải hết chiều ngang cửa sổ). `slots` mặc định: số tab, thêm 1
+    /// khi đang mở chỗ trống (`gapIndex`).
+    func tabBarGeometry(barWidth: CGFloat, slots: Int? = nil) -> TabBarGeometry {
         TabBarGeometry(barWidth: barWidth,
                        leadingInset: TabBarGeometry.leadingInset(isFullScreen: isFullScreen,
                                                                  trafficLightInset: Theme.Chrome.trafficLightInset),
-                       slots: strip.count)
+                       slots: slots ?? strip.count + (gapIndex == nil ? 0 : 1))
     }
 
+    /// Bề rộng hiện tại của thanh tab (= bề rộng nội dung cửa sổ).
+    var tabBarWidth: CGFloat { window.contentView?.bounds.width ?? window.frame.width }
+
     /// Hình học thanh tab theo bề rộng hiện tại của cửa sổ.
-    var tabBarGeometry: TabBarGeometry {
-        tabBarGeometry(barWidth: window.contentView?.bounds.width ?? window.frame.width)
+    var tabBarGeometry: TabBarGeometry { tabBarGeometry(barWidth: tabBarWidth) }
+
+    /// Ảnh chụp nội dung cửa sổ bên dưới thanh tab (cho cửa sổ chạy theo con trỏ khi kéo tab ra).
+    func contentSnapshot() -> NSImage? {
+        guard let view = window.contentView else { return nil }
+        let band = TabBarGeometry.height
+        let bounds = view.bounds
+        guard bounds.height > band else { return nil }
+        let rect = NSRect(x: bounds.minX, y: view.isFlipped ? bounds.minY + band : bounds.minY,
+                          width: bounds.width, height: bounds.height - band)
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
+        view.cacheDisplay(in: rect, to: rep)
+        let image = NSImage(size: rect.size)
+        image.addRepresentation(rep)
+        return image
     }
 
     // MARK: - Đóng cửa sổ
