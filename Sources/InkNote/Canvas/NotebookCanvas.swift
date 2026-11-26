@@ -160,6 +160,8 @@ final class CanvasCoordinator: NSObject {
     private var laidOutVersion = -1
     private var cancellable: AnyCancellable?
     private var didInitialFit = false
+    /// Đã đặt khung nhìn ban đầu (fit hoặc khôi phục) — chỉ khi đó vị trí nhìn mới đáng lưu.
+    private var initialViewApplied = false
     private var updateScheduled = false
     /// Render sẵn nền PDF của các trang trong cửa sổ ±1 khung nhìn (chưa thấy), tối đa vài yêu cầu cùng lúc.
     private var prefetches: [PDFPageKey: (token: RenderToken, bucket: CGFloat, serial: Int, pageID: UUID)] = [:]
@@ -189,6 +191,10 @@ final class CanvasCoordinator: NSObject {
     }
 
     func detach() {
+        if initialViewApplied, !layout.frames.isEmpty, let sv = scrollView {
+            editor.viewPosition = NotebookViewPosition(layout: layout, visibleOrigin: sv.contentView.bounds.origin,
+                                                       magnification: sv.magnification)
+        }
         if !editor.isClosed { editor.endAllTextEditing() }   // chốt chữ đang nhập trước khi thu hồi view
         NotificationCenter.default.removeObserver(self)
         cancellable = nil
@@ -231,11 +237,39 @@ final class CanvasCoordinator: NSObject {
 
         if !didInitialFit {
             didInitialFit = true
+            // Có vị trí đã lưu: khôi phục ngay khi khung nhìn có bề rộng thật (tránh hiện trang 1 rồi mới nhảy); Task 80 ms là dự phòng.
+            if editor.viewPosition != nil, let clip = scrollView?.contentView {
+                NotificationCenter.default.addObserver(self, selector: #selector(clipFrameChanged(_:)),
+                                                       name: NSView.frameDidChangeNotification, object: clip)
+                if clip.frame.width > 50 { applyInitialView() }
+            }
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 80_000_000)
-                self?.fitWidth()
-                self?.scroll(toPage: 0)
+                self?.applyInitialView()
             }
+        }
+    }
+
+    @objc private func clipFrameChanged(_ n: Notification) {
+        if let clip = n.object as? NSView, clip.frame.width > 50 { applyInitialView() }
+    }
+
+    /// Khôi phục vị trí đã lưu, hoặc vừa chiều rộng + trang đầu. Chạy đúng một lần.
+    private func applyInitialView() {
+        guard !initialViewApplied, let sv = scrollView else { return }
+        initialViewApplied = true
+        NotificationCenter.default.removeObserver(self, name: NSView.frameDidChangeNotification, object: sv.contentView)
+        if let pos = editor.viewPosition {
+            sv.magnification = min(max(pos.magnification, sv.minMagnification), sv.maxMagnification)
+            magnificationChanged()
+            let clip = sv.contentView
+            let target = NSRect(origin: pos.visibleOrigin(in: layout), size: clip.bounds.size)
+            clip.scroll(to: clip.constrainBoundsRect(target).origin)
+            sv.reflectScrolledClipView(clip)
+            updateVisibleViews()
+        } else {
+            fitWidth()
+            scroll(toPage: 0)
         }
     }
 

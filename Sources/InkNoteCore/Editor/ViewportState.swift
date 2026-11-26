@@ -27,3 +27,31 @@ public final class SaveStatus: ObservableObject {
     public init() {}
     func set(_ new: SaveState) { if state != new { state = new } }
 }
+
+/// Vị trí nhìn của sổ (trang + độ lệch trong trang + thu phóng) — canvas lưu khi bị thu hồi (tab bị ẩn)
+/// và khôi phục khi dựng lại, để người dùng quay lại đúng chỗ đang xem.
+public struct NotebookViewPosition: Equatable, Sendable {
+    public var pageIndex: Int, offsetInPage: CGFloat, originX: CGFloat, magnification: CGFloat
+
+    public init(pageIndex: Int, offsetInPage: CGFloat, originX: CGFloat, magnification: CGFloat) {
+        self.pageIndex = pageIndex
+        self.offsetInPage = offsetInPage
+        self.originX = originX
+        self.magnification = magnification
+    }
+
+    /// pageIndex = layout.pageIndex(atY: origin.y); offsetInPage = origin.y - frames[pageIndex].minY (có thể âm khi ở khe giữa hai trang).
+    public init(layout: PageLayout, visibleOrigin: CGPoint, magnification: CGFloat) {
+        let i = layout.pageIndex(atY: visibleOrigin.y)
+        self.init(pageIndex: i,
+                  offsetInPage: layout.frames.indices.contains(i) ? visibleOrigin.y - layout.frames[i].minY : visibleOrigin.y,
+                  originX: visibleOrigin.x, magnification: magnification)
+    }
+
+    /// pageIndex bị kẹp vào các khung hiện có; layout rỗng → .zero.
+    public func visibleOrigin(in layout: PageLayout) -> CGPoint {
+        guard !layout.frames.isEmpty else { return .zero }
+        let i = min(max(pageIndex, 0), layout.frames.count - 1)
+        return CGPoint(x: originX, y: layout.frames[i].minY + offsetInPage)
+    }
+}

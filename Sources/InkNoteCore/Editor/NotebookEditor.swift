@@ -193,6 +193,8 @@ public final class NotebookEditor: ObservableObject {
     public func revision(of pageID: UUID) -> Int { revisions[pageID] ?? 0 }
     /// Bảng trắng: tâm khung nhìn hiện tại (toạ độ thế giới) — nơi đặt ảnh/chữ khi không có điểm cụ thể.
     public var viewportCenter: CGPoint? = nil
+    /// Vị trí nhìn lúc canvas bị thu hồi (tab bị ẩn); canvas mới khôi phục. Không @Published: không cần vẽ lại chrome.
+    public var viewPosition: NotebookViewPosition?
     public func register(_ host: PageCanvasHost) { hosts[host.pageID] = WeakHost(host) }
     public func unregister(pageID: UUID) { hosts[pageID] = nil }
     public func refresh(_ pageID: UUID) { hosts[pageID]?.host?.setNeedsRedraw(nil) }
