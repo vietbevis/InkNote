@@ -184,9 +184,6 @@ struct InkNoteCommands: Commands {
             Button("Bảng trắng mới") { state.newWhiteboard(library: library) }
                 .keyboardShortcut("n", modifiers: [.command, .option])
                 .disabled(state.isBusy)
-            // TẠM (Task 1): thử thanh tab hệ thống. Task 4 thay bằng lệnh tab thật.
-            Button("Tab mới") { WindowTabs.openNewTab() }
-                .keyboardShortcut("t")
         }
         // (M4) Trong lúc nhập/xuất chạy nền: khoá tạo mới, nhập/xuất, lệnh trang và việc rời trình soạn.
 

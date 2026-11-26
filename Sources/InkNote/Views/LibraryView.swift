@@ -5,8 +5,6 @@ import SwiftUI
 struct RootView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var state: AppState
-    /// Khoảng từ đỉnh cửa sổ tới đáy thanh tab hệ thống (0 khi thanh tab ẩn), do `WindowConfigurator` báo lên.
-    @State private var tabBarInset: CGFloat = 0
 
     var body: some View {
         Group {
@@ -17,8 +15,6 @@ struct RootView: View {
                 LibraryView()
             }
         }
-        .environment(\.tabBarInset, tabBarInset)
-        .padding(.top, tabBarInset)                 // thanh tab hiện → thanh trên cùng nằm dưới thanh tab
         .ignoresSafeArea(.container, edges: .top)   // tràn viền dưới thanh tiêu đề ẩn
         .onChange(of: state.editor?.id) {
             if let w = NSApp.windows.first(where: { $0.standardWindowButton(.closeButton) != nil && $0.isVisible }) {
@@ -26,7 +22,7 @@ struct RootView: View {
             }
         }
         .background(Theme.canvasBackground)
-        .background { WindowConfigurator { tabBarInset = $0 } }
+        .background { WindowConfigurator() }
         .sheet(isPresented: $state.showNewNotebookSheet) {
             NewNotebookSheet { title, style, size, color in
                 do {
