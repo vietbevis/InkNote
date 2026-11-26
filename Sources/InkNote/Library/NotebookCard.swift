@@ -56,12 +56,13 @@ struct NotebookCard: View {
             if NSEvent.modifierFlags.contains(.command) { actions.openInNewTab() } else { actions.open() }
         }
         .contextMenu { CardMenuItems(actions: actions) }
+        .help(actions.isOpenElsewhere ? CardMenuItems.openHint : "")
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Mở", actions.open)
-        .accessibilityAction(named: "Đổi tên", actions.rename)
         .accessibilityAction(named: "Nhân bản", actions.duplicate)
-        .accessibilityAction(named: "Xoá", actions.delete)
+        .accessibilityAction(named: "Đổi tên") { if !actions.isOpenElsewhere { actions.rename() } }
+        .accessibilityAction(named: "Xoá") { if !actions.isOpenElsewhere { actions.delete() } }
         .task(id: "\(meta.id)-\(version)") {
             // Đọc thumb.png ngoài main thread, không đọc đĩa trong body.
             let url = thumbnailURL
@@ -87,7 +88,11 @@ struct NotebookCard: View {
         .hairlineBorder(shape)
         .themeShadow(hovering ? .lifted : .soft)
         .overlay(alignment: .topLeading) {
-            if isBoard { BoardBadge().padding(10) }
+            VStack(alignment: .leading, spacing: 6) {
+                if actions.isOpenElsewhere { OpenBadge() }
+                if isBoard { BoardBadge() }
+            }
+            .padding(10)
         }
         .overlay(alignment: .topTrailing) {
             CardMoreButton(actions: actions)
@@ -180,17 +185,33 @@ struct BoardBadge: View {
     }
 }
 
+/// Capsule "Đang mở" ở góc trên trái bìa của sổ đang mở ở một tab.
+struct OpenBadge: View {
+    var body: some View {
+        Text("Đang mở")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(Theme.accent)
+            .padding(.horizontal, 8)
+            .frame(height: 20)
+            .background(Capsule().fill(Theme.surface).overlay(Capsule().fill(Theme.accentSoft)))
+    }
+}
+
 struct CardMenuItems: View {
+    static let openHint = "Đang mở — đóng sổ trước"
     let actions: CardActions
     var body: some View {
         Button("Mở", action: actions.open)
         Button("Mở trong tab mới", action: actions.openInNewTab)
         Button("Mở trong cửa sổ mới", action: actions.openInNewWindow)
         Divider()
-        Button("Đổi tên…", action: actions.rename).disabled(actions.isLibraryBusy)
+        if actions.isOpenElsewhere {
+            Button(Self.openHint) {}.disabled(true)
+        }
+        Button("Đổi tên…", action: actions.rename).disabled(actions.isLibraryBusy || actions.isOpenElsewhere)
         Button("Nhân bản", action: actions.duplicate).disabled(actions.isLibraryBusy)
         Divider()
-        Button("Xoá…", role: .destructive, action: actions.delete).disabled(actions.isLibraryBusy)
+        Button("Xoá…", role: .destructive, action: actions.delete).disabled(actions.isLibraryBusy || actions.isOpenElsewhere)
     }
 }
 

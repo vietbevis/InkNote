@@ -26,6 +26,10 @@ final class WindowManager: ObservableObject {
 
     private var frontWatch: Set<AnyCancellable> = []
     private var tabWatch: AnyCancellable?
+    /// Theo dõi `didSave` của từng sổ đang mở (theo id sổ) để làm mới thumbnail trong thư viện.
+    private var saveWatch: [UUID: AnyCancellable] = [:]
+
+    static let libraryBusyMessage = "Đang có tác vụ thư viện khác, đợi xong rồi thử lại."
 
     private init() {
         library = LibraryStore()
@@ -33,6 +37,19 @@ final class WindowManager: ObservableObject {
 
     var activeTab: TabModel? { front?.selectedTab }
     var activeEditor: NotebookEditor? { activeTab?.editor }
+
+    /// Editor của sổ đang mở ở một tab nào đó (nil nếu sổ không mở).
+    func editor(for notebook: UUID) -> NotebookEditor? {
+        guard let owner = registry.owner(of: notebook) else { return nil }
+        return controller(containing: owner)?.tabs[owner]?.editor
+    }
+
+    /// Thư viện đang bận → báo cho người dùng ở `tab` và trả `true`.
+    func refuseIfLibraryBusy(_ tab: TabModel) -> Bool {
+        guard libraryBusy != nil else { return false }
+        tab.errorMessage = Self.libraryBusyMessage
+        return true
+    }
 
     // MARK: - Cửa sổ
 
@@ -174,6 +191,7 @@ final class WindowManager: ObservableObject {
             case .opened(let editor):
                 if stillOpening {
                     tab.setEditor(editor)
+                    watchSaves(of: editor)
                 } else {
                     registry.release(notebook, from: tab.id)
                     editor.close()
@@ -204,9 +222,17 @@ final class WindowManager: ObservableObject {
             return false
         }
         registry.release(editor.id, from: tab.id)
+        saveWatch[editor.id] = nil
         library.reload()
         tab.setLibrary()
         return true
+    }
+
+    /// Mỗi lần sổ lưu xong → nạp lại thư viện (debounce 0,5 s) để thẻ ở mọi cửa sổ có thumbnail mới.
+    private func watchSaves(of editor: NotebookEditor) {
+        saveWatch[editor.id] = editor.didSave
+            .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
+            .sink { [weak self] _ in self?.library.reload() }
     }
 
     // MARK: - Tác vụ thư viện
@@ -237,7 +263,7 @@ final class WindowManager: ObservableObject {
     }
 
     func newWhiteboard(from tab: TabModel) {
-        guard libraryBusy == nil else { return }
+        guard !refuseIfLibraryBusy(tab) else { return }
         do {
             let id = try library.createWhiteboard(title: "Bảng trắng mới")
             open(id, in: targetTab(for: tab))
@@ -248,13 +274,15 @@ final class WindowManager: ObservableObject {
 
     /// Nhập một file PDF / Word / … thành sổ tay mới rồi mở nó (chạy nền, `tab` hiện lớp phủ bận).
     func importDocument(from tab: TabModel) {
-        guard libraryBusy == nil else { return }
+        guard !refuseIfLibraryBusy(tab) else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = DocumentImporter.allowedTypes
         panel.allowsMultipleSelection = false
         panel.message = "Chọn file PDF, Word (.docx/.doc), RTF, TXT/MD hoặc ảnh"
         presentPanel(panel, in: controller(containing: tab.id)?.window) { [self] response in
-            guard response == .OK, let url = panel.url, libraryBusy == nil else { return }
+            guard response == .OK, let url = panel.url else { return }
+            // Thư viện bận lên trong lúc sheet mở: báo thay vì lặng lẽ bỏ file đã chọn.
+            guard !refuseIfLibraryBusy(controller(containing: tab.id) != nil ? tab : ensureFront().selectedTab ?? tab) else { return }
             libraryBusy = LibraryBusy(message: "Đang nhập tài liệu…", tab: tab.id)
             let library = self.library
             Task {

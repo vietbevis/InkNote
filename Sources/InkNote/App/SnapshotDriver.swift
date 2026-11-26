@@ -59,7 +59,7 @@ enum SnapshotDriver {
             }
             if shouldRun("main") { await mainScene(tab: tab, manager: manager, dir: dir) }
             if shouldRun("tabs") { await tabsScene(manager: manager, dir: dir) }
-            if shouldRun("windows") { await windowsScene(manager: manager) }
+            if shouldRun("windows") { await windowsScene(manager: manager, dir: dir) }
             NSApp.terminate(nil)
         }
     }
@@ -206,7 +206,7 @@ enum SnapshotDriver {
 
     /// Sổ tay ở tab 2 (có một nét chưa lưu) → chuyển sang cửa sổ mới → thu nhỏ cửa sổ đó → mở lại cùng sổ ở cửa sổ mới
     /// phải đưa cửa sổ thu nhỏ lên thay vì tạo cửa sổ khác.
-    private static func windowsScene(manager: WindowManager) async {
+    private static func windowsScene(manager: WindowManager, dir: URL) async {
         guard let c1 = manager.windows.first,
               let meta = manager.library.notebooks.first(where: { $0.kind == .notebook }) else { emit("TABS windows no window"); return }
         let tab = TabModel()
@@ -228,6 +228,19 @@ enum SnapshotDriver {
         manager.openInNewWindow(meta.id)
         try? await Task.sleep(for: .seconds(1.5))
         emit("TABS reveal windows=\(manager.windows.count) miniaturized=\(w2?.window.isMiniaturized ?? true)")
+
+        // Cửa sổ 1 (tab thư viện chọn sẵn) chụp huy hiệu "Đang mở", rồi nhân bản sổ đang mở.
+        if let lib = c1.orderedTabs.first(where: { $0.isLibrary }) { manager.reveal(tabID: lib.id) }
+        try? await Task.sleep(for: .seconds(1))
+        capture("library-open-badge.png", dir: dir, window: c1.window)
+        let before = manager.library.notebooks.count
+        if let lib = c1.orderedTabs.first(where: { $0.isLibrary }) {
+            manager.runLibraryTask("Đang nhân bản…", from: lib) {
+                let ok = await manager.library.duplicate(meta.id, flushing: manager.editor(for: meta.id))
+                emit("TABS duplicate ok=\(ok) count-delta=\(manager.library.notebooks.count - before)")
+            }
+            for _ in 0..<50 where manager.libraryBusy != nil { try? await Task.sleep(for: .milliseconds(100)) }
+        }
 
         editor.undo()   // sổ mẫu giữ nguyên
     }

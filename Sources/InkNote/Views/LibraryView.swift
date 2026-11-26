@@ -8,6 +8,8 @@ struct LibraryView: View {
     @ObservedObject var tab: TabModel
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var manager: WindowManager
+    /// Quan sát bảng sổ đang mở để `isOpenElsewhere` (huy hiệu "Đang mở") làm mới.
+    @ObservedObject private var registry: OpenNotebookRegistry
     /// Truy vấn đã debounce (~150 ms) — chỉ giá trị này mới kích hoạt lọc lại.
     @State private var debouncedQuery: String
     @State private var result: Result?
@@ -16,6 +18,7 @@ struct LibraryView: View {
     @State private var pendingDelete: NotebookMeta?
 
     init(tab: TabModel) {
+        _registry = ObservedObject(wrappedValue: WindowManager.shared.registry)
         _tab = ObservedObject(wrappedValue: tab)
         _debouncedQuery = State(initialValue: tab.libraryQuery)   // dựng lại view khi chuyển tab: lọc ngay, không chờ debounce
     }
@@ -87,7 +90,9 @@ struct LibraryView: View {
             Button("Lưu") {
                 if let r = renaming {
                     let text = renameText
-                    manager.runLibraryTask("Đang đổi tên…", from: tab) { await library.rename(r.id, to: text) }
+                    if !manager.refuseIfLibraryBusy(tab) {
+                        manager.runLibraryTask("Đang đổi tên…", from: tab) { await library.rename(r.id, to: text) }
+                    }
                 }
                 renaming = nil
             }
@@ -97,7 +102,7 @@ struct LibraryView: View {
                             isPresented: Binding(get: { pendingDelete != nil },
                                                  set: { if !$0 { pendingDelete = nil } }),
                             presenting: pendingDelete) { nb in
-            Button("Chuyển vào Thùng rác", role: .destructive) { if !libraryBusy { library.delete(nb.id) } }
+            Button("Chuyển vào Thùng rác", role: .destructive) { if !manager.refuseIfLibraryBusy(tab) { library.delete(nb.id) } }
         } message: { nb in
             Text("“\(nb.title)” sẽ được chuyển vào Thùng rác của macOS, bạn vẫn khôi phục được.")
         }
@@ -107,14 +112,24 @@ struct LibraryView: View {
         CardActions(open: { manager.open(nb.id, in: tab) },
                     openInNewTab: { if let c = manager.controller(containing: tab.id) { manager.openInNewTab(nb.id, from: c) } },
                     openInNewWindow: { manager.openInNewWindow(nb.id) },
-                    rename: { if !libraryBusy { renameText = nb.title; renaming = nb } },
-                    duplicate: { manager.runLibraryTask("Đang nhân bản…", from: tab) { await library.duplicate(nb.id) } },
-                    delete: { if !libraryBusy { pendingDelete = nb } },
-                    isOpenElsewhere: manager.registry.owner(of: nb.id) != nil,
+                    rename: { if !manager.refuseIfLibraryBusy(tab) { renameText = nb.title; renaming = nb } },
+                    duplicate: { duplicate(nb) },
+                    delete: { if !manager.refuseIfLibraryBusy(tab) { pendingDelete = nb } },
+                    isOpenElsewhere: registry.owner(of: nb.id) != nil,
                     isLibraryBusy: libraryBusy)
     }
 
-    private func newNotebook() { if !libraryBusy { tab.showNewNotebookSheet = true } }
+    private func duplicate(_ nb: NotebookMeta) {
+        let id = nb.id
+        let title = nb.title.isEmpty ? TabModel.untitled : nb.title
+        manager.runLibraryTask("Đang nhân bản…", from: tab) { [tab, library, manager] in
+            if !(await library.duplicate(id, flushing: manager.editor(for: id))) {
+                tab.errorMessage = "Không lưu được “\(title)” nên chưa nhân bản được."
+            }
+        }
+    }
+
+    private func newNotebook() { if !manager.refuseIfLibraryBusy(tab) { tab.showNewNotebookSheet = true } }
     private func newWhiteboard() { manager.newWhiteboard(from: tab) }
     private func importDocument() { manager.importDocument(from: tab) }
 }
