@@ -252,7 +252,8 @@ enum SnapshotDriver {
     /// (z2) tác vụ thư viện đang chạy → thoát và đóng cửa sổ của tab khởi động nó bị từ chối, cửa sổ khác đóng được;
     /// (a) đóng cửa sổ lưu nét vừa vẽ; (a2) đóng cửa sổ khi lưu lỗi → bấm "Đóng không lưu" → cửa sổ đóng; (a3) cửa sổ
     /// có hai tab lưu lỗi + một tab lưu được → tab lưu được đóng, hai tab lỗi còn, "Đóng không lưu" → tab lỗi kế báo;
-    /// (b) thoát với ba tab như vậy → huỷ, tương tự; (c) sửa quyền → thoát được, nét đã lưu. Mọi thông báo được tắt
+    /// (b) thoát với ba tab như vậy → huỷ, mọi tab còn mở, sổ lưu được đã lưu, chỉ tab lỗi đầu báo; "Đóng không lưu"
+    /// → tab lỗi kế báo; (c) sửa quyền → thoát được, nét đã lưu. Mọi thông báo được tắt
     /// trước khi thoát (`NSApp.terminate` không chạy khi sheet đang mở).
     private static func lifecycleScene(manager: WindowManager) async {
         let library = manager.library
@@ -385,12 +386,13 @@ enum SnapshotDriver {
         try? await Task.sleep(for: .seconds(0.5))
         emit("TABS multi-done windows=\(manager.windows.count) fail1-saved=\(strokesOnDisk(fail1)) fail2-saved=\(strokesOnDisk(fail2))")
 
-        // (b) Thoát với ba tab như vậy ở cửa sổ 1: huỷ thoát; tab lưu được (và tab thư viện) đóng, hai tab lỗi còn, chỉ
-        // tab lỗi đầu báo `.quit`; "Đóng không lưu" → thoát lại → tab lỗi kế báo, vẫn huỷ.
+        // (b) Thoát với ba tab như vậy ở cửa sổ 1: huỷ thoát; không tab/cửa sổ nào đóng, sổ lưu được đã lưu, chỉ tab lỗi
+        // đầu báo `.quit`; "Đóng không lưu" → tab đó đóng, thoát lại → tab lỗi kế báo, vẫn huỷ.
         guard let quitThree = await openThree(in: c1) else { return }
+        let windowsBefore = manager.windows.count
         let first = manager.shouldTerminate()
         emit("TERM first=\(name(first)) selected=\(manager.front?.selectedTab?.title ?? "-") failure=\(quitThree[0].0.closeFailure?.action == .quit)")
-        emit("TERM multi tabs=\(titles(c1)) windows=\(manager.windows.count) ok-closed=\(quitThree[1].1.isClosed) failure2=\(quitThree[2].0.closeFailure != nil) ok-saved=\(strokesOnDisk(okID))")
+        emit("TERM multi tabs=\(titles(c1)) windows=\(manager.windows.count)/\(windowsBefore) ok-open=\(!quitThree[1].1.isClosed) failure2=\(quitThree[2].0.closeFailure != nil) ok-saved=\(strokesOnDisk(okID))")
         try? await Task.sleep(for: .seconds(0.8))
         let quitRetried = await clickDiscard(in: c1.window)
         emit("TERM retry button=\(quitRetried) tabs=\(titles(c1)) selected=\(c1.selectedTab?.title ?? "-") failure2=\(quitThree[2].0.closeFailure?.action == .quit)")

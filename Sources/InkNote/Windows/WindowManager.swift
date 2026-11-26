@@ -347,16 +347,23 @@ final class WindowManager: ObservableObject {
     // MARK: - Thoát app
 
     /// Thoát app. Có tab bận ở bất kỳ cửa sổ nào hoặc tác vụ thư viện đang chạy → huỷ thoát, không lưu/đóng gì. Còn
-    /// lại thử mọi tab ở mọi cửa sổ (không dừng giữa chừng): tab lưu được thì đóng, tab lưu lỗi giữ nguyên; còn tab lỗi
-    /// → đóng các cửa sổ đã hết tab, đưa tab lỗi đầu tiên lên (thông báo có "Đóng không lưu", `.quit`), huỷ thoát.
-    /// Mọi tab đóng được → thoát.
+    /// lại chốt mọi sổ ở mọi cửa sổ (không dừng giữa chừng: sổ lưu được vẫn được lưu) mà không đóng tab hay cửa sổ nào;
+    /// có sổ lưu lỗi → đưa tab lỗi đầu tiên lên (thông báo có "Đóng không lưu", `.quit`), huỷ thoát. Mọi sổ lưu được
+    /// → đóng mọi editor, thoát.
     func shouldTerminate() -> NSApplication.TerminateReply {
-        guard !refuseCloseIfBusy(windows.flatMap(\.orderedTabs), quitting: true) else { return .terminateCancel }
-        let failed = windows.flatMap { $0.closeSavableTabs(failureAction: .quit) }
-        guard !failed.isEmpty else { return .terminateNow }
-        // Còn ít nhất một cửa sổ (có tab lỗi), nên đóng các cửa sổ rỗng không làm app tự thoát.
-        for c in windows where c.strip.count == 0 { c.closeWithoutSaving() }
-        presentCloseFailure(failed)
-        return .terminateCancel
+        let all = windows.flatMap(\.orderedTabs)
+        guard !refuseCloseIfBusy(all, quitting: true) else { return .terminateCancel }
+        var failed: [TabModel] = []
+        for tab in all {
+            guard let editor = tab.editor, !editor.flushAll() else { continue }
+            tab.closeFailure = (Self.saveFailureMessage(editor), .quit)
+            failed.append(tab)
+        }
+        guard failed.isEmpty else {
+            presentCloseFailure(failed)
+            return .terminateCancel
+        }
+        for tab in all { tab.editor?.close() }
+        return .terminateNow
     }
 }
