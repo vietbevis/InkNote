@@ -9,6 +9,7 @@ struct EditorTopBar: View {
     @Binding var showSidebar: Bool
     let onClose: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.hostWindow) private var hostWindow
 
     private var board: Bool { editor.notebook.isWhiteboard }
     private var busy: Bool { editor.busyMessage != nil }
@@ -61,17 +62,17 @@ struct EditorTopBar: View {
                 }
                 Divider()
             }
-            Button("Chèn ảnh…") { editor.insertImagesWithPanel() }
+            Button("Chèn ảnh…") { editor.insertImagesWithPanel(in: hostWindow) }
             Button("Dán từ clipboard") { editor.pasteFromClipboard(onto: nil) }
-            Button("Nhập PDF / Word / tài liệu…") { editor.importDocumentsWithPanel() }
+            Button("Nhập PDF / Word / tài liệu…") { editor.importDocumentsWithPanel(in: hostWindow) }
         }
         .disabled(busy)
     }
 
     private var exportMenu: some View {
         IconMenu(symbol: "square.and.arrow.up", help: "Xuất") {
-            Button(board ? "Xuất bảng thành PDF…" : "Xuất cả sổ thành PDF…") { editor.exportPDFWithPanel() }
-            Button(board ? "Xuất bảng thành PNG…" : "Xuất trang hiện tại thành PNG…") { editor.exportCurrentPagePNG() }
+            Button(board ? "Xuất bảng thành PDF…" : "Xuất cả sổ thành PDF…") { editor.exportPDFWithPanel(in: hostWindow) }
+            Button(board ? "Xuất bảng thành PNG…" : "Xuất trang hiện tại thành PNG…") { editor.exportCurrentPagePNG(in: hostWindow) }
         }
         .disabled(busy)
     }

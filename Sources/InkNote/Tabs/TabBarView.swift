@@ -139,6 +139,10 @@ struct TabBarView: View {
         menu.addItem(ClosureMenuItem(title: "Đóng các tab bên phải", enabled: !strip.ids(rightOf: tab.id).isEmpty) { [weak controller] in
             controller?.closeTabsRight(of: tab.id)
         })
+        menu.addItem(ClosureMenuItem(title: "Chuyển sang cửa sổ mới", enabled: strip.count > 1 && !tab.isBusy) { [weak controller] in
+            guard let controller else { return }
+            controller.manager.moveTabToNewWindow(tab.id)
+        })
         return menu
     }
 

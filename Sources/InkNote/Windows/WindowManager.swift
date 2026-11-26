@@ -36,16 +36,15 @@ final class WindowManager: ObservableObject {
 
     // MARK: - Cửa sổ
 
+    /// Cửa sổ mới: có cửa sổ nguồn (`cascadeFrom` hoặc cửa sổ trước) → khung của nó dời (+28, −28) và giữ trong vùng nhìn
+    /// thấy của màn hình, không vừa thì đặt giữa; không có cửa sổ nào → 1200×780 ở giữa màn hình.
     /// `activate == false`: chỉ `orderFront`, không thành cửa sổ chính, `front` giữ nguyên.
     @discardableResult
     func newWindow(tabs: [TabModel] = [], frame: NSRect? = nil,
                    cascadeFrom: InkWindowController? = nil, activate: Bool = true) -> InkWindowController {
         let source = frame == nil ? (cascadeFrom ?? front) : nil
-        let c = InkWindowController(manager: self, tabs: tabs, frame: frame ?? source?.window.frame ?? Self.defaultFrame())
-        if source != nil {
-            // Đang đặt trùng khung cửa sổ nguồn. `.zero`: không dời cửa sổ, chỉ trả về góc trên-trái kế tiếp theo kiểu so le của hệ thống.
-            c.window.setFrameTopLeftPoint(c.window.cascadeTopLeft(from: .zero))
-        }
+        let c = InkWindowController(manager: self, tabs: tabs,
+                                    frame: frame ?? source.map(Self.cascadedFrame(from:)) ?? Self.defaultFrame())
         windows.append(c)
         if activate {
             c.window.makeKeyAndOrderFront(nil)
@@ -56,12 +55,19 @@ final class WindowManager: ObservableObject {
         return c
     }
 
+    private static func cascadedFrame(from source: InkWindowController) -> NSRect {
+        let base = source.window.frame
+        let visible = (source.window.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        var frame = base.offsetBy(dx: 28, dy: -28)
+        if frame.maxX > visible.maxX || frame.minY < visible.minY || frame.minX < visible.minX || frame.maxY > visible.maxY {
+            frame.origin = NSPoint(x: visible.midX - frame.width / 2, y: visible.midY - frame.height / 2)
+        }
+        return frame.integral
+    }
+
     private static func defaultFrame() -> NSRect {
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let content = NSRect(x: 0, y: 0,
-                             width: min(1280, max(InkWindowController.minContentSize.width, visible.width - 80)),
-                             height: min(800, max(InkWindowController.minContentSize.height, visible.height - 80)))
-        var frame = NSWindow.frameRect(forContentRect: content,
+        var frame = NSWindow.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 1200, height: 780),
                                        styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
         frame.origin = NSPoint(x: visible.midX - frame.width / 2, y: visible.midY - frame.height / 2)
         return frame.integral
@@ -89,7 +95,32 @@ final class WindowManager: ObservableObject {
         c.select(tabID)
         if c.window.isMiniaturized { c.window.deminiaturize(nil) }
         c.window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         front = c
+    }
+
+    /// Mở sổ ở tab mới ngay bên phải tab đang chọn của `controller`; sổ đã mở ở đâu đó → chọn tab đó.
+    func openInNewTab(_ notebook: UUID, from controller: InkWindowController) {
+        if let owner = registry.owner(of: notebook) { reveal(tabID: owner); return }
+        let tab = TabModel()
+        controller.insertTabAfterSelected(tab)
+        open(notebook, in: tab)
+    }
+
+    /// Mở sổ ở cửa sổ mới (xếp so le theo cửa sổ trước); sổ đã mở ở đâu đó → chọn tab đó.
+    func openInNewWindow(_ notebook: UUID) {
+        if let owner = registry.owner(of: notebook) { reveal(tabID: owner); return }
+        let tab = TabModel()
+        newWindow(tabs: [tab], cascadeFrom: front)
+        open(notebook, in: tab)
+    }
+
+    /// Chuyển tab sang cửa sổ mới (không đóng/mở lại sổ). Không làm khi cửa sổ chỉ có 1 tab hoặc tab đang bận.
+    func moveTabToNewWindow(_ tabID: UUID) {
+        guard let source = controller(containing: tabID), source.strip.count > 1,
+              let tab = source.tabs[tabID], !tab.isBusy,
+              let moved = source.takeTab(tabID) else { return }
+        newWindow(tabs: [moved], cascadeFrom: source)
     }
 
     func windowDidBecomeMain(_ c: InkWindowController) {
@@ -222,17 +253,19 @@ final class WindowManager: ObservableObject {
         panel.allowedContentTypes = DocumentImporter.allowedTypes
         panel.allowsMultipleSelection = false
         panel.message = "Chọn file PDF, Word (.docx/.doc), RTF, TXT/MD hoặc ảnh"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        libraryBusy = LibraryBusy(message: "Đang nhập tài liệu…", tab: tab.id)
-        let library = self.library
-        Task {
-            defer { libraryBusy = nil }
-            do {
-                let id = try await library.createNotebook(fromDocument: url)
-                // Tính lại sau await: tab nguồn có thể đã đổi nội dung hoặc không còn.
-                open(id, in: targetTab(for: tab))
-            } catch {
-                (controller(containing: tab.id) != nil ? tab : ensureFront().selectedTab)?.errorMessage = error.localizedDescription
+        presentPanel(panel, in: controller(containing: tab.id)?.window) { [self] response in
+            guard response == .OK, let url = panel.url, libraryBusy == nil else { return }
+            libraryBusy = LibraryBusy(message: "Đang nhập tài liệu…", tab: tab.id)
+            let library = self.library
+            Task {
+                defer { libraryBusy = nil }
+                do {
+                    let id = try await library.createNotebook(fromDocument: url)
+                    // Tính lại sau await: tab nguồn có thể đã đổi nội dung hoặc không còn.
+                    open(id, in: targetTab(for: tab))
+                } catch {
+                    (controller(containing: tab.id) != nil ? tab : ensureFront().selectedTab)?.errorMessage = error.localizedDescription
+                }
             }
         }
     }

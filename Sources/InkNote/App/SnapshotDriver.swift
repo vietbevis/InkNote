@@ -7,7 +7,8 @@ import SwiftUI
 /// `INKNOTE_SNAPSHOT_DIR=<thư mục>` (+ `INKNOTE_LIBRARY_ROOT`, `INKNOTE_SNAPSHOT_APPEARANCE=dark|light`):
 /// chạy lần lượt các cảnh rồi thoát. `INKNOTE_SNAPSHOT_ONLY=<cảnh>` chỉ chạy một cảnh:
 /// - `main`: thư viện → sheet sổ mới → sổ tay đầu tiên (các công cụ, hộp chữ) → bảng trắng đầu tiên → thư viện;
-/// - `tabs`: thanh tab (thư viện + sổ tay + bảng trắng, tab thư viện, tràn, toàn màn hình).
+/// - `tabs`: thanh tab (thư viện + sổ tay + bảng trắng, tab thư viện, tràn, toàn màn hình);
+/// - `windows`: chuyển tab sang cửa sổ mới, mở lại sổ đang ở cửa sổ thu nhỏ (chỉ log `TABS …`).
 @MainActor
 enum SnapshotDriver {
     static let dirVariable = "INKNOTE_SNAPSHOT_DIR"
@@ -58,6 +59,7 @@ enum SnapshotDriver {
             }
             if shouldRun("main") { await mainScene(tab: tab, manager: manager, dir: dir) }
             if shouldRun("tabs") { await tabsScene(manager: manager, dir: dir) }
+            if shouldRun("windows") { await windowsScene(manager: manager) }
             NSApp.terminate(nil)
         }
     }
@@ -200,6 +202,34 @@ enum SnapshotDriver {
             try? await Task.sleep(for: .seconds(0.5))
             emit("TABS after-close count=\(c.strip.count) selected=\(c.selectedTab?.title ?? "none")")
         }
+    }
+
+    /// Sổ tay ở tab 2 (có một nét chưa lưu) → chuyển sang cửa sổ mới → thu nhỏ cửa sổ đó → mở lại cùng sổ ở cửa sổ mới
+    /// phải đưa cửa sổ thu nhỏ lên thay vì tạo cửa sổ khác.
+    private static func windowsScene(manager: WindowManager) async {
+        guard let c1 = manager.windows.first,
+              let meta = manager.library.notebooks.first(where: { $0.kind == .notebook }) else { emit("TABS windows no window"); return }
+        let tab = TabModel()
+        c1.insertTabAfterSelected(tab)
+        manager.open(meta.id, in: tab)
+        for _ in 0..<60 where tab.editor == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        guard let editor = tab.editor, let page = editor.notebook.pages.first else { emit("TABS windows open failed"); return }
+        let points = (0..<8).map { InkPoint(x: 120 + CGFloat($0) * 12, y: 140 + CGFloat($0 % 2) * 6, pressure: 0.5) }
+        editor.addStroke(Stroke(kind: .pen, color: .ink, width: 2, points: points), to: page.id)
+
+        manager.moveTabToNewWindow(tab.id)
+        try? await Task.sleep(for: .seconds(1))
+        let w2 = manager.controller(containing: tab.id)
+        emit("TABS windows=\(manager.windows.count) w1=\(c1.strip.count) w2=\(w2?.strip.count ?? 0) w2front=\(manager.front === w2 && w2 != nil)")
+        emit("TABS undo-after-move=\(editor.canUndo)")
+
+        w2?.window.miniaturize(nil)
+        try? await Task.sleep(for: .seconds(1.5))
+        manager.openInNewWindow(meta.id)
+        try? await Task.sleep(for: .seconds(1.5))
+        emit("TABS reveal windows=\(manager.windows.count) miniaturized=\(w2?.window.isMiniaturized ?? true)")
+
+        editor.undo()   // sổ mẫu giữ nguyên
     }
 
     /// Dòng log cho grep (`print` + `fflush`, không dùng NSLog vì tiền tố của nó).

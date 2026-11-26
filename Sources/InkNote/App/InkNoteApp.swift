@@ -81,7 +81,7 @@ struct InkNoteCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("Tab mới") { manager.ensureFront().newLibraryTab() }
                 .keyboardShortcut("t")
-            Button("Cửa sổ mới") { manager.newWindow() }   // xếp so le: Task 9
+            Button("Cửa sổ mới") { manager.newWindow(cascadeFrom: manager.front) }
                 .keyboardShortcut("n", modifiers: [.command, .control])
             Divider()
             Button("Sổ tay mới…") { manager.requestNewNotebook() }
@@ -129,19 +129,19 @@ struct InkNoteCommands: Commands {
             }
             .disabled((editor?.notebook.isWhiteboard ?? true) || notebookDisabled)
             Divider()
-            Button("Chèn ảnh…") { editor?.insertImagesWithPanel() }
+            Button("Chèn ảnh…") { editor?.insertImagesWithPanel(in: manager.front?.window) }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
                 .disabled(notebookDisabled)
             Button("Nhập PDF / Word / tài liệu…") {
-                if let e = editor { e.importDocumentsWithPanel() } else if let tab = commandTab() { manager.importDocument(from: tab) }
+                if let e = editor { e.importDocumentsWithPanel(in: manager.front?.window) } else if let tab = commandTab() { manager.importDocument(from: tab) }
             }
             .keyboardShortcut("o", modifiers: [.command, .shift])
             .disabled(editor != nil ? notebookDisabled : libraryBusy)
             Divider()
             Group {
-                Button("Xuất PDF…") { editor?.exportPDFWithPanel() }
+                Button("Xuất PDF…") { editor?.exportPDFWithPanel(in: manager.front?.window) }
                     .keyboardShortcut("e")
-                Button("Xuất trang hiện tại thành PNG…") { editor?.exportCurrentPagePNG() }
+                Button("Xuất trang hiện tại thành PNG…") { editor?.exportCurrentPagePNG(in: manager.front?.window) }
             }
             .disabled(notebookDisabled)
             Divider()

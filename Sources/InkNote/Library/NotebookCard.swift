@@ -5,9 +5,15 @@ import SwiftUI
 /// Hành động trên một thẻ (dùng chung cho menu chuột phải và nút "…").
 struct CardActions {
     let open: () -> Void
+    let openInNewTab: () -> Void
+    let openInNewWindow: () -> Void
     let rename: () -> Void
     let duplicate: () -> Void
     let delete: () -> Void
+    /// Sổ đã mở ở một tab nào đó: "Mở…" chỉ chuyển tới tab đó.
+    let isOpenElsewhere: Bool
+    /// Thư viện đang bận: đổi tên / nhân bản / xoá bị khoá (mở sổ vẫn dùng được).
+    let isLibraryBusy: Bool
 }
 
 /// Thẻ sổ tay / bảng trắng: bìa (ảnh trang đầu hoặc bảng trên nền chấm), tên, dòng phụ "12 trang · 2 giờ trước".
@@ -45,7 +51,10 @@ struct NotebookCard: View {
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .onTapGesture(perform: actions.open)
+        .onTapGesture {
+            // ⌘-click: mở ở tab mới.
+            if NSEvent.modifierFlags.contains(.command) { actions.openInNewTab() } else { actions.open() }
+        }
         .contextMenu { CardMenuItems(actions: actions) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
@@ -175,10 +184,13 @@ struct CardMenuItems: View {
     let actions: CardActions
     var body: some View {
         Button("Mở", action: actions.open)
-        Button("Đổi tên…", action: actions.rename)
-        Button("Nhân bản", action: actions.duplicate)
+        Button("Mở trong tab mới", action: actions.openInNewTab)
+        Button("Mở trong cửa sổ mới", action: actions.openInNewWindow)
         Divider()
-        Button("Xoá…", role: .destructive, action: actions.delete)
+        Button("Đổi tên…", action: actions.rename).disabled(actions.isLibraryBusy)
+        Button("Nhân bản", action: actions.duplicate).disabled(actions.isLibraryBusy)
+        Divider()
+        Button("Xoá…", role: .destructive, action: actions.delete).disabled(actions.isLibraryBusy)
     }
 }
 

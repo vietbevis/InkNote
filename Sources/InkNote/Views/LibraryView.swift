@@ -105,9 +105,13 @@ struct LibraryView: View {
 
     private func actions(for nb: NotebookMeta) -> CardActions {
         CardActions(open: { manager.open(nb.id, in: tab) },
+                    openInNewTab: { if let c = manager.controller(containing: tab.id) { manager.openInNewTab(nb.id, from: c) } },
+                    openInNewWindow: { manager.openInNewWindow(nb.id) },
                     rename: { if !libraryBusy { renameText = nb.title; renaming = nb } },
                     duplicate: { manager.runLibraryTask("Đang nhân bản…", from: tab) { await library.duplicate(nb.id) } },
-                    delete: { if !libraryBusy { pendingDelete = nb } })
+                    delete: { if !libraryBusy { pendingDelete = nb } },
+                    isOpenElsewhere: manager.registry.owner(of: nb.id) != nil,
+                    isLibraryBusy: libraryBusy)
     }
 
     private func newNotebook() { if !libraryBusy { tab.showNewNotebookSheet = true } }
