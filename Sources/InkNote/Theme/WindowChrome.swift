@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Vùng trống kéo được cửa sổ (cửa sổ dùng `.hiddenTitleBar`, thanh trên cùng tự vẽ).
+/// Vùng trống kéo được cửa sổ (cửa sổ có thanh tiêu đề trong suốt, thanh trên cùng là thanh tab tự vẽ).
 /// Nhấp đúp = phóng to/thu nhỏ cửa sổ theo cài đặt hệ thống. Hoạt động trên macOS 14 (không cần WindowDragGesture).
 /// `onScroll`: cuộn chuột/bàn di trên vùng trống (thanh tab dùng để cuộn dải tab); `nil` thì chuyển tiếp như thường.
 struct WindowDragArea: NSViewRepresentable {
@@ -52,10 +52,7 @@ struct WindowConfigurator: NSViewRepresentable {
             observers = []
             guard let window else { return }
             window.backgroundColor = Theme.NS.canvasBackground
-            window.titlebarAppearsTransparent = true
-            window.titleVisibility = .hidden
-            // Tab tự vẽ, không dùng tab hệ thống.
-            window.tabbingMode = .disallowed
+            // `titlebarAppearsTransparent`, `titleVisibility`, `tabbingMode`: do `InkWindowController.init` đặt.
             TrafficLights.layout(in: window)
             // Không tự đặt con trỏ vào ô tìm kiếm khi mở cửa sổ.
             DispatchQueue.main.async { [weak window] in window?.makeFirstResponder(nil) }

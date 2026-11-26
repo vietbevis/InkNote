@@ -147,7 +147,7 @@ struct TabBarView: View {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.addItem(ClosureMenuItem(title: "Đóng tab", enabled: !tab.isBusy) { [weak controller] in
-            controller?.closeTab(tab.id)
+            controller?.closeTabFromCommand(tab.id)
         })
         menu.addItem(ClosureMenuItem(title: "Đóng các tab khác", enabled: strip.count > 1) { [weak controller] in
             controller?.closeOtherTabs(tab.id)

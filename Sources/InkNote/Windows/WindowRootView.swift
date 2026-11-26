@@ -114,7 +114,8 @@ struct TabContentView: View {
     }
 
     /// Lặp lại thao tác đóng đã thất bại, lần này không lưu (`force`). Chạy sau khi thông báo đã tắt hẳn (lúc nút được
-    /// bấm, thông báo vẫn còn gắn trên cửa sổ; `NSApp.terminate` không chạy khi còn sheet). Quá ~2 s vẫn còn sheet →
+    /// bấm, thông báo vẫn còn gắn trên cửa sổ: `performClose` bị bỏ qua khi còn sheet, còn `NSApp.terminate` vẫn chạy, nên
+    /// chờ cho đóng tab/cửa sổ và thoát cùng một đường). Quá ~2 s vẫn còn sheet →
     /// bỏ, không làm gì (tab vẫn mở).
     private func discardAndRetry(_ action: TabModel.PendingClose) {
         afterSheetDismissed(on: hostWindow) { retry(action) }

@@ -27,7 +27,7 @@ enum MenuProbe {
             let handled = event.map { menu.performKeyEquivalent(with: $0) } ?? false
             try? await Task.sleep(for: .milliseconds(300))
             emit("PROBE cmdN handled=\(handled) sheet=\(manager.activeTab?.showNewNotebookSheet ?? false)")
-            // Sheet còn mở thì AppKit không thoát: đóng nó trước.
+            // Đóng sheet trước khi thoát (`NSApp.terminate` vẫn chạy khi còn sheet AppKit, nhưng sheet SwiftUI chưa kiểm).
             manager.activeTab?.showNewNotebookSheet = false
             try? await Task.sleep(for: .milliseconds(500))
             NSApp.terminate(nil)

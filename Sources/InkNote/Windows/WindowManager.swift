@@ -13,6 +13,8 @@ final class WindowManager: ObservableObject {
     struct LibraryBusy: Equatable {
         let message: String
         let tab: UUID
+        /// Sổ mà tác vụ đang ghi lại (đổi tên): không mở sổ đó cho tới khi xong, kẻo editor đọc tên cũ rồi ghi đè.
+        var notebook: UUID? = nil
     }
 
     let library: LibraryStore
@@ -54,24 +56,40 @@ final class WindowManager: ObservableObject {
         return true
     }
 
+    /// Sổ đang là đích của tác vụ thư viện (đổi tên) → báo ở `tab` và trả `true`.
+    private func refuseIfBeingRewritten(_ notebook: UUID, _ tab: TabModel) -> Bool {
+        guard libraryBusy?.notebook == notebook else { return false }
+        tab.errorMessage = Self.libraryBusyMessage
+        return true
+    }
+
+    /// Sổ đang được mở (đã giữ chỗ trong bảng sổ nhưng editor chưa xong): chưa được nhân bản.
+    func isOpening(_ notebook: UUID) -> Bool {
+        registry.owner(of: notebook) != nil && editor(for: notebook) == nil
+    }
+
     /// Đóng cửa sổ / thoát app bị từ chối khi một tab trong `tabs` đang nhập/xuất (editor bận) hoặc đã khởi động tác vụ
     /// thư viện đang chạy (nhập tài liệu, nhân bản…); `quitting`: tác vụ thư viện nào đang chạy cũng từ chối, kể cả
     /// khi tab khởi động nó không còn. Từ chối → đưa tab đó lên, kêu bíp, báo "Đang nhập/xuất…", trả `true` (không
     /// lưu, không đóng gì).
     func refuseCloseIfBusy(_ tabs: [TabModel], quitting: Bool = false) -> Bool {
-        let busy: TabModel
+        let busy: TabModel?
         if let tab = tabs.first(where: \.isBusy) {
             busy = tab
         } else if let task = libraryBusy, let tab = tabs.first(where: { $0.id == task.tab }) {
             busy = tab
-        } else if libraryBusy != nil, quitting, let tab = ensureFront().selectedTab {
-            busy = tab   // tab khởi động tác vụ đã đóng: báo ở tab đang chọn của cửa sổ trước
+        } else if let task = libraryBusy, quitting {
+            // Tab khởi động tác vụ không thuộc `tabs` hoặc đã đóng: báo ở tab sở hữu tác vụ, không còn thì ở tab đang
+            // chọn của cửa sổ trước; không có tab nào vẫn từ chối (bíp).
+            busy = controller(containing: task.tab)?.tabs[task.tab] ?? front?.selectedTab ?? windows.first?.selectedTab
         } else {
             return false
         }
-        reveal(tabID: busy.id)
+        if let busy {
+            reveal(tabID: busy.id)
+            busy.errorMessage = Self.busyCloseMessage
+        }
         NSSound.beep()
-        busy.errorMessage = Self.busyCloseMessage
         return true
     }
 
@@ -157,6 +175,7 @@ final class WindowManager: ObservableObject {
 
     /// Mở sổ ở tab mới ngay bên phải tab đang chọn của `controller`; sổ đã mở ở đâu đó → chọn tab đó.
     func openInNewTab(_ notebook: UUID, from controller: InkWindowController) {
+        if let tab = controller.selectedTab, refuseIfBeingRewritten(notebook, tab) { return }
         if let owner = registry.owner(of: notebook) { reveal(tabID: owner); return }
         let tab = TabModel()
         controller.insertTabAfterSelected(tab)
@@ -165,6 +184,7 @@ final class WindowManager: ObservableObject {
 
     /// Mở sổ ở cửa sổ mới (xếp so le theo cửa sổ trước); sổ đã mở ở đâu đó → chọn tab đó.
     func openInNewWindow(_ notebook: UUID) {
+        if let tab = activeTab ?? front?.selectedTab, refuseIfBeingRewritten(notebook, tab) { return }
         if let owner = registry.owner(of: notebook) { reveal(tabID: owner); return }
         let tab = TabModel()
         newWindow(tabs: [tab], cascadeFrom: front)
@@ -180,14 +200,15 @@ final class WindowManager: ObservableObject {
     }
 
     /// Thanh tab dưới điểm `p` (toạ độ màn hình) khi kéo tab: cửa sổ InkNote trên cùng có khung chứa `p` (bỏ qua
-    /// `excluding` — cửa sổ chạy theo —, cửa sổ ẩn, trong suốt, thu nhỏ, toàn màn hình) và `p` nằm trong dải 36 pt trên
+    /// `excluding` — cửa sổ chạy theo —, cửa sổ ẩn, trong suốt, thu nhỏ, toàn màn hình, đang có sheet) và `p` nằm trong dải 36 pt trên
     /// cùng của nó; cửa sổ đang mở chỗ trống (`current`) có dải nới thêm `detachDistance` mỗi chiều dọc (trễ, để không
     /// chập chờn ở mép). Chỉ số chèn tính trên thanh có thêm 1 chỗ.
     func barHit(at p: CGPoint, excluding: InkWindowController?, current: UUID?) -> TabDragMachine.BarHit? {
         for number in NSWindow.windowNumbers(options: []) ?? [] {
             guard let w = NSApp.window(withWindowNumber: number.intValue) as? InkWindow, let c = w.controller,
                   c !== excluding, windows.contains(where: { $0 === c }),
-                  w.isVisible, w.alphaValue > 0, !w.isMiniaturized, !c.isFullScreen else { continue }
+                  w.isVisible, w.alphaValue > 0, !w.isMiniaturized, !c.isFullScreen,
+                  w.attachedSheet == nil else { continue }
             let slack = c.id == current ? TabBarGeometry.detachDistance : 0
             let frame = w.frame.insetBy(dx: 0, dy: -slack)
             guard frame.contains(p) else { continue }
@@ -237,6 +258,7 @@ final class WindowManager: ObservableObject {
     /// Mở sổ trong `tab` (tab thư viện). Sổ đã mở ở tab nào đó (kể cả tab này) → chọn tab đó.
     func open(_ notebook: UUID, in tab: TabModel) {
         if let owner = registry.owner(of: notebook) { reveal(tabID: owner); return }
+        guard !refuseIfBeingRewritten(notebook, tab) else { return }
         if tab.editor != nil, !backToLibrary(tab) { return }
         guard tab.isLibrary else { return }   // đang mở sổ khác: lớp phủ bận chặn thao tác, bỏ qua
         let meta = library.notebooks.first { $0.id == notebook }
@@ -301,9 +323,10 @@ final class WindowManager: ObservableObject {
     // MARK: - Tác vụ thư viện
 
     /// Chạy một tác vụ thư viện nền (đổi tên, nhân bản…); chỉ `tab` hiện lớp phủ bận, mọi tab khoá thao tác thay đổi.
-    func runLibraryTask(_ message: String, from tab: TabModel, _ work: @escaping @MainActor () async -> Void) {
+    func runLibraryTask(_ message: String, from tab: TabModel, notebook: UUID? = nil,
+                        _ work: @escaping @MainActor () async -> Void) {
         guard libraryBusy == nil else { return }
-        libraryBusy = LibraryBusy(message: message, tab: tab.id)
+        libraryBusy = LibraryBusy(message: message, tab: tab.id, notebook: notebook)
         Task {
             await work()
             libraryBusy = nil

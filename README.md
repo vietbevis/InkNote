@@ -47,7 +47,7 @@ Hiệu năng:
 - **Chỉ mục không gian**: `SpatialGrid` (lưới 256 pt) giúp tẩy, chọn, dựng vùng bẩn trên 50.000 nét mà không quét hết.
 - **Ngoài main thread**: dựng thumbnail (`ThumbnailService`), giải mã ảnh, nhập/xuất tài liệu, mở sổ, đổi tên/nhân bản và ghi đĩa (hàng đợi I/O theo từng sổ, ghi nguyên tử). Khi đóng cửa sổ hoặc về thư viện, chữ đang nhập, `camera.json` và sổ được chốt trước khi huỷ view.
 
-Cấu trúc thư mục: `Sources/InkNoteCore/{Models,Geometry,Rendering,Storage,Import,Editor}`, `Sources/InkNote/{App,Canvas,Whiteboard,Editor,Library,Theme,Views}`, `Tests/InkNoteCoreTests`.
+Cấu trúc thư mục: `Sources/InkNoteCore/{Models,Geometry,Rendering,Storage,Import,Editor,Tabs}`, `Sources/InkNote/{App,Canvas,Whiteboard,Editor,Library,Tabs,Theme,Views,Windows}`, `Tests/InkNoteCoreTests`. `Windows/` giữ `WindowManager` (cửa sổ, tab đang chọn, bảng sổ đang mở, kéo tab) và `InkWindowController` (một cửa sổ + dải tab); `Tabs/` là thanh tab tự vẽ; `InkNoteCore/Tabs` là phần thuần logic (dải tab, hình học, máy trạng thái kéo, bảng sổ đang mở).
 
 ## Build, test, chạy
 

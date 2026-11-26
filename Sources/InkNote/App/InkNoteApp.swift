@@ -79,7 +79,7 @@ struct InkNoteCommands: Commands {
         CommandGroup(replacing: .appSettings) {}
 
         CommandGroup(replacing: .newItem) {
-            Button("Tab mới") { manager.ensureFront().newLibraryTab() }
+            Button("Tab mới") { manager.ensureFront().newLibraryTab() }   // chặn khi còn sheet (trong `newLibraryTab`)
                 .keyboardShortcut("t")
             Button("Cửa sổ mới") { manager.newWindow(cascadeFrom: manager.front) }
                 .keyboardShortcut("n", modifiers: [.command, .control])
@@ -93,11 +93,11 @@ struct InkNoteCommands: Commands {
         }
         CommandGroup(replacing: .saveItem) {
             Button("Đóng tab") {
-                if let c = manager.front, let id = c.strip.selected { c.closeTab(id) }
+                if let c = manager.front, let id = c.strip.selected { c.closeTabFromCommand(id) }
             }
             .keyboardShortcut("w")
             .disabled(manager.activeTab?.isBusy ?? false)
-            Button("Đóng cửa sổ") { manager.front?.window.performClose(nil) }   // bận / lưu lỗi: `closeAllTabs` từ chối
+            Button("Đóng cửa sổ") { if let c = manager.front, !c.refuseWhileSheet() { c.window.performClose(nil) } }   // bận / lưu lỗi: `closeAllTabs` từ chối
                 .keyboardShortcut("w", modifiers: [.command, .shift])
         }
 

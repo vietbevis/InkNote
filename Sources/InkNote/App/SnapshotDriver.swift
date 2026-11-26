@@ -290,6 +290,27 @@ enum SnapshotDriver {
         emit("TABS windows=\(manager.windows.count) w1=\(c1.strip.count) w2=\(w2?.strip.count ?? 0) w2front=\(manager.front === w2 && w2 != nil)")
         emit("TABS undo-after-move=\(editor.canUndo)")
 
+        // Sheet gắn vào cửa sổ 1 tab: ⌘W qua menu chỉ bíp, số tab và cửa sổ giữ nguyên. Đóng sheet trước khi đi tiếp
+        // (`NSApp.terminate` không chạy khi còn sheet ở cuối cảnh).
+        if let w2, let menu = NSApp.mainMenu {
+            manager.reveal(tabID: tab.id)
+            let alert = NSAlert()
+            alert.messageText = "Sheet thử"
+            alert.beginSheetModal(for: w2.window, completionHandler: { _ in })
+            try? await Task.sleep(for: .milliseconds(500))
+            let beforeTabs = w2.strip.count
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                         timestamp: ProcessInfo.processInfo.systemUptime,
+                                         windowNumber: w2.window.windowNumber, context: nil,
+                                         characters: "w", charactersIgnoringModifiers: "w",
+                                         isARepeat: false, keyCode: 13)
+            let handled = event.map { menu.performKeyEquivalent(with: $0) } ?? false
+            try? await Task.sleep(for: .milliseconds(500))
+            emit("TABS sheet-cmdW handled=\(handled) sheet=\(w2.window.attachedSheet != nil) tabs=\(beforeTabs)->\(w2.strip.count) open=\(manager.windows.contains { $0 === w2 })")
+            w2.window.endSheet(alert.window)
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+
         w2?.window.miniaturize(nil)
         try? await Task.sleep(for: .seconds(1.5))
         manager.openInNewWindow(meta.id)

@@ -59,7 +59,7 @@ public struct TabStrip: Equatable, Sendable {
         return ids[((i + offset) % n + n) % n]
     }
 
-    /// ⌘1…⌘8 chọn tab thứ n, ⌘9 chọn tab cuối.
+    /// ⌃1…⌃8 chọn tab thứ n, ⌃9 chọn tab cuối.
     public func id(forShortcut n: Int) -> UUID? {
         switch n {
         case 1...8: return n <= ids.count ? ids[n - 1] : nil

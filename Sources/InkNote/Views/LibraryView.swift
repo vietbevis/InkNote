@@ -91,7 +91,7 @@ struct LibraryView: View {
                 if let r = renaming {
                     let text = renameText
                     if !manager.refuseIfLibraryBusy(tab), !refuseIfOpen(r.id) {
-                        manager.runLibraryTask("Đang đổi tên…", from: tab) { await library.rename(r.id, to: text) }
+                        manager.runLibraryTask("Đang đổi tên…", from: tab, notebook: r.id) { await library.rename(r.id, to: text) }
                     }
                 }
                 renaming = nil
@@ -131,6 +131,10 @@ struct LibraryView: View {
     private func duplicate(_ nb: NotebookMeta) {
         let id = nb.id
         let title = nb.title.isEmpty ? TabModel.untitled : nb.title
+        guard !manager.isOpening(id) else {   // sổ đang nạp: chép lúc này sẽ ngoài hàng đợi I/O của nó
+            tab.errorMessage = "“\(title)” đang được mở, đợi mở xong rồi nhân bản."
+            return
+        }
         manager.runLibraryTask("Đang nhân bản…", from: tab) { [tab, library, manager] in
             if !(await library.duplicate(id, flushing: manager.editor(for: id))) {
                 tab.errorMessage = "Không lưu được “\(title)” nên chưa nhân bản được."

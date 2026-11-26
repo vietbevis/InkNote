@@ -227,7 +227,8 @@ final class TabDragController {
         w.insertTab(moved, at: index)
         w.gapIndex = nil
         w.window.makeKeyAndOrderFront(nil)
-        floating.closeWithoutSaving()
+        // ⌘T trong lúc kéo cửa sổ 1 tab có thể đã thêm tab vào cửa sổ chạy theo: còn tab thì hiện lại như khi thả.
+        if floating.strip.count > 0 { land(floating) } else { floating.closeWithoutSaving() }
     }
 
     /// Esc sau khi tách: cửa sổ 1 tab về khung cũ; còn lại tab về chỗ cũ trong cửa sổ nguồn, cửa sổ chạy theo đóng

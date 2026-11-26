@@ -29,7 +29,7 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
         didSet { if strip.selected != oldValue.selected { watchTitle(of: selectedTab) } }
     }
     @Published private(set) var isFullScreen = false
-    /// Độ lệch cuộn của thanh tab (Task 7).
+    /// Độ lệch cuộn của thanh tab.
     @Published var scrollOffset: CGFloat = 0
     /// Tab đang kéo trong thanh tab của cửa sổ này (`TabDragController` đặt; `nil` khi không kéo).
     @Published var dragVisual: TabDragVisual?
@@ -108,8 +108,23 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
         return tab
     }
 
+    /// Sheet / alert / panel đang gắn vào cửa sổ → lệnh tab (⌘W, ⌘T, ⌃Tab, ⌃1…9, menu ngữ cảnh) bíp và không làm gì,
+    /// để không đổi tab nằm dưới hộp thoại (`performClose` cũng bị bỏ qua khi còn sheet). `true` = bị chặn.
+    func refuseWhileSheet() -> Bool {
+        guard window.attachedSheet != nil else { return false }
+        NSSound.beep()
+        return true
+    }
+
     func newLibraryTab() {
+        guard !refuseWhileSheet() else { return }
         insertTabAfterSelected(TabModel())
+    }
+
+    /// ⌘W / menu ngữ cảnh "Đóng tab": như `closeTab` nhưng bị chặn khi còn sheet.
+    func closeTabFromCommand(_ tabID: UUID) {
+        guard !refuseWhileSheet() else { return }
+        closeTab(tabID)
     }
 
     /// Đóng tab: tab đang mở sổ phải lưu được (lỗi → `closeFailure` "Đóng không lưu", chọn tab đó để thấy thông báo),
@@ -135,26 +150,26 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
 
     /// Đóng mọi tab khác, dừng ở tab đầu tiên không đóng được.
     func closeOtherTabs(_ tabID: UUID) {
-        guard tabs[tabID] != nil else { return }
+        guard tabs[tabID] != nil, !refuseWhileSheet() else { return }
         select(tabID)
         for id in strip.ids(otherThan: tabID) where !closeTab(id) { return }
     }
 
     func closeTabsRight(of tabID: UUID) {
-        guard tabs[tabID] != nil else { return }
+        guard tabs[tabID] != nil, !refuseWhileSheet() else { return }
         select(tabID)
         for id in strip.ids(rightOf: tabID) where !closeTab(id) { return }
     }
 
     /// ±1, quay vòng.
     func selectNeighbor(_ offset: Int) {
-        guard let current = strip.selected, let next = strip.neighbor(of: current, offset: offset) else { return }
+        guard !refuseWhileSheet(), let current = strip.selected, let next = strip.neighbor(of: current, offset: offset) else { return }
         select(next)
     }
 
     /// 1…9 (9 = tab cuối).
     func selectShortcut(_ n: Int) {
-        guard let id = strip.id(forShortcut: n) else { return }
+        guard !refuseWhileSheet(), let id = strip.id(forShortcut: n) else { return }
         select(id)
     }
 
