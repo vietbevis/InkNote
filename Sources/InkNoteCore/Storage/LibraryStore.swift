@@ -134,16 +134,22 @@ public final class LibraryStore: ObservableObject {
         reload()
     }
 
-    /// Nhân bản sổ (chép thư mục + ghi lại JSON chạy nền).
-    public func duplicate(_ id: UUID) async {
+    /// Nhân bản sổ (chép thư mục + ghi lại JSON chạy nền). Khi có `editor` (cùng id), `flushAll()` nó trước;
+    /// lưu lỗi thì trả `false` và không chép gì.
+    @discardableResult
+    public func duplicate(_ id: UUID, flushing editor: NotebookEditor? = nil) async -> Bool {
+        if let editor, editor.id == id, !editor.flushAll() { return false }
         let newID = UUID()
         let src = folder(for: id), dst = folder(for: newID)
         do {
             try await Task.detached(priority: .userInitiated) { try NotebookIO.duplicate(from: src, to: dst, newID: newID) }.value
         } catch {
             NSLog("InkNote: duplicate failed: \(error)")
+            reload()
+            return false
         }
         reload()
+        return true
     }
 
     /// Chuyển vào Thùng rác (có thể khôi phục).

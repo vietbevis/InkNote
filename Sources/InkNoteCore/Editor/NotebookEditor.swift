@@ -81,6 +81,8 @@ public final class NotebookEditor: ObservableObject {
     public let folder: URL
     public let assets: AssetStore
     public let commands = PassthroughSubject<CanvasCommand, Never>()
+    /// Phát sau mỗi lần ghi thành công của thế hệ hiện tại.
+    public let didSave = PassthroughSubject<Void, Never>()
     /// Tăng mỗi khi danh sách trang thay đổi (thêm/xoá/sắp xếp) — canvas dựa vào đây để dàn lại.
     public private(set) var structureVersion = 0
     /// Có thay đổi chưa lưu xuống đĩa.
@@ -1003,6 +1005,14 @@ public final class NotebookEditor: ObservableObject {
         return ok
     }
 
+    /// `flushAll()`; chỉ khi thành công mới `close()`. Ghi lỗi thì editor vẫn mở (`isClosed == false`).
+    @discardableResult
+    public func closeIfSaved() -> Bool {
+        guard flushAll() else { return false }
+        close()
+        return true
+    }
+
     /// Đánh dấu có thay đổi và lên lịch lưu sau 1,2 giây (gộp nhiều thay đổi).
     public func scheduleSave() {
         guard !isClosed else { return }
@@ -1059,6 +1069,7 @@ public final class NotebookEditor: ObservableObject {
         if generation == dirtyGeneration {
             isDirty = false
             saveStatus.set(.saved)
+            didSave.send()
         }
         // Thế hệ cũ hơn: markDirty đã đặt .unsaved (hoặc lần ghi mới hơn đang .saving) → giữ nguyên.
     }
