@@ -25,6 +25,10 @@ Hỗ trợ bảng vẽ không màn hình như XP-Pen Deco 640 (lực nhấn qua 
 | `⌘=` `⌘-` `⌘0` `⌘1` | Phóng to · thu nhỏ · vừa chiều rộng (bảng: vừa nội dung) · 100% |
 | `⇧⌘N` · `⇧⌘I` · `⇧⌘O` · `⌘E` | Trang mới · chèn ảnh · nhập PDF/Word · xuất PDF |
 | `⌥⌘N` · `⌘N` · `⇧⌘L` | Bảng trắng mới · sổ mới · về thư viện |
+| `⌘T` · `⌃⌘N` | Tab mới · cửa sổ mới |
+| `⌘W` · `⇧⌘W` | Đóng tab · đóng cửa sổ |
+| `⌃Tab` / `⌃⇧Tab` · `⇧⌘]` / `⇧⌘[` | Tab kế / tab trước |
+| `⌃1`–`⌃8` · `⌃9` | Tab thứ 1–8 · tab cuối |
 
 Nút `?` trên thanh trên mở bảng phím tắt đầy đủ.
 
@@ -72,6 +76,7 @@ INKNOTE_LIBRARY_ROOT=/tmp/samplelib .build/debug/InkNote
 | `INKNOTE_LIBRARY_ROOT` | Dùng thư mục này làm thư viện thay cho Application Support (có hiệu lực cả ở bản release). Thư mục không dùng được thì cảnh báo và lùi về mặc định. |
 | `INKNOTE_SNAPSHOT_DIR` | Chỉ bản debug: app tự chụp cửa sổ (thư viện, sổ, các công cụ, bảng trắng) vào thư mục này rồi thoát. Bắt buộc kèm `INKNOTE_LIBRARY_ROOT`; từ chối chạy trên thư viện thật. |
 | `INKNOTE_SNAPSHOT_APPEARANCE` | `light` hoặc `dark`: ép giao diện khi chụp. |
+| `INKNOTE_SNAPSHOT_ONLY` | Chỉ bản debug: chỉ chụp một cảnh (`tabs`, `windows`, `lifecycle`, `drag`). |
 
 ## Định dạng lưu trữ
 

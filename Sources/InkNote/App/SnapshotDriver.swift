@@ -8,6 +8,7 @@ import SwiftUI
 /// chạy lần lượt các cảnh rồi thoát. `INKNOTE_SNAPSHOT_ONLY=<cảnh>` chỉ chạy một cảnh:
 /// - `main`: thư viện → sheet sổ mới → sổ tay đầu tiên (các công cụ, hộp chữ) → bảng trắng đầu tiên → thư viện;
 /// - `tabs`: thanh tab (thư viện + sổ tay + bảng trắng, tab thư viện, tràn, toàn màn hình);
+/// - `switch`: đo chuyển từ tab thư viện về tab sổ PDF 300 trang (log `SWITCH ms=… page=…`);
 /// - `windows`: chuyển tab sang cửa sổ mới, mở lại sổ đang ở cửa sổ thu nhỏ (chỉ log `TABS …`);
 /// - `drag`: kéo tab đổi thứ tự bằng sự kiện chuột tổng hợp, thả và huỷ bằng Esc; kéo tab ra cửa sổ mới, gộp vào
 ///   cửa sổ khác, Esc khi đã kéo ra (log `DRAG …`, ảnh giữa lúc kéo, cửa sổ chạy theo, chỗ trống);
@@ -61,7 +62,14 @@ enum SnapshotDriver {
                 NSLog("snapshot: không có tab"); NSApp.terminate(nil); return
             }
             if shouldRun("main") { await mainScene(tab: tab, manager: manager, dir: dir) }
-            if shouldRun("tabs") { await tabsScene(manager: manager, dir: dir) }
+            if shouldRun("tabs") {
+                await tabsScene(manager: manager, dir: dir)
+                // Lượt mặc định chạy thêm `tabs` ở 1024×768 (ảnh `*-1024.png`).
+                if (ProcessInfo.processInfo.environment[onlyVariable] ?? "").isEmpty {
+                    await tabsScene(manager: manager, dir: dir, size: NSSize(width: 1024, height: 768), suffix: "-1024")
+                }
+            }
+            if shouldRun("switch") { await switchScene(manager: manager) }
             if shouldRun("windows") { await windowsScene(manager: manager, dir: dir) }
             if shouldRun("drag") { await dragScene(manager: manager, dir: dir) }
             // `lifecycle` đóng mọi editor (`.terminateNow`): không nằm trong lượt chạy mặc định.
@@ -141,10 +149,11 @@ enum SnapshotDriver {
     /// Thanh tab: tab 1 thư viện, tab 2 sổ tay đầu tiên, tab 3 bảng trắng đầu tiên → `tabs.png` (chọn sổ tay) →
     /// `tabs-library.png` (chọn thư viện, sổ tay có •) → thêm 10 tab thư viện → `tabs-overflow.png` →
     /// `tabs-fullscreen.png`.
-    private static func tabsScene(manager: WindowManager, dir: URL) async {
+    private static func tabsScene(manager: WindowManager, dir: URL, size: NSSize = NSSize(width: 1280, height: 800),
+                                  suffix: String = "") async {
         guard let c = manager.windows.first, let libraryTab = c.selectedTab else { emit("TABS no window"); return }
         let library = manager.library
-        Self.window?.setContentSize(NSSize(width: 1280, height: 800))
+        Self.window?.setContentSize(size)
         try? await Task.sleep(for: .seconds(0.5))
 
         func openInNewTab(_ kind: NotebookKind) async -> TabModel? {
@@ -161,7 +170,7 @@ enum SnapshotDriver {
         if let notebookTab { c.select(notebookTab.id) }
         try? await Task.sleep(for: .seconds(3))
         emit("TABS selected=\(c.selectedTab?.title ?? "none") count=\(c.strip.count)")
-        capture("tabs.png", dir: dir)
+        capture("tabs\(suffix).png", dir: dir)
 
         c.select(libraryTab.id)
         // Nét vẽ thêm ngay trước khi chụp: tự lưu sau 1,2 s sẽ xoá chấm •. Hoàn tác sau đó để sổ mẫu giữ nguyên.
@@ -172,7 +181,7 @@ enum SnapshotDriver {
         }
         try? await Task.sleep(for: .seconds(0.6))
         emit("TABS dot-state=\(editor.map { "\($0.saveStatus.state)" } ?? "none")")
-        capture("tabs-library.png", dir: dir)
+        capture("tabs-library\(suffix).png", dir: dir)
         editor?.undo()
 
         for _ in 0..<10 { c.insertTabAfterSelected(TabModel()) }
@@ -184,12 +193,12 @@ enum SnapshotDriver {
                                slots: c.strip.count)
         emit("TABS overflow=\(g.overflows) count=\(c.strip.count)")
         emit("TABS scrollOffset=\(Int(c.scrollOffset))")
-        capture("tabs-overflow.png", dir: dir)
+        capture("tabs-overflow\(suffix).png", dir: dir)
 
         Self.window?.toggleFullScreen(nil)
         try? await Task.sleep(for: .seconds(2))
         emit("TABS fullscreen=\(c.isFullScreen)")
-        capture("tabs-fullscreen.png", dir: dir)
+        capture("tabs-fullscreen\(suffix).png", dir: dir)
         Self.window?.toggleFullScreen(nil)
         try? await Task.sleep(for: .seconds(2))
 
@@ -208,6 +217,58 @@ enum SnapshotDriver {
             try? await Task.sleep(for: .seconds(0.5))
             emit("TABS after-close count=\(c.strip.count) selected=\(c.selectedTab?.title ?? "none")")
         }
+    }
+
+    /// Mở sổ PDF 300 trang ở một tab, `goToPage(5)`, chuyển sang tab thư viện rồi chọn lại: đo từ `select` tới lần
+    /// `displayIfNeeded()` đầu tiên sau khi canvas dựng lại đã khôi phục vị trí cuộn. Trang lấy từ gốc clip view
+    /// của canvas mới dựng (không phải `editor.currentPageIndex`, vốn đã được `goToPage(5)` đặt).
+    private static func switchScene(manager: WindowManager) async {
+        guard let c = manager.windows.first, let libraryTab = c.selectedTab,
+              let meta = manager.library.notebooks.first(where: { $0.kind == .notebook && $0.title.contains("300") })
+        else { emit("SWITCH no pdf notebook"); return }
+        let tab = TabModel()
+        c.insertTabAfterSelected(tab)
+        manager.open(meta.id, in: tab)
+        for _ in 0..<100 where tab.editor == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        guard let editor = tab.editor else { emit("SWITCH open failed"); return }
+        c.select(tab.id)
+        try? await Task.sleep(for: .seconds(2))
+        editor.goToPage(5)
+        try? await Task.sleep(for: .seconds(2))
+
+        func canvasPage() -> Int? {
+            let layout = PageLayout(sizes: editor.notebook.pages.map(\.size))
+            var found: NSScrollView?
+            func walk(_ v: NSView) {
+                if found == nil, let sv = v as? NSScrollView, let doc = sv.documentView as? PagesContainerView,
+                   abs(doc.frame.height - layout.documentSize.height) < 1 { found = sv; return }
+                v.subviews.forEach(walk)
+            }
+            if let root = Self.window?.contentView { walk(root) }
+            guard let sv = found else { return nil }
+            return NotebookViewPosition(layout: layout, visibleOrigin: sv.contentView.bounds.origin,
+                                        magnification: sv.magnification).pageIndex
+        }
+
+        // `goToPage(5)` đặt gốc clip ngay trên đầu trang 5 (trong khe giữa hai trang) nên có thể ra 4: so với giá trị này.
+        let before = canvasPage()
+        c.select(libraryTab.id)
+        try? await Task.sleep(for: .seconds(1))
+        let clock = ContinuousClock()
+        let start = clock.now
+        c.select(tab.id)
+        var page = canvasPage()
+        var elapsed = clock.now - start
+        while page == nil || page != before, clock.now - start < .seconds(3) {
+            try? await Task.sleep(for: .milliseconds(1))
+            page = canvasPage()
+        }
+        Self.window?.displayIfNeeded()
+        elapsed = clock.now - start
+        let ms = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+        emit("SWITCH ms=\(ms) page=\(page.map(String.init) ?? "none") before=\(before.map(String.init) ?? "none") restored=\(page == before && before != nil)")
+        c.closeTab(tab.id)
+        try? await Task.sleep(for: .seconds(0.5))
     }
 
     /// Sổ tay ở tab 2 (có một nét chưa lưu) → chuyển sang cửa sổ mới → thu nhỏ cửa sổ đó → mở lại cùng sổ ở cửa sổ mới

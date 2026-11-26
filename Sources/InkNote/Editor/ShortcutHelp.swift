@@ -38,6 +38,15 @@ struct ShortcutHelp: View {
             ("Chữ (khi đang soạn)", [("⌘ B", "Đậm"), ("⌘ I", "Nghiêng"), ("⌘ U", "Gạch chân")]),
             ("Xem", nav),
             (board ? "Bảng" : "Sổ tay", doc),
+            ("Tab và cửa sổ", [
+                ("⌘ T", "Tab mới"),
+                ("⌃ ⌘ N", "Cửa sổ mới"),
+                ("⌘ W", "Đóng tab"),
+                ("⇧ ⌘ W", "Đóng cửa sổ"),
+                ("⌃ Tab  /  ⌃ ⇧ Tab", "Tab kế / tab trước"),
+                ("⇧ ⌘ ]  /  ⇧ ⌘ [", "Tab kế / tab trước"),
+                ("⌃ 1 … ⌃ 8,  ⌃ 9", "Tab thứ 1…8, tab cuối"),
+            ]),
         ]
     }
 
@@ -46,7 +55,7 @@ struct ShortcutHelp: View {
             Text("Phím tắt").font(Theme.Fonts.title).foregroundStyle(Theme.textPrimary)
             HStack(alignment: .top, spacing: 28) {
                 VStack(alignment: .leading, spacing: 14) { group(groups[0]); group(groups[1]); group(groups[2]) }
-                VStack(alignment: .leading, spacing: 14) { group(groups[3]); group(groups[4]) }
+                VStack(alignment: .leading, spacing: 14) { group(groups[3]); group(groups[4]); group(groups[5]) }
             }
         }
         .padding(20)
