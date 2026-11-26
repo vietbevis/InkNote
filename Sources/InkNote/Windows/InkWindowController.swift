@@ -42,6 +42,8 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     @Published var gapIndex: Int?
     /// Cửa sổ đang chạy theo con trỏ khi kéo tab: hiện ảnh chụp nội dung thay cho nội dung thật (`nil` = nội dung thật,
     /// view của tab đang chọn hiện lại, không dựng lại).
+    /// `didSet` chỉ ẩn/hiện view có sẵn: view của tab đang chọn đã được gắn vào `tabLayer` từ `init` (hoặc lúc tab được
+    /// chọn), nên khi ảnh chụp bị bỏ nó chỉ việc hiện lại.
     @Published var floatingSnapshot: NSImage? {
         didSet { selectedTab?.view?.hostingView.isHidden = floatingSnapshot != nil }
     }

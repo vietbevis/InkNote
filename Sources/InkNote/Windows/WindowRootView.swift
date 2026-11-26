@@ -44,7 +44,30 @@ final class WindowChromeHostingView<Content: View>: NSHostingView<Content> {
         let inTabBar = isFlipped ? p.y < band : p.y > bounds.height - band
         return inTabBar ? super.hitTest(point) : nil
     }
+
+    #if DEBUG
+    /// Cursor rect SwiftUI thêm vào view này (toạ độ của view), để cảnh `keep` kiểm tra không có rect nào phủ xuống tab.
+    private(set) var debugCursorRects: [NSRect] = []
+    override func resetCursorRects() {
+        debugCursorRects = []
+        super.resetCursorRects()
+    }
+    override func addCursorRect(_ rect: NSRect, cursor object: NSCursor) {
+        debugCursorRects.append(rect)
+        super.addCursorRect(rect, cursor: object)
+    }
+    #endif
 }
+
+#if DEBUG
+/// Để cảnh `keep` đọc cursor rect của `WindowChromeHostingView` (lớp generic, không ép kiểu trực tiếp được).
+@MainActor
+protocol CursorRectRecording: NSView {
+    var debugCursorRects: [NSRect] { get }
+}
+
+extension WindowChromeHostingView: CursorRectRecording {}
+#endif
 
 /// Nội dung cửa sổ đang chạy theo con trỏ khi kéo tab: ảnh chụp nội dung (bên dưới thanh tab) thay cho view thật, để
 /// kéo mượt với sổ nặng. Dải 36 pt sau thanh tab giả nền của nội dung kéo dài lên: thư viện → thanh bên mờ 220 pt +

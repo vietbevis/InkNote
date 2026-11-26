@@ -594,15 +594,24 @@ enum SnapshotDriver {
         await keepSwitch(k)
         await keepSwitchBoard(k)
         k.w2 = await keepFront(k, manager: manager)
+        await keepPointer(k)
         // (Bước mới chèn ở đây.)
         await keepCloseHidden(k, manager: manager)
     }
 
+    /// Trạng thái riêng của cảnh, dù các cảnh trước để lại gì: sổ đích đang mở ở tab nào đó thì đóng tab đó trước; L là
+    /// một tab thư viện mới ở cửa sổ đầu tiên.
     private static func keepSetup(manager: WindowManager) async -> KeepTabs? {
-        guard let c1 = manager.windows.first, let library = c1.selectedTab else { emit("PROBE keep no window"); return nil }
         let notebooks = manager.library.notebooks
         guard let pdfMeta = notebooks.first(where: { $0.kind == .notebook && $0.title.contains("300") }),
               let boardMeta = notebooks.first(where: { $0.kind == .whiteboard }) else { emit("PROBE keep no samples"); return nil }
+        for meta in [pdfMeta, boardMeta] where !closeOwnerTab(of: meta.id, manager: manager) {
+            emit("PROBE keep setup failed: \(meta.title) still open in another tab")
+            return nil
+        }
+        let c1 = manager.windows.first ?? manager.newWindow()
+        let library = TabModel()
+        c1.insertTabAfterSelected(library)
         func openInNewTab(_ id: UUID) async -> (TabModel, NotebookEditor)? {
             let tab = TabModel()
             c1.insertTabAfterSelected(tab)
@@ -610,8 +619,8 @@ enum SnapshotDriver {
             for _ in 0..<100 where tab.editor == nil { try? await Task.sleep(for: .milliseconds(100)) }
             return tab.editor.map { (tab, $0) }
         }
-        guard let (pdf, editorA) = await openInNewTab(pdfMeta.id), let (board, _) = await openInNewTab(boardMeta.id)
-        else { emit("PROBE keep open failed"); return nil }
+        guard let (pdf, editorA) = await openInNewTab(pdfMeta.id) else { emit("PROBE keep open failed: \(pdfMeta.title)"); return nil }
+        guard let (board, _) = await openInNewTab(boardMeta.id) else { emit("PROBE keep open failed: \(boardMeta.title)"); return nil }
         try? await Task.sleep(for: .seconds(1))
         return KeepTabs(c1: c1, library: library, pdf: pdf, editorA: editorA, board: board)
     }
@@ -658,11 +667,61 @@ enum SnapshotDriver {
         return w2
     }
 
+    /// Sổ `id` đang mở ở một tab (cảnh trước để lại) → đóng tab đó (lưu như ⌘W). `false` nếu sổ vẫn còn mở.
+    private static func closeOwnerTab(of id: UUID, manager: WindowManager) -> Bool {
+        guard let owner = manager.registry.owner(of: id) else { return true }
+        manager.controller(containing: owner)?.closeTab(owner)
+        return manager.registry.owner(of: id) == nil
+    }
+
+    /// Chuột trên canvas của A (giữa cửa sổ 1): hit-test xuyên qua gốc SwiftUI (thanh tab) xuống canvas; gốc SwiftUI
+    /// không có tracking area đổi con trỏ, cursor rect hay view nhận kéo-thả nào phủ điểm đó; canvas nhận kéo-thả.
+    private static func keepPointer(_ k: KeepTabs) async {
+        k.c1.select(k.pdf.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        guard let content = k.c1.window.contentView, let root = content.subviews.last as? CursorRectRecording
+        else { emit("PROBE keep-pointer no chrome host"); return }
+        k.c1.window.resetCursorRects()
+        let wp = content.convert(NSPoint(x: content.bounds.midX, y: content.bounds.midY), to: nil)
+        let hit = content.hitTest(content.superview?.convert(wp, from: nil) ?? wp)
+        let cursor = hit.map { "\($0.canvasHit(atWindowPoint: wp))" } ?? "nil"
+        var cursorAreas = 0, dropViews = 0
+        func walk(_ v: NSView) {
+            let p = v.convert(wp, from: nil)
+            cursorAreas += v.trackingAreas.filter {
+                $0.options.contains(.cursorUpdate) && ($0.options.contains(.inVisibleRect) ? v.visibleRect : $0.rect).contains(p)
+            }.count
+            if !v.registeredDraggedTypes.isEmpty { dropViews += 1 }
+            v.subviews.forEach(walk)
+        }
+        walk(root)
+        // Tracking area (mouseMoved, cả cửa sổ) của gốc SwiftUI vẫn nhận di chuột trên canvas: gửi thẳng một lần di chuột
+        // tới nó (và tới view của tab, như gốc cũ) rồi xem con trỏ canvas vừa đặt có còn nguyên không.
+        func keepsCursor(_ v: NSView) -> Bool {
+            guard let ev = NSEvent.mouseEvent(with: .mouseMoved, location: wp, modifierFlags: [],
+                                              timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: k.c1.window.windowNumber, context: nil, eventNumber: 0,
+                                              clickCount: 0, pressure: 0) else { return false }
+            NSCursor.crosshair.set()
+            v.mouseMoved(with: ev)
+            return NSCursor.current == NSCursor.crosshair
+        }
+        let rootKeeps = keepsCursor(root)
+        let tabKeeps = k.pdf.view.map { keepsCursor($0.hostingView) } ?? false
+        let rootPoint = root.convert(wp, from: nil)
+        let cursorRects = root.debugCursorRects.filter { $0.contains(rootPoint) }.count
+        emit("PROBE keep-pointer hit=\(hit is PageCanvasView ? "canvas" : hit.map { "\(type(of: $0))" } ?? "nil") cursor=\(cursor) "
+             + "rootCursorAreas=\(cursorAreas) rootCursorRects=\(cursorRects) rootDropViews=\(dropViews) "
+             + "canvasDrop=\(!(hit?.registeredDraggedTypes.isEmpty ?? true)) rootKeepsCursor=\(rootKeeps) tabKeepsCursor=\(tabKeeps)")
+    }
+
     /// Bước cuối: sổ kẻ dòng ở tab C, chọn C một lần, chọn A, đóng C (đang ở nền) → host của C gỡ khỏi cây view và
     /// được giải phóng, editor đóng, bảng sổ đang mở nhả sổ, tab đang chọn giữ nguyên.
     private static func keepCloseHidden(_ k: KeepTabs, manager: WindowManager) async {
         guard let meta = manager.library.notebooks.first(where: { $0.kind == .notebook && $0.title.contains("Ghi chép") })
         else { emit("PROBE keep-close-hidden no lined notebook"); return }
+        guard closeOwnerTab(of: meta.id, manager: manager)
+        else { emit("PROBE keep-close-hidden setup failed: \(meta.title) still open in another tab"); return }
         let tab = TabModel()
         k.c1.insertTabAfterSelected(tab)
         manager.open(meta.id, in: tab)
