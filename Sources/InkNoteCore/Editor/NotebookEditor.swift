@@ -1013,6 +1013,14 @@ public final class NotebookEditor: ObservableObject {
         return true
     }
 
+    /// Chạy `body` trên hàng đợi I/O của sổ này, sau mọi lần ghi đang chạy (dùng để chép thư mục không dính ghi dở).
+    func runOnIOQueue<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
+        let q = ioQueue
+        return try await withCheckedThrowingContinuation { cont in
+            q.async { cont.resume(with: Result { try body() }) }
+        }
+    }
+
     /// Đánh dấu có thay đổi và lên lịch lưu sau 1,2 giây (gộp nhiều thay đổi).
     public func scheduleSave() {
         guard !isClosed else { return }
@@ -1067,9 +1075,11 @@ public final class NotebookEditor: ObservableObject {
 
     private func didSave(_ generation: Int) {
         if generation == dirtyGeneration {
+            // Một lần ghi hoàn tất chỉ phát một lần: lần hoàn tất async muộn sau flush đồng bộ hoặc sau close thì bỏ qua.
+            let wasDirty = isDirty
             isDirty = false
             saveStatus.set(.saved)
-            didSave.send()
+            if wasDirty && !isClosed { didSave.send() }
         }
         // Thế hệ cũ hơn: markDirty đã đặt .unsaved (hoặc lần ghi mới hơn đang .saving) → giữ nguyên.
     }

@@ -131,4 +131,44 @@ final class OpenNotebookRegistryTests: XCTestCase {
         XCTAssertFalse(ok)
         XCTAssertEqual(lib.notebooks.count, before)
     }
+
+    func testSecondOpenFromSameTabDuringLoadDoesNotLoadAgain() async {
+        let r = OpenNotebookRegistry(), n = UUID(), a = UUID()
+        let gate = Gate()
+        let first = Task { @MainActor in await r.open(n, in: a) { await gate.wait(); return 1 } }
+        await waitForGate(gate)
+        var loads = 0
+        let second = await r.open(n, in: a) { loads += 1; return 2 }
+        guard case .alreadyOpen(let owner) = second else { return XCTFail("expected alreadyOpen") }
+        XCTAssertEqual(owner, a)
+        XCTAssertEqual(loads, 0)
+        gate.open()
+        guard case .opened = await first.value else { return XCTFail("expected opened") }
+    }
+
+    func testFailedReopenFromOwnerKeepsExistingClaim() async {
+        let r = OpenNotebookRegistry(), n = UUID(), a = UUID()
+        XCTAssertEqual(r.claim(n, for: a), .claimed)   // sổ đã mở trong tab a
+        var loads = 0
+        let out = await r.open(n, in: a) { () async throws -> Int in loads += 1; throw LoadError() }
+        guard case .alreadyOpen = out else { return XCTFail("expected alreadyOpen") }
+        XCTAssertEqual(loads, 0)
+        XCTAssertEqual(r.owner(of: n), a)
+    }
+
+    func testDidSaveFiresOnceWhenAsyncSaveCompletesAfterFlushAndNotAfterClose() async throws {
+        let ed = try makeEditor()
+        var count = 0
+        let sub = ed.didSave.sink { count += 1 }
+        ed.addStroke(Fixtures.line(from: 0, to: 100, y: 50), to: ed.notebook.pages[0].id)
+        ed.saveNow()                    // ghi async đang chạy
+        XCTAssertTrue(ed.flushAll())    // ghi đồng bộ hoàn tất trước
+        let afterFlush = count
+        try await Task.sleep(nanoseconds: 300_000_000)   // để completion async chạy
+        XCTAssertEqual(afterFlush, 1)
+        XCTAssertEqual(count, 1)
+        ed.close()
+        XCTAssertEqual(count, 1)
+        sub.cancel()
+    }
 }

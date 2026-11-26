@@ -37,11 +37,13 @@ public final class OpenNotebookRegistry: ObservableObject {
 
     public enum OpenOutcome<Value> { case opened(Value), alreadyOpen(tab: UUID), failed(Error), abandoned(Value) }
 
-    /// Claim đồng bộ trước khi `await load`. Lỗi nạp thì nhả claim. Nếu claim bị nhả trong lúc nạp thì trả `.abandoned`
+    /// Claim đồng bộ trước khi `await load`; nếu sổ đã có chủ (kể cả chính `tab`) thì trả `.alreadyOpen` mà không nạp. Lỗi nạp thì nhả claim. Nếu claim bị nhả trong lúc nạp thì trả `.abandoned`
     /// và người gọi phải đóng thứ đã nạp.
     public func open<Value>(_ notebook: UUID, in tab: UUID,
                             load: () async throws -> Value) async -> OpenOutcome<Value> {
-        if case .alreadyOpen(let other) = claim(notebook, for: tab) { return .alreadyOpen(tab: other) }
+        // Chủ đang giữ sổ (đang nạp hoặc đã mở), kể cả chính tab này: không nạp lần hai và không đụng tới claim cũ.
+        if let owner = owners[notebook] { return .alreadyOpen(tab: owner) }
+        _ = claim(notebook, for: tab)
         let token = tokens[notebook]
         do {
             let value = try await load()

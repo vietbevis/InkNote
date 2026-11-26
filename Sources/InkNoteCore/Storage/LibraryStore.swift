@@ -138,11 +138,19 @@ public final class LibraryStore: ObservableObject {
     /// lưu lỗi thì trả `false` và không chép gì.
     @discardableResult
     public func duplicate(_ id: UUID, flushing editor: NotebookEditor? = nil) async -> Bool {
-        if let editor, editor.id == id, !editor.flushAll() { return false }
+        if let editor {
+            guard editor.id == id, editor.flushAll() else { return false }
+        }
         let newID = UUID()
         let src = folder(for: id), dst = folder(for: newID)
         do {
-            try await Task.detached(priority: .userInitiated) { try NotebookIO.duplicate(from: src, to: dst, newID: newID) }.value
+            let copy: @Sendable () throws -> Void = { try NotebookIO.duplicate(from: src, to: dst, newID: newID) }
+            if let editor {
+                // Chép trên hàng đợi I/O của sổ: không chạy chen vào một lần ghi đang dở.
+                try await editor.runOnIOQueue(copy)
+            } else {
+                try await Task.detached(priority: .userInitiated) { try copy() }.value
+            }
         } catch {
             NSLog("InkNote: duplicate failed: \(error)")
             reload()
