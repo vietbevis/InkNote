@@ -1,0 +1,94 @@
+import AppKit
+import InkNoteCore
+import SwiftUI
+
+/// Cửa sổ chứa view (thay cho việc dò `NSApp.windows` / `NSApp.keyWindow`). Giữ yếu để không giữ cửa sổ sống.
+private struct HostWindowKey: EnvironmentKey {
+    struct Box { weak var window: NSWindow? }
+    static let defaultValue = Box()
+}
+
+extension EnvironmentValues {
+    var hostWindow: NSWindow? {
+        get { self[HostWindowKey.self].window }
+        set { self[HostWindowKey.self] = HostWindowKey.Box(window: newValue) }
+    }
+}
+
+/// Nội dung của một cửa sổ: chỉ tab đang chọn có view (thanh tab thêm ở Task 7).
+struct WindowRootView: View {
+    @ObservedObject var controller: InkWindowController
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            if let tab = controller.selectedTab {
+                TabContentView(tab: tab).id(tab.id)
+            }
+        }
+        .frame(minWidth: InkWindowController.minContentSize.width, minHeight: InkWindowController.minContentSize.height)
+    }
+}
+
+/// Nội dung một tab: thư viện / đang mở (thư viện + lớp phủ bận) / trình soạn. Giữ sheet và các thông báo của tab.
+struct TabContentView: View {
+    @ObservedObject var tab: TabModel
+    @EnvironmentObject private var manager: WindowManager
+    @Environment(\.hostWindow) private var hostWindow
+
+    var body: some View {
+        Group {
+            switch tab.content {
+            case .library:
+                LibraryView(tab: tab)
+            case .opening:
+                LibraryView(tab: tab)
+                    .overlay { BusyOverlay(message: "Đang mở sổ tay…") }
+            case .editor(let editor):
+                EditorView(editor: editor) { manager.backToLibrary(tab) }
+                    .id(editor.id)
+            }
+        }
+        .ignoresSafeArea(.container, edges: .top)   // tràn viền dưới thanh tiêu đề ẩn
+        .onChange(of: tab.editor?.id) {
+            if let hostWindow { TrafficLights.layoutSoon(in: hostWindow) }
+        }
+        .background(Theme.canvasBackground)
+        .sheet(isPresented: $tab.showNewNotebookSheet) {
+            NewNotebookSheet { title, style, size, color in
+                manager.createNotebook(title: title, style: style, size: size, color: color, from: tab)
+            }
+        }
+        .alert("Có lỗi", isPresented: Binding(get: { tab.errorMessage != nil },
+                                              set: { if !$0 { tab.errorMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(tab.errorMessage ?? "")
+        }
+        .background {
+            // Thông báo lưu lỗi khi đóng (gắn trên view riêng để không tranh với thông báo lỗi ở trên).
+            Color.clear
+                .alert("Có lỗi", isPresented: Binding(get: { tab.closeFailure != nil },
+                                                      set: { if !$0 { tab.closeFailure = nil } }),
+                       presenting: tab.closeFailure) { failure in
+                    Button("Đóng không lưu", role: .destructive) { discardAndRetry(failure.action) }
+                    Button("OK", role: .cancel) {}
+                } message: { failure in
+                    Text(failure.message)
+                }
+        }
+    }
+
+    /// Lặp lại thao tác đóng đã thất bại, lần này không lưu (`force`).
+    private func discardAndRetry(_ action: TabModel.PendingClose) {
+        switch action {
+        case .backToLibrary:
+            manager.backToLibrary(tab, force: true)
+        case .closeTab:
+            manager.controller(containing: tab.id)?.closeTab(tab.id, force: true)
+        case .closeWindow:
+            manager.controller(containing: tab.id)?.closeWindowDiscardingUnsaved(tab.id)
+        case .quit:
+            manager.controller(containing: tab.id)?.quitDiscardingUnsaved(tab.id)
+        }
+    }
+}

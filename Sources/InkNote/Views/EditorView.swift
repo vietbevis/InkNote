@@ -28,7 +28,6 @@ struct EditorView: View {
         .overlay {
             if let message = editor.busyMessage { BusyOverlay(message: message) }
         }
-        .background { WindowTitle(title: editor.notebook.title.isEmpty ? "Không tên" : editor.notebook.title) }
         .alert("Có lỗi", isPresented: Binding(get: { editor.errorMessage != nil },
                                               set: { if !$0 { editor.errorMessage = nil } })) {
             Button("OK", role: .cancel) {}

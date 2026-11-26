@@ -51,7 +51,9 @@ enum ScrollBench {
         Phase(name: "settle", direction: 0, speed: 0, duration: 1.5),
     ]
 
-    static func runIfRequested(state: AppState, library: LibraryStore) {
+    /// Chạy trên tab đang chọn của cửa sổ đầu tiên.
+    static func runIfRequested(manager: WindowManager) {
+        let library = manager.library
         guard let raw = ProcessInfo.processInfo.environment[variable], !raw.isEmpty, !started else { return }
         let root = ProcessInfo.processInfo.environment[LibraryStore.libraryRootVariable] ?? ""
         let usingRealLibrary = library.root.standardizedFileURL.path.contains("/Library/Application Support/InkNote")
@@ -64,7 +66,7 @@ enum ScrollBench {
         Task { @MainActor in
             var window: NSWindow?
             for _ in 0..<100 {
-                window = NSApp.windows.first { $0.isVisible && $0.contentView != nil && $0.frame.width > 400 }
+                window = manager.windows.first?.window
                 if window != nil { break }
                 try? await Task.sleep(for: .milliseconds(100))
             }
@@ -75,9 +77,12 @@ enum ScrollBench {
             guard let nb = library.notebooks.filter({ $0.kind == .notebook }).max(by: { $0.pageCount < $1.pageCount }) else {
                 NSLog("scroll bench: không có sổ"); NSApp.terminate(nil); return
             }
-            state.open(nb.id, library: library)
+            guard let tab = manager.windows.first?.selectedTab else {
+                NSLog("scroll bench: không có tab"); NSApp.terminate(nil); return
+            }
+            manager.open(nb.id, in: tab)
             try? await Task.sleep(for: .seconds(4))
-            guard let editor = state.editor, let sv = findScrollView(in: window.contentView),
+            guard let editor = tab.editor, let sv = findScrollView(in: window.contentView),
                   let container = sv.documentView as? PagesContainerView else {
                 NSLog("scroll bench: không tìm thấy canvas"); NSApp.terminate(nil); return
             }

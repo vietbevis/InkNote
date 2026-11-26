@@ -73,7 +73,9 @@ enum BoardPanBench {
         ]
     }()
 
-    static func runIfRequested(state: AppState, library: LibraryStore) {
+    /// Chạy trên tab đang chọn của cửa sổ đầu tiên.
+    static func runIfRequested(manager: WindowManager) {
+        let library = manager.library
         guard let raw = ProcessInfo.processInfo.environment[variable], !raw.isEmpty, !started else { return }
         let root = ProcessInfo.processInfo.environment[LibraryStore.libraryRootVariable] ?? ""
         let usingRealLibrary = library.root.standardizedFileURL.path.contains("/Library/Application Support/InkNote")
@@ -86,14 +88,15 @@ enum BoardPanBench {
         var size = NSSize(width: 1600, height: 1000)
         if let s = ProcessInfo.processInfo.environment["INKNOTE_BOARD_BENCH_SIZE"]?.split(separator: "x"),
            s.count == 2, let w = Double(s[0]), let h = Double(s[1]) { size = NSSize(width: w, height: h) }
-        Task { @MainActor in await run(state: state, library: library, out: out, size: size) }
+        Task { @MainActor in await run(manager: manager, out: out, size: size) }
     }
 
-    private static func run(state: AppState, library: LibraryStore, out: URL, size: NSSize) async {
+    private static func run(manager: WindowManager, out: URL, size: NSSize) async {
+        let library = manager.library
         do {
             var window: NSWindow?
             for _ in 0..<100 {
-                window = NSApp.windows.first { $0.isVisible && $0.contentView != nil && $0.frame.width > 400 }
+                window = manager.windows.first?.window
                 if window != nil { break }
                 try? await Task.sleep(for: .milliseconds(100))
             }
@@ -110,14 +113,17 @@ enum BoardPanBench {
                 NSLog("board bench: không có bảng"); NSApp.terminate(nil); return
             }
             try? await Task.sleep(for: .seconds(1))
-            state.open(nb.id, library: library)
+            guard let tab = manager.windows.first?.selectedTab else {
+                NSLog("board bench: không có tab"); NSApp.terminate(nil); return
+            }
+            manager.open(nb.id, in: tab)
             var wb: WhiteboardView?
             for _ in 0..<100 {
                 try? await Task.sleep(for: .milliseconds(100))
                 wb = find(in: window.contentView)
                 if wb != nil { break }
             }
-            guard let wb, let editor = state.editor else { NSLog("board bench: không thấy bảng trắng"); NSApp.terminate(nil); return }
+            guard let wb, let editor = tab.editor else { NSLog("board bench: không thấy bảng trắng"); NSApp.terminate(nil); return }
             // Camera cố định (lần chạy trước có thể đã lưu camera khác): zoom 1, gốc thế giới ở giữa khung nhìn.
             wb.debugCenter(.zero, zoom: 1)
             try? await Task.sleep(for: .seconds(4))   // tile ban đầu render xong

@@ -1,0 +1,261 @@
+import AppKit
+import Combine
+import InkNoteCore
+import SwiftUI
+
+/// Bộ quản lý cửa sổ: danh sách cửa sổ, cửa sổ đang ở trước và tab đang chọn của nó (menu lệnh nhắm vào đó),
+/// thư viện + bảng sổ đang mở dùng chung, trạng thái bận của thư viện.
+@MainActor
+final class WindowManager: ObservableObject {
+    /// `static let` khởi tạo lười: `LibraryStore()` chỉ được tạo ở lần truy cập đầu, không trong `App.init`.
+    static let shared = WindowManager()
+
+    struct LibraryBusy: Equatable {
+        let message: String
+        let tab: UUID
+    }
+
+    let library: LibraryStore
+    let registry = OpenNotebookRegistry()
+    @Published private(set) var windows: [InkWindowController] = []
+    @Published private(set) var front: InkWindowController? {
+        didSet { if front !== oldValue { watchFront() } }
+    }
+    /// Tác vụ thư viện đang chạy (tạo, nhập, đổi tên, nhân bản…) và tab đã khởi động nó (chỉ tab đó hiện lớp phủ).
+    @Published var libraryBusy: LibraryBusy?
+
+    private var frontWatch: Set<AnyCancellable> = []
+    private var tabWatch: AnyCancellable?
+
+    private init() {
+        library = LibraryStore()
+    }
+
+    var activeTab: TabModel? { front?.selectedTab }
+    var activeEditor: NotebookEditor? { activeTab?.editor }
+
+    // MARK: - Cửa sổ
+
+    /// `activate == false`: chỉ `orderFront`, không thành cửa sổ chính, `front` giữ nguyên.
+    @discardableResult
+    func newWindow(tabs: [TabModel] = [], frame: NSRect? = nil,
+                   cascadeFrom: InkWindowController? = nil, activate: Bool = true) -> InkWindowController {
+        let source = frame == nil ? (cascadeFrom ?? front) : nil
+        let c = InkWindowController(manager: self, tabs: tabs, frame: frame ?? source?.window.frame ?? Self.defaultFrame())
+        if source != nil {
+            // Đang đặt trùng khung cửa sổ nguồn. `.zero`: không dời cửa sổ, chỉ trả về góc trên-trái kế tiếp theo kiểu so le của hệ thống.
+            c.window.setFrameTopLeftPoint(c.window.cascadeTopLeft(from: .zero))
+        }
+        windows.append(c)
+        if activate {
+            c.window.makeKeyAndOrderFront(nil)
+            front = c
+        } else {
+            c.window.orderFront(nil)
+        }
+        return c
+    }
+
+    private static func defaultFrame() -> NSRect {
+        let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let content = NSRect(x: 0, y: 0,
+                             width: min(1280, max(InkWindowController.minContentSize.width, visible.width - 80)),
+                             height: min(800, max(InkWindowController.minContentSize.height, visible.height - 80)))
+        var frame = NSWindow.frameRect(forContentRect: content,
+                                       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
+        frame.origin = NSPoint(x: visible.midX - frame.width / 2, y: visible.midY - frame.height / 2)
+        return frame.integral
+    }
+
+    /// Cửa sổ đang ở trước; không có thì đưa cửa sổ đầu tiên lên, không có cửa sổ nào thì mở cửa sổ mới.
+    func ensureFront() -> InkWindowController {
+        if let front, windows.contains(where: { $0 === front }) { return front }
+        if let c = windows.first {
+            if c.window.isMiniaturized { c.window.deminiaturize(nil) }
+            c.window.makeKeyAndOrderFront(nil)
+            front = c
+            return c
+        }
+        return newWindow()
+    }
+
+    func controller(containing tabID: UUID) -> InkWindowController? {
+        windows.first { $0.tabs[tabID] != nil }
+    }
+
+    /// Chọn tab và đưa cửa sổ của nó lên trước (kể cả khi đang thu nhỏ).
+    func reveal(tabID: UUID) {
+        guard let c = controller(containing: tabID) else { return }
+        c.select(tabID)
+        if c.window.isMiniaturized { c.window.deminiaturize(nil) }
+        c.window.makeKeyAndOrderFront(nil)
+        front = c
+    }
+
+    func windowDidBecomeMain(_ c: InkWindowController) {
+        if windows.contains(where: { $0 === c }) { front = c }
+    }
+
+    func windowWillClose(_ c: InkWindowController) {
+        windows.removeAll { $0 === c }
+        if front === c {
+            front = NSApp.orderedWindows.lazy
+                .compactMap { ($0 as? InkWindow)?.controller }
+                .first { next in next !== c && self.windows.contains { $0 === next } }
+                ?? windows.first
+        }
+    }
+
+    /// Menu lệnh quan sát `front` và tab đang chọn của nó (nối lại khi một trong hai đổi).
+    private func watchFront() {
+        frontWatch = []
+        tabWatch = nil
+        guard let c = front else { return }
+        c.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &frontWatch)
+        // `$strip` phát trong willSet: dùng id được phát ra (tab đã có trong `c.tabs`).
+        c.$strip.map(\.selected).removeDuplicates()
+            .sink { [weak self, weak c] selected in
+                guard let self else { return }
+                self.tabWatch = selected.flatMap { c?.tabs[$0] }?.objectWillChange
+                    .sink { [weak self] _ in self?.objectWillChange.send() }
+            }
+            .store(in: &frontWatch)
+    }
+
+    // MARK: - Sổ trong tab
+
+    /// Mở sổ trong `tab` (tab thư viện). Sổ đã mở ở tab nào đó (kể cả tab này) → chọn tab đó.
+    func open(_ notebook: UUID, in tab: TabModel) {
+        if let owner = registry.owner(of: notebook) { reveal(tabID: owner); return }
+        if tab.editor != nil, !backToLibrary(tab) { return }
+        guard tab.isLibrary else { return }   // đang mở sổ khác: lớp phủ bận chặn thao tác, bỏ qua
+        let meta = library.notebooks.first { $0.id == notebook }
+        tab.setOpening(notebook, title: meta?.title ?? "", kind: meta?.kind == .whiteboard ? .whiteboard : .notebook)
+        let library = self.library
+        Task {
+            let outcome = await registry.open(notebook, in: tab.id) {
+                try await NotebookEditor.open(id: notebook, library: library)
+            }
+            let stillOpening: Bool = { if case .opening(notebook) = tab.content { return true } else { return false } }()
+            switch outcome {
+            case .opened(let editor):
+                if stillOpening {
+                    tab.setEditor(editor)
+                } else {
+                    registry.release(notebook, from: tab.id)
+                    editor.close()
+                }
+            case .alreadyOpen(let owner):
+                if stillOpening { tab.setLibrary() }
+                reveal(tabID: owner)
+            case .failed(let error):
+                if stillOpening { tab.setLibrary() }
+                tab.errorMessage = "Không mở được sổ tay: \(error.localizedDescription)"
+            case .abandoned(let editor):
+                editor.close()
+            }
+        }
+    }
+
+    /// Lưu và đóng sổ của tab, tab hiện lại thư viện. Lưu lỗi → `closeFailure` (có "Đóng không lưu"), trả `false`.
+    /// `force`: đóng kể cả khi lưu lỗi (người dùng đã chọn "Đóng không lưu").
+    @discardableResult
+    func backToLibrary(_ tab: TabModel, force: Bool = false) -> Bool {
+        guard let editor = tab.editor else { return tab.isLibrary }
+        if force {
+            editor.close()
+        } else if !editor.closeIfSaved() {
+            let title = editor.notebook.title.isEmpty ? TabModel.untitled : editor.notebook.title
+            tab.closeFailure = ("Không lưu được “\(title)”. Kiểm tra dung lượng đĩa hoặc quyền ghi, các thay đổi gần nhất có thể bị mất.",
+                                .backToLibrary)
+            return false
+        }
+        registry.release(editor.id, from: tab.id)
+        library.reload()
+        tab.setLibrary()
+        return true
+    }
+
+    // MARK: - Tác vụ thư viện
+
+    /// Chạy một tác vụ thư viện nền (đổi tên, nhân bản…); chỉ `tab` hiện lớp phủ bận, mọi tab khoá thao tác thay đổi.
+    func runLibraryTask(_ message: String, from tab: TabModel, _ work: @escaping @MainActor () async -> Void) {
+        guard libraryBusy == nil else { return }
+        libraryBusy = LibraryBusy(message: message, tab: tab.id)
+        Task {
+            await work()
+            libraryBusy = nil
+        }
+    }
+
+    /// ⌘N: hiện sheet "sổ mới" trên tab đang chọn (không đóng gì; sổ tạo ra mở theo `targetTab(for:)`).
+    func requestNewNotebook() {
+        guard libraryBusy == nil, let tab = activeTab ?? ensureFront().selectedTab else { return }
+        tab.showNewNotebookSheet = true
+    }
+
+    func createNotebook(title: String, style: PaperStyle, size: PageSizePreset, color: RGBA, from tab: TabModel) {
+        do {
+            let id = try library.createNotebook(title: title, style: style, size: size, paperColor: color)
+            open(id, in: targetTab(for: tab))
+        } catch {
+            tab.errorMessage = "Không tạo được sổ tay: \(error.localizedDescription)"
+        }
+    }
+
+    func newWhiteboard(from tab: TabModel) {
+        guard libraryBusy == nil else { return }
+        do {
+            let id = try library.createWhiteboard(title: "Bảng trắng mới")
+            open(id, in: targetTab(for: tab))
+        } catch {
+            tab.errorMessage = "Không tạo được bảng trắng: \(error.localizedDescription)"
+        }
+    }
+
+    /// Nhập một file PDF / Word / … thành sổ tay mới rồi mở nó (chạy nền, `tab` hiện lớp phủ bận).
+    func importDocument(from tab: TabModel) {
+        guard libraryBusy == nil else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = DocumentImporter.allowedTypes
+        panel.allowsMultipleSelection = false
+        panel.message = "Chọn file PDF, Word (.docx/.doc), RTF, TXT/MD hoặc ảnh"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        libraryBusy = LibraryBusy(message: "Đang nhập tài liệu…", tab: tab.id)
+        let library = self.library
+        Task {
+            defer { libraryBusy = nil }
+            do {
+                let id = try await library.createNotebook(fromDocument: url)
+                // Tính lại sau await: tab nguồn có thể đã đổi nội dung hoặc không còn.
+                open(id, in: targetTab(for: tab))
+            } catch {
+                (controller(containing: tab.id) != nil ? tab : ensureFront().selectedTab)?.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// Tab thư viện → chính nó; tab đang mở sổ → tab mới ngay bên phải, cùng cửa sổ; tab không còn → tab mới ở cửa sổ trước.
+    func targetTab(for source: TabModel) -> TabModel {
+        guard let c = controller(containing: source.id) else {
+            let tab = TabModel()
+            ensureFront().insertTabAfterSelected(tab)
+            return tab
+        }
+        if source.isLibrary { return source }
+        let tab = TabModel()
+        c.insertTab(tab, at: (c.strip.index(of: source.id) ?? c.strip.count - 1) + 1)
+        return tab
+    }
+
+    /// Chốt mọi sổ ở mọi cửa sổ (đồng bộ). Tạm thời cho `applicationWillTerminate` (Task 11 thay).
+    func flushAllEditors() {
+        for c in windows {
+            for tab in c.orderedTabs where tab.editor?.flushAll() == false {
+                NSLog("InkNote: lưu sổ khi thoát thất bại")
+            }
+        }
+    }
+}

@@ -71,62 +71,7 @@ struct WindowConfigurator: NSViewRepresentable {
             }
         }
 
-
         deinit { observers.forEach(NotificationCenter.default.removeObserver) }
-    }
-}
-
-/// Đặt tiêu đề cửa sổ (thay `.navigationTitle`): chỉ đổi khi tiêu đề đã chốt thật sự khác, và bố cục lại thanh tiêu đề
-/// + ba nút đèn giao thông ngay trong cùng lượt runloop → không khung hình nào vẽ nút sai chỗ.
-/// Khi view bị gỡ (về thư viện) trả tiêu đề về `restoreTitle`.
-struct WindowTitle: NSViewRepresentable {
-    let title: String
-    var restoreTitle = "InkNote"
-
-    func makeNSView(context: Context) -> Probe {
-        let v = Probe()
-        v.title = title
-        v.restoreTitle = restoreTitle
-        return v
-    }
-
-    func updateNSView(_ nsView: Probe, context: Context) {
-        nsView.restoreTitle = restoreTitle
-        nsView.title = title
-        nsView.apply()
-    }
-
-    static func dismantleNSView(_ nsView: Probe, coordinator: ()) {
-        nsView.restore()
-    }
-
-    final class Probe: NSView {
-        var title = ""
-        var restoreTitle = "InkNote"
-        private weak var lastWindow: NSWindow?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let window { lastWindow = window }
-            apply()
-        }
-
-        func apply() {
-            guard let window else { return }
-            setTitle(title, on: window)
-        }
-
-        func restore() {
-            if let w = window ?? lastWindow { setTitle(restoreTitle, on: w) }
-        }
-
-        private func setTitle(_ t: String, on window: NSWindow) {
-            guard window.title != t else { return }
-            window.title = t
-            // Ép AppKit bố cục lại thanh tiêu đề ngay, rồi đặt lại nút trong cùng lượt.
-            window.standardWindowButton(.closeButton)?.superview?.superview?.superview?.layoutSubtreeIfNeeded()
-            MainActor.assumeIsolated { TrafficLights.layout(in: window) }
-        }
     }
 }
 

@@ -2,59 +2,29 @@ import AppKit
 import InkNoteCore
 import SwiftUI
 
-struct RootView: View {
-    @EnvironmentObject private var library: LibraryStore
-    @EnvironmentObject private var state: AppState
-
-    var body: some View {
-        Group {
-            if let editor = state.editor {
-                EditorView(editor: editor) { state.closeEditor(library: library) }
-                    .id(editor.id)
-            } else {
-                LibraryView()
-            }
-        }
-        .ignoresSafeArea(.container, edges: .top)   // tràn viền dưới thanh tiêu đề ẩn
-        .onChange(of: state.editor?.id) {
-            if let w = NSApp.windows.first(where: { $0.standardWindowButton(.closeButton) != nil && $0.isVisible }) {
-                TrafficLights.layoutSoon(in: w)
-            }
-        }
-        .background(Theme.canvasBackground)
-        .background { WindowConfigurator() }
-        .sheet(isPresented: $state.showNewNotebookSheet) {
-            NewNotebookSheet { title, style, size, color in
-                do {
-                    let id = try library.createNotebook(title: title, style: style, size: size, paperColor: color)
-                    state.open(id, library: library)
-                } catch {
-                    state.errorMessage = "Không tạo được sổ tay: \(error.localizedDescription)"
-                }
-            }
-        }
-        .alert("Có lỗi", isPresented: Binding(get: { state.errorMessage != nil },
-                                              set: { if !$0 { state.errorMessage = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(state.errorMessage ?? "")
-        }
-    }
-}
-
 /// Thư viện: thanh bên (mục + đếm) và vùng chính (đầu trang + lưới thẻ / trạng thái trống).
+/// Mục, ô tìm và kiểu sắp xếp thuộc về tab (giữ khi chuyển tab).
 struct LibraryView: View {
+    @ObservedObject var tab: TabModel
     @EnvironmentObject private var library: LibraryStore
-    @EnvironmentObject private var state: AppState
-    @State private var section: LibrarySection = .all
-    @State private var query = ""
+    @EnvironmentObject private var manager: WindowManager
     /// Truy vấn đã debounce (~150 ms) — chỉ giá trị này mới kích hoạt lọc lại.
-    @State private var debouncedQuery = ""
+    @State private var debouncedQuery: String
     @State private var result: Result?
-    @AppStorage("librarySort") private var sort: LibrarySort = .modified
     @State private var renaming: NotebookMeta?
     @State private var renameText = ""
     @State private var pendingDelete: NotebookMeta?
+
+    init(tab: TabModel) {
+        _tab = ObservedObject(wrappedValue: tab)
+        _debouncedQuery = State(initialValue: tab.libraryQuery)   // dựng lại view khi chuyển tab: lọc ngay, không chờ debounce
+    }
+
+    private var section: LibrarySection { tab.librarySection }
+    private var query: String { tab.libraryQuery }
+    private var sort: LibrarySort { tab.librarySort }
+    /// Tác vụ thư viện đang chạy (ở bất kỳ tab nào) → khoá tạo, nhập, đổi tên, nhân bản, xoá.
+    private var libraryBusy: Bool { manager.libraryBusy != nil }
 
     /// Kết quả lọc đã nhớ: chỉ tính lại khi danh sách sổ / mục / truy vấn (debounce) / kiểu sắp xếp đổi, không trong `body`.
     private struct Result {
@@ -82,15 +52,15 @@ struct LibraryView: View {
         let items = r.items
         let counts = r.counts
         HStack(spacing: 0) {
-            LibrarySidebar(section: $section, counts: counts, root: library.root)
+            LibrarySidebar(section: $tab.librarySection, counts: counts, root: library.root)
             VStack(spacing: 0) {
-                LibraryHeader(section: section, count: items.count, query: $query, sort: $sort,
-                              busy: state.libraryBusyMessage != nil,
+                LibraryHeader(section: section, count: items.count, query: $tab.libraryQuery, sort: $tab.librarySort,
+                              busy: libraryBusy,
                               onNewNotebook: newNotebook, onNewWhiteboard: newWhiteboard, onImport: importDocument)
                 if items.isEmpty {
                     LibraryEmptyState(section: section, query: debouncedQuery,
                                       onNewNotebook: newNotebook, onNewWhiteboard: newWhiteboard,
-                                      onImport: importDocument, onClearSearch: { query = "" })
+                                      onImport: importDocument, onClearSearch: { tab.libraryQuery = "" })
                 } else {
                     LibraryGrid(items: items, library: library, actions: actions(for:))
                 }
@@ -109,7 +79,7 @@ struct LibraryView: View {
             if !Task.isCancelled { debouncedQuery = query }
         }
         .overlay {
-            if let message = state.libraryBusyMessage { BusyOverlay(message: message) }
+            if let busy = manager.libraryBusy, busy.tab == tab.id { BusyOverlay(message: busy.message) }
         }
         .alert("Đổi tên", isPresented: Binding(get: { renaming != nil },
                                               set: { if !$0 { renaming = nil } })) {
@@ -117,7 +87,7 @@ struct LibraryView: View {
             Button("Lưu") {
                 if let r = renaming {
                     let text = renameText
-                    state.runLibraryTask("Đang đổi tên…") { await library.rename(r.id, to: text) }
+                    manager.runLibraryTask("Đang đổi tên…", from: tab) { await library.rename(r.id, to: text) }
                 }
                 renaming = nil
             }
@@ -127,20 +97,20 @@ struct LibraryView: View {
                             isPresented: Binding(get: { pendingDelete != nil },
                                                  set: { if !$0 { pendingDelete = nil } }),
                             presenting: pendingDelete) { nb in
-            Button("Chuyển vào Thùng rác", role: .destructive) { library.delete(nb.id) }
+            Button("Chuyển vào Thùng rác", role: .destructive) { if !libraryBusy { library.delete(nb.id) } }
         } message: { nb in
             Text("“\(nb.title)” sẽ được chuyển vào Thùng rác của macOS, bạn vẫn khôi phục được.")
         }
     }
 
     private func actions(for nb: NotebookMeta) -> CardActions {
-        CardActions(open: { state.open(nb.id, library: library) },
-                    rename: { renameText = nb.title; renaming = nb },
-                    duplicate: { state.runLibraryTask("Đang nhân bản…") { await library.duplicate(nb.id) } },
-                    delete: { pendingDelete = nb })
+        CardActions(open: { manager.open(nb.id, in: tab) },
+                    rename: { if !libraryBusy { renameText = nb.title; renaming = nb } },
+                    duplicate: { manager.runLibraryTask("Đang nhân bản…", from: tab) { await library.duplicate(nb.id) } },
+                    delete: { if !libraryBusy { pendingDelete = nb } })
     }
 
-    private func newNotebook() { state.showNewNotebookSheet = true }
-    private func newWhiteboard() { state.newWhiteboard(library: library) }
-    private func importDocument() { state.importAsNotebook(library: library) }
+    private func newNotebook() { if !libraryBusy { tab.showNewNotebookSheet = true } }
+    private func newWhiteboard() { manager.newWhiteboard(from: tab) }
+    private func importDocument() { manager.importDocument(from: tab) }
 }

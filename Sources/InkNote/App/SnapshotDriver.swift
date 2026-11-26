@@ -11,6 +11,7 @@ enum SnapshotDriver {
     static let dirVariable = "INKNOTE_SNAPSHOT_DIR"
     private static var started = false
     private static weak var window: NSWindow?
+    private static weak var manager: WindowManager?
 
     static var directory: URL? {
         guard let raw = ProcessInfo.processInfo.environment[dirVariable], !raw.isEmpty else { return nil }
@@ -27,8 +28,11 @@ enum SnapshotDriver {
         }
     }
 
-    static func runIfRequested(state: AppState, library: LibraryStore) {
+    /// Chạy trên tab đang chọn của cửa sổ đầu tiên.
+    static func runIfRequested(manager: WindowManager) {
         guard let dir = directory, !started else { return }
+        let library = manager.library
+        Self.manager = manager
         // Tuyệt đối không chạy trên thư viện thật (~/Library/Application Support/InkNote): mở/đóng sổ sẽ ghi đè mtime, ảnh bìa.
         let root = ProcessInfo.processInfo.environment[LibraryStore.libraryRootVariable] ?? ""
         // (Biến đặt nhưng không dùng được → LibraryStore lùi về thư viện mặc định: cũng từ chối.)
@@ -46,18 +50,21 @@ enum SnapshotDriver {
             window?.center()
             // Thư viện nạp đồng bộ trong init; chờ thêm cho ảnh bìa (đọc nền) và bố cục ổn định.
             try? await Task.sleep(for: .seconds(1.5))
+            guard let tab = manager.windows.first?.selectedTab else {
+                NSLog("snapshot: không có tab"); NSApp.terminate(nil); return
+            }
             capture("library.png", dir: dir)
-            state.showNewNotebookSheet = true
+            tab.showNewNotebookSheet = true
             try? await Task.sleep(for: .seconds(1))
             if let sheet = window?.attachedSheet { capture("sheet.png", dir: dir, window: sheet) }
-            state.showNewNotebookSheet = false
+            tab.showNewNotebookSheet = false
             try? await Task.sleep(for: .seconds(0.6))
             if let nb = library.notebooks.first(where: { $0.kind == .notebook }) {
-                state.open(nb.id, library: library)
+                manager.open(nb.id, in: tab)
                 try? await Task.sleep(for: .seconds(3))
                 capture("notebook.png", dir: dir)
                 // Thanh tuỳ chọn của từng công cụ (chỉ phần trên cùng là đáng xem).
-                if let e = state.editor {
+                if let e = tab.editor {
                     // Thanh công cụ của từng công cụ ở 1280 pt (một hàng nếu vừa) và 1024 pt (hai hàng / cuộn ngang).
                     for (width, suffix) in [(CGFloat(1280), ""), (1024, "-1024")] {
                         window?.setContentSize(NSSize(width: width, height: width == 1280 ? 800 : 768))
@@ -85,10 +92,11 @@ enum SnapshotDriver {
                 }
             }
             if let wb = library.notebooks.first(where: { $0.kind == .whiteboard }) {
-                state.open(wb.id, library: library)
+                manager.backToLibrary(tab)
+                manager.open(wb.id, in: tab)
                 try? await Task.sleep(for: .seconds(4))
                 capture("whiteboard.png", dir: dir)
-                if let e = state.editor {
+                if let e = tab.editor {
                     for t in [Tool.pen, .text] {
                         e.tool = t
                         try? await Task.sleep(for: .seconds(0.5))
@@ -100,7 +108,7 @@ enum SnapshotDriver {
                     await captureTextEditing(e, prefix: "whiteboard", dir: dir)
                 }
             }
-            state.closeEditor(library: library)
+            manager.backToLibrary(tab)
             try? await Task.sleep(for: .seconds(0.8))
             capture("library-after.png", dir: dir)
             NSApp.terminate(nil)
@@ -250,7 +258,8 @@ enum SnapshotDriver {
     }
 
     private static func mainWindow() -> NSWindow? {
-        NSApp.windows.first { $0.isVisible && $0.contentView != nil && $0.frame.width > 400 }
+        guard let w = manager?.windows.first?.window, w.isVisible else { return nil }
+        return w
     }
 
     private static func waitForWindow() async -> NSWindow? {
