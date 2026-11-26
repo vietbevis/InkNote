@@ -30,6 +30,7 @@ final class WindowManager: ObservableObject {
     private var saveWatch: [UUID: AnyCancellable] = [:]
 
     static let libraryBusyMessage = "Đang có tác vụ thư viện khác, đợi xong rồi thử lại."
+    static let busyCloseMessage = "Đang nhập/xuất tài liệu, đợi xong rồi đóng."
 
     private init() {
         library = LibraryStore()
@@ -48,6 +49,16 @@ final class WindowManager: ObservableObject {
     func refuseIfLibraryBusy(_ tab: TabModel) -> Bool {
         guard libraryBusy != nil else { return false }
         tab.errorMessage = Self.libraryBusyMessage
+        return true
+    }
+
+    /// Có tab đang nhập/xuất trong `tabs` → đưa tab đó lên, kêu bíp, báo "Đang nhập/xuất…" và trả `true` (đóng cửa
+    /// sổ / thoát app bị từ chối; không lưu, không đóng gì).
+    func refuseCloseIfBusy(_ tabs: [TabModel]) -> Bool {
+        guard let busy = tabs.first(where: \.isBusy) else { return false }
+        reveal(tabID: busy.id)
+        NSSound.beep()
+        busy.errorMessage = Self.busyCloseMessage
         return true
     }
 
@@ -216,9 +227,7 @@ final class WindowManager: ObservableObject {
         if force {
             editor.close()
         } else if !editor.closeIfSaved() {
-            let title = editor.notebook.title.isEmpty ? TabModel.untitled : editor.notebook.title
-            tab.closeFailure = ("Không lưu được “\(title)”. Kiểm tra dung lượng đĩa hoặc quyền ghi, các thay đổi gần nhất có thể bị mất.",
-                                failureAction)
+            tab.closeFailure = (Self.saveFailureMessage(editor), failureAction)
             return false
         }
         registry.release(editor.id, from: tab.id)
@@ -226,6 +235,11 @@ final class WindowManager: ObservableObject {
         library.reload()
         tab.setLibrary()
         return true
+    }
+
+    private static func saveFailureMessage(_ editor: NotebookEditor) -> String {
+        let title = editor.notebook.title.isEmpty ? TabModel.untitled : editor.notebook.title
+        return "Không lưu được “\(title)”. Kiểm tra dung lượng đĩa hoặc quyền ghi, các thay đổi gần nhất có thể bị mất."
     }
 
     /// Mỗi lần sổ lưu xong → nạp lại thư viện (debounce 0,5 s) để thẻ ở mọi cửa sổ có thumbnail mới.
@@ -249,7 +263,7 @@ final class WindowManager: ObservableObject {
 
     /// ⌘N: hiện sheet "sổ mới" trên tab đang chọn (không đóng gì; sổ tạo ra mở theo `targetTab(for:)`).
     func requestNewNotebook() {
-        guard libraryBusy == nil, let tab = activeTab ?? ensureFront().selectedTab else { return }
+        guard let tab = activeTab ?? ensureFront().selectedTab, !refuseIfLibraryBusy(tab) else { return }
         tab.showNewNotebookSheet = true
     }
 
@@ -311,12 +325,25 @@ final class WindowManager: ObservableObject {
         return tab
     }
 
-    /// Chốt mọi sổ ở mọi cửa sổ (đồng bộ). Tạm thời cho `applicationWillTerminate` (Task 11 thay).
-    func flushAllEditors() {
-        for c in windows {
-            for tab in c.orderedTabs where tab.editor?.flushAll() == false {
-                NSLog("InkNote: lưu sổ khi thoát thất bại")
-            }
+    // MARK: - Thoát app
+
+    /// Thoát app. Có tab bận ở bất kỳ cửa sổ nào → huỷ thoát. Chốt mọi sổ ở mọi cửa sổ trước (không dừng giữa chừng:
+    /// sổ lưu được vẫn được lưu), nhớ tab đầu tiên lưu lỗi → đưa tab đó lên, thông báo có "Đóng không lưu" (`.quit`),
+    /// huỷ thoát. Chỉ khi mọi sổ lưu được mới đóng mọi editor và cho thoát.
+    func shouldTerminate() -> NSApplication.TerminateReply {
+        let all = windows.flatMap(\.orderedTabs)
+        guard !refuseCloseIfBusy(all) else { return .terminateCancel }
+        var firstFailure: (tab: TabModel, editor: NotebookEditor)?
+        for tab in all {
+            guard let editor = tab.editor else { continue }
+            if !editor.flushAll(), firstFailure == nil { firstFailure = (tab, editor) }
         }
+        if let failure = firstFailure {
+            reveal(tabID: failure.tab.id)
+            failure.tab.closeFailure = (Self.saveFailureMessage(failure.editor), .quit)
+            return .terminateCancel
+        }
+        for tab in all { tab.editor?.close() }
+        return .terminateNow
     }
 }

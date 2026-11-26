@@ -24,9 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
-    /// Tạm thời (Task 11 thay bằng `applicationShouldTerminate` lưu từng tab): chốt mọi sổ còn mở.
-    func applicationWillTerminate(_ notification: Notification) {
-        WindowManager.shared.flushAllEditors()
+    /// Thoát app: lưu mọi sổ ở mọi cửa sổ; có tab bận hoặc sổ lưu lỗi → huỷ thoát (xem `WindowManager.shouldTerminate`).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        WindowManager.shared.shouldTerminate()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -97,7 +97,7 @@ struct InkNoteCommands: Commands {
             }
             .keyboardShortcut("w")
             .disabled(manager.activeTab?.isBusy ?? false)
-            Button("Đóng cửa sổ") { manager.front?.window.performClose(nil) }   // bận thì từ chối: Task 11
+            Button("Đóng cửa sổ") { manager.front?.window.performClose(nil) }   // bận / lưu lỗi: `closeAllTabs` từ chối
                 .keyboardShortcut("w", modifiers: [.command, .shift])
         }
 

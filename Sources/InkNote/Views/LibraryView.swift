@@ -90,7 +90,7 @@ struct LibraryView: View {
             Button("Lưu") {
                 if let r = renaming {
                     let text = renameText
-                    if !manager.refuseIfLibraryBusy(tab) {
+                    if !manager.refuseIfLibraryBusy(tab), !refuseIfOpen(r.id) {
                         manager.runLibraryTask("Đang đổi tên…", from: tab) { await library.rename(r.id, to: text) }
                     }
                 }
@@ -102,10 +102,19 @@ struct LibraryView: View {
                             isPresented: Binding(get: { pendingDelete != nil },
                                                  set: { if !$0 { pendingDelete = nil } }),
                             presenting: pendingDelete) { nb in
-            Button("Chuyển vào Thùng rác", role: .destructive) { if !manager.refuseIfLibraryBusy(tab) { library.delete(nb.id) } }
+            Button("Chuyển vào Thùng rác", role: .destructive) {
+                if !manager.refuseIfLibraryBusy(tab), !refuseIfOpen(nb.id) { library.delete(nb.id) }
+            }
         } message: { nb in
             Text("“\(nb.title)” sẽ được chuyển vào Thùng rác của macOS, bạn vẫn khôi phục được.")
         }
+    }
+
+    /// Sổ đã được mở ở một tab nào đó trong lúc hộp thoại đổi tên/xoá đang hiện → báo "Đang mở — đóng sổ trước".
+    private func refuseIfOpen(_ id: UUID) -> Bool {
+        guard registry.owner(of: id) != nil else { return false }
+        tab.errorMessage = CardMenuItems.openHint
+        return true
     }
 
     private func actions(for nb: NotebookMeta) -> CardActions {

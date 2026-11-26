@@ -83,8 +83,13 @@ struct TabContentView: View {
         }
     }
 
-    /// Lặp lại thao tác đóng đã thất bại, lần này không lưu (`force`).
+    /// Lặp lại thao tác đóng đã thất bại, lần này không lưu (`force`). Chạy sau khi thông báo đã tắt hẳn: còn sheet
+    /// trên cửa sổ thì AppKit không đóng cửa sổ (`performClose`) và không thoát app (`NSApp.terminate`).
     private func discardAndRetry(_ action: TabModel.PendingClose) {
+        afterSheetDismissed(on: hostWindow) { retry(action) }
+    }
+
+    private func retry(_ action: TabModel.PendingClose) {
         switch action {
         case .backToLibrary:
             manager.backToLibrary(tab, force: true)
@@ -95,5 +100,14 @@ struct TabContentView: View {
         case .quit:
             manager.controller(containing: tab.id)?.quitDiscardingUnsaved(tab.id)
         }
+    }
+}
+
+/// Chạy `body` khi `window` không còn sheet/alert nào (thử lại mỗi 50 ms, tối đa ~2 s rồi chạy luôn).
+@MainActor
+private func afterSheetDismissed(on window: NSWindow?, attempt: Int = 0, _ body: @escaping @MainActor () -> Void) {
+    guard window?.attachedSheet != nil, attempt < 40 else { body(); return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+        MainActor.assumeIsolated { afterSheetDismissed(on: window, attempt: attempt + 1, body) }
     }
 }

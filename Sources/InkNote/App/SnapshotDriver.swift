@@ -8,7 +8,8 @@ import SwiftUI
 /// chạy lần lượt các cảnh rồi thoát. `INKNOTE_SNAPSHOT_ONLY=<cảnh>` chỉ chạy một cảnh:
 /// - `main`: thư viện → sheet sổ mới → sổ tay đầu tiên (các công cụ, hộp chữ) → bảng trắng đầu tiên → thư viện;
 /// - `tabs`: thanh tab (thư viện + sổ tay + bảng trắng, tab thư viện, tràn, toàn màn hình);
-/// - `windows`: chuyển tab sang cửa sổ mới, mở lại sổ đang ở cửa sổ thu nhỏ (chỉ log `TABS …`).
+/// - `windows`: chuyển tab sang cửa sổ mới, mở lại sổ đang ở cửa sổ thu nhỏ (chỉ log `TABS …`);
+/// - `lifecycle` (chỉ chạy khi chọn riêng): đóng cửa sổ / thoát app khi bận, khi lưu được, khi lưu lỗi (log `TABS`/`TERM`).
 @MainActor
 enum SnapshotDriver {
     static let dirVariable = "INKNOTE_SNAPSHOT_DIR"
@@ -60,6 +61,8 @@ enum SnapshotDriver {
             if shouldRun("main") { await mainScene(tab: tab, manager: manager, dir: dir) }
             if shouldRun("tabs") { await tabsScene(manager: manager, dir: dir) }
             if shouldRun("windows") { await windowsScene(manager: manager, dir: dir) }
+            // `lifecycle` đóng mọi editor (`.terminateNow`): không nằm trong lượt chạy mặc định.
+            if ProcessInfo.processInfo.environment[onlyVariable] == "lifecycle" { await lifecycleScene(manager: manager) }
             NSApp.terminate(nil)
         }
     }
@@ -243,6 +246,115 @@ enum SnapshotDriver {
         }
 
         editor.undo()   // sổ mẫu giữ nguyên
+    }
+
+    /// Đóng cửa sổ và thoát trên một sổ tay mới tạo (xoá ở cuối): (z) tab bận → đóng cửa sổ và thoát đều bị từ chối;
+    /// (a) đóng cửa sổ lưu nét vừa vẽ; (a2) đóng cửa sổ khi lưu lỗi → bấm "Đóng không lưu" → cửa sổ đóng; (b) thoát khi
+    /// lưu lỗi → huỷ, tab lỗi được chọn, có thông báo; (c) sửa quyền → thoát được, nét đã lưu. Mọi thông báo được tắt
+    /// trước khi thoát (`NSApp.terminate` không chạy khi sheet đang mở).
+    private static func lifecycleScene(manager: WindowManager) async {
+        let library = manager.library
+        guard let c1 = manager.windows.first,
+              let id = try? library.createNotebook(title: "Vòng đời", style: .blank, size: .a4Portrait, paperColor: .white)
+        else { emit("TABS lifecycle no window"); return }
+        let folder = library.folder(for: id)
+        defer { setPermissions(0o700, of: folder) }
+
+        func openInNewWindow() async -> (InkWindowController, TabModel, NotebookEditor)? {
+            let tab = TabModel()
+            let c = manager.newWindow(tabs: [tab], cascadeFrom: c1)
+            manager.open(id, in: tab)
+            for _ in 0..<60 where tab.editor == nil { try? await Task.sleep(for: .milliseconds(100)) }
+            guard let editor = tab.editor else { emit("TABS lifecycle open failed"); return nil }
+            return (c, tab, editor)
+        }
+        func addStroke(_ editor: NotebookEditor) {
+            guard let page = editor.notebook.pages.first else { return }
+            let points = (0..<8).map { InkPoint(x: 120 + CGFloat($0) * 12, y: 140 + CGFloat($0 % 2) * 6, pressure: 0.5) }
+            editor.addStroke(Stroke(kind: .pen, color: .ink, width: 2, points: points), to: page.id)
+        }
+        func strokesOnDisk() -> Int {
+            library.reload()
+            return (try? library.load(id))?.pages.reduce(0) { $0 + $1.strokes.count } ?? -1
+        }
+        func waitNoSheet(_ window: NSWindow) async {
+            for _ in 0..<40 where window.attachedSheet != nil { try? await Task.sleep(for: .milliseconds(100)) }
+        }
+        func name(_ reply: NSApplication.TerminateReply) -> String {
+            switch reply {
+            case .terminateNow: return "terminateNow"
+            case .terminateCancel: return "terminateCancel"
+            case .terminateLater: return "terminateLater"
+            @unknown default: return "unknown"
+            }
+        }
+
+        // (z) Tab bận: đóng cửa sổ và thoát đều bị từ chối, không lưu/đóng gì.
+        guard let (zc, zTab, zEditor) = await openInNewWindow() else { return }
+        zEditor.busyMessage = "x"
+        zc.window.performClose(nil)
+        try? await Task.sleep(for: .seconds(0.5))
+        emit("TABS busy-close windows=\(manager.windows.count) selected=\(zc.selectedTab?.title ?? "-")")
+        emit("TERM busy=\(name(manager.shouldTerminate()))")
+        try? await Task.sleep(for: .seconds(0.5))
+        zTab.errorMessage = nil
+        zEditor.busyMessage = nil
+        await waitNoSheet(zc.window)
+        zc.window.performClose(nil)
+        try? await Task.sleep(for: .seconds(0.5))
+
+        // (a) Đóng cửa sổ lưu nét vừa vẽ.
+        guard let (ac, _, aEditor) = await openInNewWindow() else { return }
+        addStroke(aEditor)
+        ac.window.performClose(nil)
+        try? await Task.sleep(for: .seconds(0.5))
+        emit("TABS closed-window windows=\(manager.windows.count)")
+        emit("TABS saved-strokes=\(strokesOnDisk())")
+
+        // (a2) Đóng cửa sổ khi lưu lỗi → thông báo `.closeWindow` → bấm "Đóng không lưu" → cửa sổ đóng, nét bị bỏ.
+        guard let (fc, fTab, fEditor) = await openInNewWindow() else { return }
+        addStroke(fEditor)
+        setPermissions(0o500, of: folder)
+        fc.window.performClose(nil)
+        try? await Task.sleep(for: .seconds(1))
+        emit("TABS close-failed windows=\(manager.windows.count) failure=\(fTab.closeFailure?.action == .closeWindow)")
+        let discard = fc.window.attachedSheet.flatMap { button(titled: "Đóng không lưu", in: $0.contentView) }
+        discard?.performClick(nil)
+        try? await Task.sleep(for: .seconds(1))
+        emit("TABS discarded button=\(discard != nil) windows=\(manager.windows.count) closed=\(fEditor.isClosed)")
+        setPermissions(0o700, of: folder)
+
+        // (b) Thoát khi lưu lỗi: huỷ thoát, tab lỗi được chọn, có thông báo `.quit`.
+        let bTab = TabModel()
+        c1.insertTabAfterSelected(bTab)
+        manager.open(id, in: bTab)
+        for _ in 0..<60 where bTab.editor == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        guard let bEditor = bTab.editor else { emit("TERM open failed"); return }
+        addStroke(bEditor)
+        setPermissions(0o500, of: folder)
+        let first = manager.shouldTerminate()
+        emit("TERM first=\(name(first)) selected=\(manager.front?.selectedTab?.title ?? "-") failure=\(bTab.closeFailure?.action == .quit)")
+        try? await Task.sleep(for: .seconds(0.8))
+        bTab.closeFailure = nil
+        await waitNoSheet(c1.window)
+
+        // (c) Sửa quyền → thoát được (đóng mọi editor), nét của (b) đã lưu.
+        setPermissions(0o700, of: folder)
+        emit("TERM second=\(name(manager.shouldTerminate())) closed=\(bEditor.isClosed)")
+        emit("TERM saved-strokes=\(strokesOnDisk())")
+        try? FileManager.default.removeItem(at: folder)
+        library.reload()
+    }
+
+    private static func setPermissions(_ mode: Int, of url: URL) {
+        try? FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
+    }
+
+    private static func button(titled title: String, in root: NSView?) -> NSButton? {
+        guard let root else { return nil }
+        if let b = root as? NSButton, b.title == title { return b }
+        for v in root.subviews { if let b = button(titled: title, in: v) { return b } }
+        return nil
     }
 
     /// Dòng log cho grep (`print` + `fflush`, không dùng NSLog vì tiền tố của nó).

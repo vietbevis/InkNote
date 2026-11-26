@@ -109,11 +109,16 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
             select(tabID)
             return false
         }
+        removeTab(tabID)
+        if strip.count == 0 { window.performClose(nil) }
+        return true
+    }
+
+    /// Nhả tab khỏi bảng sổ đang mở và gỡ khỏi dải (sổ của tab đã đóng hoặc tab không mở sổ).
+    private func removeTab(_ tabID: UUID) {
         manager.registry.releaseAll(tab: tabID)
         strip.remove(tabID)
         tabs[tabID] = nil
-        if strip.count == 0 { window.performClose(nil) }
-        return true
     }
 
     /// Đóng mọi tab khác, dừng ở tab đầu tiên không đóng được.
@@ -157,11 +162,42 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
         return true
     }
 
-    /// "Đóng không lưu" sau khi đóng cửa sổ thất bại ở tab `tabID`. Task 11 viết phần thân.
-    func closeWindowDiscardingUnsaved(_ tabID: UUID) {}
+    // MARK: - Đóng cửa sổ
 
-    /// "Đóng không lưu" sau khi thoát app thất bại ở tab `tabID`. Task 11 viết phần thân.
-    func quitDiscardingUnsaved(_ tabID: UUID) {}
+    /// Đóng cửa sổ (nút đỏ, ⇧⌘W, ⌘W ở tab cuối — đều qua `windowShouldClose`). Có tab bận → từ chối, không lưu/đóng
+    /// gì. Còn lại lưu và đóng lần lượt từng tab; tab đầu tiên lưu lỗi → dừng, chọn tab đó (thông báo có "Đóng không
+    /// lưu", `.closeWindow`), các tab trước nó đã đóng, trả `false`. Mọi tab đóng được → `true`.
+    func closeAllTabs() -> Bool {
+        guard !manager.refuseCloseIfBusy(orderedTabs) else { return false }
+        for tab in orderedTabs {
+            if tab.editor != nil, !manager.backToLibrary(tab, failureAction: .closeWindow) {
+                select(tab.id)
+                return false
+            }
+            removeTab(tab.id)
+        }
+        return true
+    }
+
+    /// Đóng cửa sổ đã hết tab (sau khi chuyển tab đi) mà không qua `windowShouldClose`. Còn tab thì không làm gì.
+    func closeWithoutSaving() {
+        guard strip.count == 0 else { return }
+        window.close()
+    }
+
+    /// "Đóng không lưu" sau khi đóng cửa sổ thất bại ở tab `tabID`: đóng tab đó không lưu rồi đóng tiếp cửa sổ. Hết
+    /// tab thì `closeTab` đã đóng cửa sổ, không đóng lần nữa.
+    func closeWindowDiscardingUnsaved(_ tabID: UUID) {
+        closeTab(tabID, force: true)
+        if manager.windows.contains(where: { $0 === self }), strip.count > 0 { window.performClose(nil) }
+    }
+
+    /// "Đóng không lưu" sau khi thoát app thất bại ở tab `tabID`: đóng tab đó không lưu rồi thoát lại (lại qua
+    /// `shouldTerminate`, nên sổ khác lưu lỗi vẫn được báo).
+    func quitDiscardingUnsaved(_ tabID: UUID) {
+        closeTab(tabID, force: true)
+        NSApp.terminate(nil)
+    }
 
     // MARK: - Tiêu đề cửa sổ
 
@@ -195,12 +231,9 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     func windowWillEnterFullScreen(_ notification: Notification) { isFullScreen = true }
     func windowWillExitFullScreen(_ notification: Notification) { isFullScreen = false }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool { closeAllTabs() }
+
     func windowWillClose(_ notification: Notification) {
-        // Tạm thời (Task 11 thay bằng closeAllTabs): view canvas bị thu hồi sau đây → chốt mọi sổ khi các host còn sống.
-        for tab in orderedTabs {
-            if tab.editor?.flushAll() == false { NSLog("InkNote: lưu sổ khi đóng cửa sổ thất bại") }
-            manager.registry.releaseAll(tab: tab.id)
-        }
         manager.windowWillClose(self)
         // Nội dung SwiftUI giữ controller (vòng tham chiếu) → gỡ sau khi cửa sổ đóng xong.
         DispatchQueue.main.async { [window] in
