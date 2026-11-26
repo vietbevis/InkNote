@@ -248,24 +248,36 @@ enum SnapshotDriver {
         editor.undo()   // sổ mẫu giữ nguyên
     }
 
-    /// Đóng cửa sổ và thoát trên một sổ tay mới tạo (xoá ở cuối): (z) tab bận → đóng cửa sổ và thoát đều bị từ chối;
-    /// (a) đóng cửa sổ lưu nét vừa vẽ; (a2) đóng cửa sổ khi lưu lỗi → bấm "Đóng không lưu" → cửa sổ đóng; (b) thoát khi
-    /// lưu lỗi → huỷ, tab lỗi được chọn, có thông báo; (c) sửa quyền → thoát được, nét đã lưu. Mọi thông báo được tắt
+    /// Đóng cửa sổ và thoát trên các sổ tay mới tạo (xoá ở cuối): (z) tab bận → đóng cửa sổ và thoát đều bị từ chối;
+    /// (z2) tác vụ thư viện đang chạy → thoát và đóng cửa sổ của tab khởi động nó bị từ chối, cửa sổ khác đóng được;
+    /// (a) đóng cửa sổ lưu nét vừa vẽ; (a2) đóng cửa sổ khi lưu lỗi → bấm "Đóng không lưu" → cửa sổ đóng; (a3) cửa sổ
+    /// có hai tab lưu lỗi + một tab lưu được → tab lưu được đóng, hai tab lỗi còn, "Đóng không lưu" → tab lỗi kế báo;
+    /// (b) thoát với ba tab như vậy → huỷ, tương tự; (c) sửa quyền → thoát được, nét đã lưu. Mọi thông báo được tắt
     /// trước khi thoát (`NSApp.terminate` không chạy khi sheet đang mở).
     private static func lifecycleScene(manager: WindowManager) async {
         let library = manager.library
-        guard let c1 = manager.windows.first,
-              let id = try? library.createNotebook(title: "Vòng đời", style: .blank, size: .a4Portrait, paperColor: .white)
+        func create(_ title: String) -> UUID? {
+            try? library.createNotebook(title: title, style: .blank, size: .a4Portrait, paperColor: .white)
+        }
+        guard let c1 = manager.windows.first, let libTab = c1.selectedTab,
+              let id = create("Vòng đời"), let fail1 = create("Lỗi 1"), let okID = create("Lưu được"), let fail2 = create("Lỗi 2")
         else { emit("TABS lifecycle no window"); return }
-        let folder = library.folder(for: id)
-        defer { setPermissions(0o700, of: folder) }
+        let created = [id, fail1, okID, fail2]
+        func lock(_ ids: [UUID], _ locked: Bool) {
+            for n in ids { setPermissions(locked ? 0o500 : 0o700, of: library.folder(for: n)) }
+        }
+        defer { lock(created, false) }
 
-        func openInNewWindow() async -> (InkWindowController, TabModel, NotebookEditor)? {
+        func open(_ nb: UUID, in tab: TabModel) async -> NotebookEditor? {
+            manager.open(nb, in: tab)
+            for _ in 0..<60 where tab.editor == nil { try? await Task.sleep(for: .milliseconds(100)) }
+            if tab.editor == nil { emit("TABS lifecycle open failed") }
+            return tab.editor
+        }
+        func openInNewWindow(_ nb: UUID) async -> (InkWindowController, TabModel, NotebookEditor)? {
             let tab = TabModel()
             let c = manager.newWindow(tabs: [tab], cascadeFrom: c1)
-            manager.open(id, in: tab)
-            for _ in 0..<60 where tab.editor == nil { try? await Task.sleep(for: .milliseconds(100)) }
-            guard let editor = tab.editor else { emit("TABS lifecycle open failed"); return nil }
+            guard let editor = await open(nb, in: tab) else { return nil }
             return (c, tab, editor)
         }
         func addStroke(_ editor: NotebookEditor) {
@@ -273,13 +285,36 @@ enum SnapshotDriver {
             let points = (0..<8).map { InkPoint(x: 120 + CGFloat($0) * 12, y: 140 + CGFloat($0 % 2) * 6, pressure: 0.5) }
             editor.addStroke(Stroke(kind: .pen, color: .ink, width: 2, points: points), to: page.id)
         }
-        func strokesOnDisk() -> Int {
+        /// Tab "Lỗi 1", "Lưu được", "Lỗi 2" cuối dải của `c` (`reuse`: mở "Lỗi 1" trong tab thư viện này), mỗi sổ một
+        /// nét; hai sổ lỗi bị khoá ghi.
+        func openThree(in c: InkWindowController, reuse: TabModel? = nil) async -> [(TabModel, NotebookEditor)]? {
+            var result: [(TabModel, NotebookEditor)] = []
+            for (i, nb) in [fail1, okID, fail2].enumerated() {
+                let tab: TabModel
+                if i == 0, let reuse { tab = reuse } else { tab = TabModel(); c.insertTab(tab, at: c.strip.count) }
+                guard let editor = await open(nb, in: tab) else { return nil }
+                addStroke(editor)
+                result.append((tab, editor))
+            }
+            lock([fail1, fail2], true)
+            return result
+        }
+        func strokesOnDisk(_ nb: UUID) -> Int {
             library.reload()
-            return (try? library.load(id))?.pages.reduce(0) { $0 + $1.strokes.count } ?? -1
+            return (try? library.load(nb))?.pages.reduce(0) { $0 + $1.strokes.count } ?? -1
         }
         func waitNoSheet(_ window: NSWindow) async {
             for _ in 0..<40 where window.attachedSheet != nil { try? await Task.sleep(for: .milliseconds(100)) }
         }
+        /// Bấm "Đóng không lưu" trên thông báo đang gắn ở `window`; `false` nếu không thấy nút.
+        func clickDiscard(in window: NSWindow) async -> Bool {
+            let discard = window.attachedSheet.flatMap { button(titled: "Đóng không lưu", in: $0.contentView) }
+            discard?.performClick(nil)
+            try? await Task.sleep(for: .seconds(1))
+            return discard != nil
+        }
+        func titles(_ c: InkWindowController) -> String { c.orderedTabs.map(\.title).joined(separator: ",") }
+        func isOpen(_ c: InkWindowController) -> Bool { manager.windows.contains { $0 === c } }
         func name(_ reply: NSApplication.TerminateReply) -> String {
             switch reply {
             case .terminateNow: return "terminateNow"
@@ -290,7 +325,7 @@ enum SnapshotDriver {
         }
 
         // (z) Tab bận: đóng cửa sổ và thoát đều bị từ chối, không lưu/đóng gì.
-        guard let (zc, zTab, zEditor) = await openInNewWindow() else { return }
+        guard let (zc, zTab, zEditor) = await openInNewWindow(id) else { return }
         zEditor.busyMessage = "x"
         zc.window.performClose(nil)
         try? await Task.sleep(for: .seconds(0.5))
@@ -300,49 +335,73 @@ enum SnapshotDriver {
         zTab.errorMessage = nil
         zEditor.busyMessage = nil
         await waitNoSheet(zc.window)
+
+        // (z2) Tác vụ thư viện của tab thư viện cửa sổ 1 đang chạy: cửa sổ 1 không đóng, thoát bị huỷ; cửa sổ 2 đóng được.
+        manager.libraryBusy = WindowManager.LibraryBusy(message: "x", tab: libTab.id)
+        c1.window.performClose(nil)
+        try? await Task.sleep(for: .seconds(0.3))
         zc.window.performClose(nil)
         try? await Task.sleep(for: .seconds(0.5))
+        let libraryReply = manager.shouldTerminate()
+        emit("TABS library-busy-close own-open=\(isOpen(c1)) other-open=\(isOpen(zc)) windows=\(manager.windows.count) message=\(libTab.errorMessage == WindowManager.busyCloseMessage)")
+        emit("TERM library-busy=\(name(libraryReply)) tabs=\(c1.strip.count)")
+        try? await Task.sleep(for: .seconds(0.5))
+        libTab.errorMessage = nil
+        manager.libraryBusy = nil
+        await waitNoSheet(c1.window)
 
         // (a) Đóng cửa sổ lưu nét vừa vẽ.
-        guard let (ac, _, aEditor) = await openInNewWindow() else { return }
+        guard let (ac, _, aEditor) = await openInNewWindow(id) else { return }
         addStroke(aEditor)
         ac.window.performClose(nil)
         try? await Task.sleep(for: .seconds(0.5))
         emit("TABS closed-window windows=\(manager.windows.count)")
-        emit("TABS saved-strokes=\(strokesOnDisk())")
+        emit("TABS saved-strokes=\(strokesOnDisk(id))")
 
         // (a2) Đóng cửa sổ khi lưu lỗi → thông báo `.closeWindow` → bấm "Đóng không lưu" → cửa sổ đóng, nét bị bỏ.
-        guard let (fc, fTab, fEditor) = await openInNewWindow() else { return }
+        guard let (fc, fTab, fEditor) = await openInNewWindow(id) else { return }
         addStroke(fEditor)
-        setPermissions(0o500, of: folder)
+        lock([id], true)
         fc.window.performClose(nil)
         try? await Task.sleep(for: .seconds(1))
         emit("TABS close-failed windows=\(manager.windows.count) failure=\(fTab.closeFailure?.action == .closeWindow)")
-        let discard = fc.window.attachedSheet.flatMap { button(titled: "Đóng không lưu", in: $0.contentView) }
-        discard?.performClick(nil)
-        try? await Task.sleep(for: .seconds(1))
-        emit("TABS discarded button=\(discard != nil) windows=\(manager.windows.count) closed=\(fEditor.isClosed)")
-        setPermissions(0o700, of: folder)
+        let discarded = await clickDiscard(in: fc.window)
+        emit("TABS discarded button=\(discarded) windows=\(manager.windows.count) closed=\(fEditor.isClosed)")
+        lock([id], false)
 
-        // (b) Thoát khi lưu lỗi: huỷ thoát, tab lỗi được chọn, có thông báo `.quit`.
-        let bTab = TabModel()
-        c1.insertTabAfterSelected(bTab)
-        manager.open(id, in: bTab)
-        for _ in 0..<60 where bTab.editor == nil { try? await Task.sleep(for: .milliseconds(100)) }
-        guard let bEditor = bTab.editor else { emit("TERM open failed"); return }
-        addStroke(bEditor)
-        setPermissions(0o500, of: folder)
+        // (a3) Cửa sổ có hai tab lưu lỗi quanh một tab lưu được: tab lưu được đóng (đã lưu), hai tab lỗi còn, chỉ tab
+        // lỗi đầu báo; "Đóng không lưu" → tab lỗi kế báo; sửa quyền → cửa sổ đóng.
+        let w = manager.newWindow(cascadeFrom: c1)
+        guard let three = await openThree(in: w, reuse: w.selectedTab) else { return }
+        w.window.performClose(nil)
+        try? await Task.sleep(for: .seconds(1))
+        emit("TABS multi-close windows=\(manager.windows.count) tabs=\(titles(w)) selected=\(w.selectedTab?.title ?? "-") ok-closed=\(three[1].1.isClosed) failure1=\(three[0].0.closeFailure?.action == .closeWindow) failure2=\(three[2].0.closeFailure != nil) ok-saved=\(strokesOnDisk(okID))")
+        let retried = await clickDiscard(in: w.window)
+        emit("TABS multi-retry button=\(retried) tabs=\(titles(w)) selected=\(w.selectedTab?.title ?? "-") failure2=\(three[2].0.closeFailure?.action == .closeWindow)")
+        three[2].0.closeFailure = nil
+        await waitNoSheet(w.window)
+        lock([fail1, fail2], false)
+        w.window.performClose(nil)
+        try? await Task.sleep(for: .seconds(0.5))
+        emit("TABS multi-done windows=\(manager.windows.count) fail1-saved=\(strokesOnDisk(fail1)) fail2-saved=\(strokesOnDisk(fail2))")
+
+        // (b) Thoát với ba tab như vậy ở cửa sổ 1: huỷ thoát; tab lưu được (và tab thư viện) đóng, hai tab lỗi còn, chỉ
+        // tab lỗi đầu báo `.quit`; "Đóng không lưu" → thoát lại → tab lỗi kế báo, vẫn huỷ.
+        guard let quitThree = await openThree(in: c1) else { return }
         let first = manager.shouldTerminate()
-        emit("TERM first=\(name(first)) selected=\(manager.front?.selectedTab?.title ?? "-") failure=\(bTab.closeFailure?.action == .quit)")
+        emit("TERM first=\(name(first)) selected=\(manager.front?.selectedTab?.title ?? "-") failure=\(quitThree[0].0.closeFailure?.action == .quit)")
+        emit("TERM multi tabs=\(titles(c1)) windows=\(manager.windows.count) ok-closed=\(quitThree[1].1.isClosed) failure2=\(quitThree[2].0.closeFailure != nil) ok-saved=\(strokesOnDisk(okID))")
         try? await Task.sleep(for: .seconds(0.8))
-        bTab.closeFailure = nil
+        let quitRetried = await clickDiscard(in: c1.window)
+        emit("TERM retry button=\(quitRetried) tabs=\(titles(c1)) selected=\(c1.selectedTab?.title ?? "-") failure2=\(quitThree[2].0.closeFailure?.action == .quit)")
+        quitThree[2].0.closeFailure = nil
         await waitNoSheet(c1.window)
 
-        // (c) Sửa quyền → thoát được (đóng mọi editor), nét của (b) đã lưu.
-        setPermissions(0o700, of: folder)
-        emit("TERM second=\(name(manager.shouldTerminate())) closed=\(bEditor.isClosed)")
-        emit("TERM saved-strokes=\(strokesOnDisk())")
-        try? FileManager.default.removeItem(at: folder)
+        // (c) Sửa quyền → thoát được (đóng mọi editor), nét của "Lỗi 2" ở (b) đã lưu.
+        lock([fail1, fail2], false)
+        emit("TERM second=\(name(manager.shouldTerminate())) closed=\(quitThree[2].1.isClosed)")
+        emit("TERM saved-strokes=\(strokesOnDisk(fail2))")
+        for n in created { try? FileManager.default.removeItem(at: library.folder(for: n)) }
         library.reload()
     }
 

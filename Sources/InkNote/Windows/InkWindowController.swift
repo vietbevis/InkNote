@@ -164,19 +164,32 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
 
     // MARK: - Đóng cửa sổ
 
-    /// Đóng cửa sổ (nút đỏ, ⇧⌘W, ⌘W ở tab cuối — đều qua `windowShouldClose`). Có tab bận → từ chối, không lưu/đóng
-    /// gì. Còn lại lưu và đóng lần lượt từng tab; tab đầu tiên lưu lỗi → dừng, chọn tab đó (thông báo có "Đóng không
-    /// lưu", `.closeWindow`), các tab trước nó đã đóng, trả `false`. Mọi tab đóng được → `true`.
+    /// Đóng cửa sổ (nút đỏ, ⇧⌘W, ⌘W ở tab cuối — đều qua `windowShouldClose`). Có tab bận (nhập/xuất, hoặc tác vụ
+    /// thư viện do tab của cửa sổ này khởi động) → từ chối, không lưu/đóng gì. Còn lại thử mọi tab: tab lưu được thì
+    /// đóng, tab lưu lỗi giữ nguyên; còn tab lỗi → chọn tab lỗi đầu tiên (thông báo có "Đóng không lưu",
+    /// `.closeWindow`), trả `false`. Mọi tab đóng được → `true`.
     func closeAllTabs() -> Bool {
         guard !manager.refuseCloseIfBusy(orderedTabs) else { return false }
+        let failed = closeSavableTabs(failureAction: .closeWindow)
+        guard failed.isEmpty else {
+            manager.presentCloseFailure(failed)
+            return false
+        }
+        return true
+    }
+
+    /// Lưu và đóng mọi tab lưu được (tab không mở sổ đóng luôn); tab lưu lỗi giữ nguyên, editor còn mở, có
+    /// `closeFailure` với `failureAction`. Trả các tab lỗi theo thứ tự trên dải.
+    func closeSavableTabs(failureAction: TabModel.PendingClose) -> [TabModel] {
+        var failed: [TabModel] = []
         for tab in orderedTabs {
-            if tab.editor != nil, !manager.backToLibrary(tab, failureAction: .closeWindow) {
-                select(tab.id)
-                return false
+            if tab.editor != nil, !manager.backToLibrary(tab, failureAction: failureAction) {
+                failed.append(tab)
+                continue
             }
             removeTab(tab.id)
         }
-        return true
+        return failed
     }
 
     /// Đóng cửa sổ đã hết tab (sau khi chuyển tab đi) mà không qua `windowShouldClose`. Còn tab thì không làm gì.

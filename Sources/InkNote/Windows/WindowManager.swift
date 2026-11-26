@@ -52,14 +52,33 @@ final class WindowManager: ObservableObject {
         return true
     }
 
-    /// Có tab đang nhập/xuất trong `tabs` → đưa tab đó lên, kêu bíp, báo "Đang nhập/xuất…" và trả `true` (đóng cửa
-    /// sổ / thoát app bị từ chối; không lưu, không đóng gì).
-    func refuseCloseIfBusy(_ tabs: [TabModel]) -> Bool {
-        guard let busy = tabs.first(where: \.isBusy) else { return false }
+    /// Đóng cửa sổ / thoát app bị từ chối khi một tab trong `tabs` đang nhập/xuất (editor bận) hoặc đã khởi động tác vụ
+    /// thư viện đang chạy (nhập tài liệu, nhân bản…); `quitting`: tác vụ thư viện nào đang chạy cũng từ chối, kể cả
+    /// khi tab khởi động nó không còn. Từ chối → đưa tab đó lên, kêu bíp, báo "Đang nhập/xuất…", trả `true` (không
+    /// lưu, không đóng gì).
+    func refuseCloseIfBusy(_ tabs: [TabModel], quitting: Bool = false) -> Bool {
+        let busy: TabModel
+        if let tab = tabs.first(where: \.isBusy) {
+            busy = tab
+        } else if let task = libraryBusy, let tab = tabs.first(where: { $0.id == task.tab }) {
+            busy = tab
+        } else if libraryBusy != nil, quitting, let tab = ensureFront().selectedTab {
+            busy = tab   // tab khởi động tác vụ đã đóng: báo ở tab đang chọn của cửa sổ trước
+        } else {
+            return false
+        }
         reveal(tabID: busy.id)
         NSSound.beep()
         busy.errorMessage = Self.busyCloseMessage
         return true
+    }
+
+    /// Các tab lưu lỗi khi đóng cửa sổ / thoát: chỉ tab đầu tiên giữ thông báo (có "Đóng không lưu") và được đưa lên
+    /// trước; các tab lỗi khác bỏ thông báo (thử lại thì chúng lần lượt báo, không có thông báo cũ chờ sẵn).
+    func presentCloseFailure(_ failed: [TabModel]) {
+        guard let first = failed.first else { return }
+        for tab in failed.dropFirst() { tab.closeFailure = nil }
+        reveal(tabID: first.id)
     }
 
     // MARK: - Cửa sổ
@@ -327,23 +346,17 @@ final class WindowManager: ObservableObject {
 
     // MARK: - Thoát app
 
-    /// Thoát app. Có tab bận ở bất kỳ cửa sổ nào → huỷ thoát. Chốt mọi sổ ở mọi cửa sổ trước (không dừng giữa chừng:
-    /// sổ lưu được vẫn được lưu), nhớ tab đầu tiên lưu lỗi → đưa tab đó lên, thông báo có "Đóng không lưu" (`.quit`),
-    /// huỷ thoát. Chỉ khi mọi sổ lưu được mới đóng mọi editor và cho thoát.
+    /// Thoát app. Có tab bận ở bất kỳ cửa sổ nào hoặc tác vụ thư viện đang chạy → huỷ thoát, không lưu/đóng gì. Còn
+    /// lại thử mọi tab ở mọi cửa sổ (không dừng giữa chừng): tab lưu được thì đóng, tab lưu lỗi giữ nguyên; còn tab lỗi
+    /// → đóng các cửa sổ đã hết tab, đưa tab lỗi đầu tiên lên (thông báo có "Đóng không lưu", `.quit`), huỷ thoát.
+    /// Mọi tab đóng được → thoát.
     func shouldTerminate() -> NSApplication.TerminateReply {
-        let all = windows.flatMap(\.orderedTabs)
-        guard !refuseCloseIfBusy(all) else { return .terminateCancel }
-        var firstFailure: (tab: TabModel, editor: NotebookEditor)?
-        for tab in all {
-            guard let editor = tab.editor else { continue }
-            if !editor.flushAll(), firstFailure == nil { firstFailure = (tab, editor) }
-        }
-        if let failure = firstFailure {
-            reveal(tabID: failure.tab.id)
-            failure.tab.closeFailure = (Self.saveFailureMessage(failure.editor), .quit)
-            return .terminateCancel
-        }
-        for tab in all { tab.editor?.close() }
-        return .terminateNow
+        guard !refuseCloseIfBusy(windows.flatMap(\.orderedTabs), quitting: true) else { return .terminateCancel }
+        let failed = windows.flatMap { $0.closeSavableTabs(failureAction: .quit) }
+        guard !failed.isEmpty else { return .terminateNow }
+        // Còn ít nhất một cửa sổ (có tab lỗi), nên đóng các cửa sổ rỗng không làm app tự thoát.
+        for c in windows where c.strip.count == 0 { c.closeWithoutSaving() }
+        presentCloseFailure(failed)
+        return .terminateCancel
     }
 }
