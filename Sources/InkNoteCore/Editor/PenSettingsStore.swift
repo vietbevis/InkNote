@@ -1,31 +1,10 @@
 import Foundation
 import CoreGraphics
 
-/// Bút yêu thích: màu + độ dày + kiểu nét.
-public struct PenPreset: Codable, Equatable, Identifiable, Sendable {
-    public var id: UUID
-    public var color: RGBA
-    public var width: CGFloat
-    public var style: PenStyle
-
-    public init(id: UUID = UUID(), color: RGBA, width: CGFloat, style: PenStyle) {
-        self.id = id; self.color = color; self.width = width; self.style = style
-    }
-
-    /// Ví dụ "Bút máy · 3,2 pt" (dấu phẩy thập phân).
-    public var label: String {
-        let w = String(format: "%g", Double(width)).replacingOccurrences(of: ".", with: ",")
-        return "\(style.title) · \(w) pt"
-    }
-}
-
-/// Cài đặt bút được nhớ và danh sách bút yêu thích, dùng chung toàn ứng dụng, lưu trong `UserDefaults`.
+/// Cài đặt bút được nhớ và màu gần đây, dùng chung toàn ứng dụng, lưu trong `UserDefaults`.
 /// Test và SNAP luôn truyền `UserDefaults(suiteName:)` riêng — không bao giờ `.standard`.
 public final class PenSettingsStore: @unchecked Sendable {
-    public static let maxPresets = 12
     public static let maxRecentColors = 8
-    /// Phát (object = store) mỗi khi danh sách yêu thích đổi, để UI ở mọi cửa sổ làm mới.
-    public static let presetsDidChange = Notification.Name("InkNote.PenSettingsStore.presetsDidChange")
 
     /// Ứng dụng: `.standard`. Khi chạy dưới XCTest dùng một suite tạm riêng, để test cũ dựng `NotebookEditor`
     /// bằng giá trị mặc định cũng không bao giờ đụng `.standard` của người dùng.
@@ -54,7 +33,6 @@ public final class PenSettingsStore: @unchecked Sendable {
     private enum Key {
         static let pen = "inknote.pen.current"
         static let highlighter = "inknote.pen.highlighter"
-        static let presets = "inknote.pen.presets"
         static let recent = "inknote.pen.recentColors"
     }
 
@@ -93,33 +71,6 @@ public final class PenSettingsStore: @unchecked Sendable {
     public var highlighter: (color: RGBA, width: CGFloat)? {
         get { read(HighlighterRecord.self, Key.highlighter).map { ($0.color, CGFloat($0.width)) } }
         set { write(newValue.map { HighlighterRecord(color: $0.color, width: Double($0.width)) }, Key.highlighter) }
-    }
-
-    public var presets: [PenPreset] { read([PenPreset].self, Key.presets) ?? [] }
-
-    @discardableResult
-    public func addPreset(color: RGBA, width: CGFloat, style: PenStyle) -> Bool {
-        lock.lock()
-        var list = presets
-        guard list.count < Self.maxPresets,
-              !list.contains(where: { $0.color == color && $0.width == width && $0.style == style }) else {
-            lock.unlock(); return false
-        }
-        list.append(PenPreset(color: color, width: width, style: style))
-        write(list, Key.presets)
-        lock.unlock()
-        NotificationCenter.default.post(name: Self.presetsDidChange, object: self)
-        return true
-    }
-
-    public func removePreset(id: UUID) {
-        lock.lock()
-        let list = presets
-        let kept = list.filter { $0.id != id }
-        guard kept.count != list.count else { lock.unlock(); return }
-        write(kept, Key.presets)
-        lock.unlock()
-        NotificationCenter.default.post(name: Self.presetsDidChange, object: self)
     }
 
     /// Không bao giờ có hai màu cùng mã hex (dữ liệu cũ có thể còn trùng do sai số HSB).

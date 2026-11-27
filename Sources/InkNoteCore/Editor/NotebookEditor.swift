@@ -34,7 +34,7 @@ public final class NotebookEditor: ObservableObject {
     @Published public var penStyle: PenStyle = .ballpoint { didSet { if oldValue != penStyle { penSettings.updatePen(style: penStyle, current: (penColor, penWidth, penStyle)) } } }
     @Published public var highlighterColor: RGBA = RGBA.highlighterPalette[0] { didSet { if oldValue != highlighterColor { penSettings.updateHighlighter(color: highlighterColor, current: (highlighterColor, highlighterWidth)) } } }
     @Published public var highlighterWidth: CGFloat = 14 { didSet { if oldValue != highlighterWidth { penSettings.updateHighlighter(width: highlighterWidth, current: (highlighterColor, highlighterWidth)) } } }
-    /// Nơi nhớ bút/dạ quang và bút yêu thích (mặc định dùng chung toàn app; test truyền store riêng).
+    /// Nơi nhớ bút/dạ quang và màu gần đây (mặc định dùng chung toàn app; test truyền store riêng).
     public let penSettings: PenSettingsStore
     @Published public var straightHighlighter = true
     @Published public var eraserMode: EraserMode = .stroke
@@ -173,18 +173,6 @@ public final class NotebookEditor: ObservableObject {
         self.notebook = loaded.notebook
         self.assets = AssetStore(notebookFolder: folder)
         self.ioQueue = Self.ioQueue(for: folder)
-    }
-
-    /// Chọn một bút yêu thích: đặt màu, dày, kiểu và chuyển sang công cụ bút.
-    public func applyPreset(_ p: PenPreset) {
-        penColor = p.color; penWidth = p.width; penStyle = p.style
-        tool = .pen
-    }
-
-    /// Lưu bút hiện tại vào yêu thích; false nếu đã đầy (12) hoặc trùng.
-    @discardableResult
-    public func saveCurrentPenAsPreset() -> Bool {
-        penSettings.addPreset(color: penColor, width: penWidth, style: penStyle)
     }
 
     private nonisolated(unsafe) static var ioQueues: [String: DispatchQueue] = [:]

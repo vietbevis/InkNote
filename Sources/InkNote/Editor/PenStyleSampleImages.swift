@@ -19,23 +19,4 @@ enum PenStyleSampleImages {
         cache[style] = img
         return img
     }
-
-    private struct PresetKey: Hashable { let style: PenStyle; let color: RGBA; let width: CGFloat }
-    private static var presetCache: [PresetKey: NSImage] = [:]
-
-    /// Ảnh bút yêu thích (có màu, không template), cache theo màu / độ dày / kiểu.
-    static func image(for preset: PenPreset) -> NSImage {
-        let key = PresetKey(style: preset.style, color: preset.color, width: preset.width)
-        if let hit = presetCache[key] { return hit }
-        let scale = max(2, NSScreen.main?.backingScaleFactor ?? 2)
-        let img: NSImage
-        if let cg = PenStyleSample.presetImage(style: preset.style, color: preset.color, width: preset.width, scale: scale) {
-            img = NSImage(cgImage: cg, size: PenStyleSample.presetSize)
-        } else {
-            img = NSImage(size: PenStyleSample.presetSize)
-        }
-        img.isTemplate = false
-        presetCache[key] = img
-        return img
-    }
 }

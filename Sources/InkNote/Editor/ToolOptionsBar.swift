@@ -42,8 +42,6 @@ struct ToolOptionsBar: View {
                     .help(s.title)
                 }
             }
-        case .favorites:
-            FavoritePensMenu(editor: editor)
         case .pressure:
             TogglePill(title: "Lực nhấn", symbol: "hand.draw", isOn: $editor.usePressure,
                        help: "Dùng lực nhấn của bút trên bảng vẽ để thay đổi độ dày nét")
@@ -144,43 +142,4 @@ struct ToolOptionsBar: View {
         }
         .padding(.leading, 4)
     }
-}
-
-/// Menu ⭐ Bút yêu thích: chọn bút đã lưu, lưu bút hiện tại, xoá. Làm mới khi danh sách đổi ở bất kỳ cửa sổ nào.
-private struct FavoritePensMenu: View {
-    @ObservedObject var editor: NotebookEditor
-    @State private var presets: [PenPreset] = []
-
-    private var canSave: Bool {
-        presets.count < PenSettingsStore.maxPresets
-            && !presets.contains { $0.color == editor.penColor && $0.width == editor.penWidth && $0.style == editor.penStyle }
-    }
-
-    var body: some View {
-        IconMenu(symbol: "star", help: "Bút yêu thích") {
-            ForEach(presets) { p in
-                Button { editor.applyPreset(p) } label: { Image(nsImage: PenStyleSampleImages.image(for: p)) }
-                    .accessibilityLabel(p.label)
-                    .help(p.label)
-            }
-            if !presets.isEmpty { Divider() }
-            Button("Lưu bút hiện tại") { _ = editor.saveCurrentPenAsPreset(); reload() }
-                .disabled(!canSave)
-            if !presets.isEmpty {
-                Menu("Xoá bút đã lưu") {
-                    ForEach(presets) { p in
-                        Button { editor.penSettings.removePreset(id: p.id); reload() } label: {
-                            Image(nsImage: PenStyleSampleImages.image(for: p))
-                        }
-                        .accessibilityLabel(p.label)
-                        .help(p.label)
-                    }
-                }
-            }
-        }
-        .onAppear(perform: reload)
-        .onReceive(NotificationCenter.default.publisher(for: PenSettingsStore.presetsDidChange)) { _ in reload() }
-    }
-
-    private func reload() { presets = editor.penSettings.presets }
 }

@@ -42,16 +42,6 @@ final class PenStyleSampleTests: XCTestCase {
         }
     }
 
-    func testPresetSampleCarriesPresetColour() throws {
-        let img = try XCTUnwrap(PenStyleSample.presetImage(style: .ballpoint, color: RGBA(0.9, 0.1, 0.1, 1), width: 3, scale: 2))
-        let b = bytes(img)
-        var red = 0
-        for i in stride(from: 0, to: b.count, by: 4) where b[i + 3] == 255 && b[i] > 200 && b[i + 1] < 60 && b[i + 2] < 60 { red += 1 }
-        XCTAssertGreaterThan(red, 50)
-        // Thẻ giấy: góc giữa ảnh gần trắng, không trong suốt.
-        XCTAssertEqual(b[(img.width * 3 + img.width / 2) * 4 + 3], 255)
-    }
-
     func testFountainSampleShowsThickAndThinParts() {
         let g = StrokeGeometry.geometry(for: PenStyleSample.stroke(for: .fountain))
         let widths = g.buckets.map { $0.width }

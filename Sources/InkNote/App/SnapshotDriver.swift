@@ -31,7 +31,7 @@ import SwiftUI
 /// - `shapes`: công cụ Hình (5 loại) + nét bút giữ yên để nắn hình (chữ nhật, tròn), bằng sự kiện chuột thật qua
 ///   `NSWindow.sendEvent`; chọn chữ nhật đã nắn rồi phóng ×2 (ảnh `shapes-page.png`); bảng trắng với mũi tên + elip
 ///   (`shapes-board.png`) (log `SNAP shapes …`);
-/// - `pens`: 4 kiểu nét (đường cong S + đường thẳng) trên trang, nét đứt chậm tẩy một phần, 2 bút yêu thích, bảng trắng ở
+/// - `pens`: 4 kiểu nét (đường cong S + đường thẳng) trên trang, nét đứt chậm tẩy một phần, bảng trắng ở
 ///   độ phóng 0.5 / 2, thanh tuỳ chọn và popover chọn màu (ảnh `pens-page.png`, `pens-board-05.png`, `pens-board-2.png`,
 ///   `pens-toolbar.png`, `pens-colorpicker.png`) (log `SNAP pens …`);
 /// - `lifecycle` (chỉ chạy khi chọn riêng): đóng cửa sổ / thoát app khi bận, khi lưu được, khi lưu lỗi (log `TABS`/`TERM`).
@@ -2472,40 +2472,9 @@ enum SnapshotDriver {
               let png = NSBitmapImageRep(cgImage: out).representation(using: .png, properties: [:]) else { return }
         try? png.write(to: dir.appendingPathComponent("pens-style-samples.png"))
         emit("SNAP pens style-samples ok=\(styles.count)")
-        writeFavoriteSamples(dir: dir)
     }
 
-    /// `pens-favorite-samples.png`: ảnh bút yêu thích (bút chì, bút máy, nét đứt, bút bi đen và một nét rất dày) trên
-    /// nền menu sáng (trái) và tối (phải).
-    private static func writeFavoriteSamples(dir: URL) {
-        let presets = [PenPreset(color: RGBA(0.1, 0.4, 0.8, 1), width: 1.5, style: .pencil),
-                       PenPreset(color: RGBA(0.8, 0.1, 0.1, 1), width: 3.2, style: .fountain),
-                       PenPreset(color: RGBA(0.1, 0.6, 0.3, 1), width: 3, style: .dashed),
-                       PenPreset(color: RGBA(0, 0, 0, 1), width: 2, style: .ballpoint),
-                       PenPreset(color: RGBA(0.9, 0.5, 0.1, 1), width: 20, style: .ballpoint)]
-        let sz = PenStyleSample.presetSize, pad: CGFloat = 12, gap: CGFloat = 8, scale: CGFloat = 3
-        let panelW = sz.width + pad * 2, panelH = (sz.height + gap) * CGFloat(presets.count) - gap + pad * 2
-        guard let ctx = CGContext(data: nil, width: Int(panelW * 2 * scale), height: Int(panelH * scale), bitsPerComponent: 8,
-                                  bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-        ctx.scaleBy(x: scale, y: scale)
-        for (k, bg) in [NSColor(white: 0.97, alpha: 1), NSColor(white: 0.16, alpha: 1)].enumerated() {
-            let x0 = CGFloat(k) * panelW
-            ctx.setFillColor(bg.cgColor)
-            ctx.fill(CGRect(x: x0, y: 0, width: panelW, height: panelH))
-            for (i, p) in presets.enumerated() {
-                guard let cg = PenStyleSampleImages.image(for: p).cgImage(forProposedRect: nil, context: nil, hints: nil) else { continue }
-                ctx.draw(cg, in: CGRect(x: x0 + pad, y: panelH - pad - sz.height - CGFloat(i) * (sz.height + gap),
-                                        width: sz.width, height: sz.height))
-            }
-        }
-        guard let out = ctx.makeImage(),
-              let png = NSBitmapImageRep(cgImage: out).representation(using: .png, properties: [:]) else { return }
-        try? png.write(to: dir.appendingPathComponent("pens-favorite-samples.png"))
-        emit("SNAP pens favorite-samples ok=\(presets.count)")
-    }
-
-    /// Cảnh `pens`: 4 kiểu nét (đường cong S + đường thẳng), nét đứt chậm bị tẩy một phần, bút yêu thích, bảng trắng ở
+    /// Cảnh `pens`: 4 kiểu nét (đường cong S + đường thẳng), nét đứt chậm bị tẩy một phần, bảng trắng ở
     /// độ phóng 0.5 và 2 (hạt bút chì không đứt ở ranh giới tile), thanh tuỳ chọn và popover chọn màu.
     /// Cài đặt bút dùng suite riêng của SNAP (`PenSettingsStore.shared` tự cô lập khi có `INKNOTE_SNAPSHOT_DIR`).
     private static func pensScene(manager: WindowManager, dir: URL) async {
@@ -2569,14 +2538,6 @@ enum SnapshotDriver {
         await wait(0.8)
         capture("pens-page.png", dir: dir)
 
-        // Hai bút yêu thích.
-        ea.penColor = RGBA(0.8, 0.1, 0.1, 1); ea.penWidth = 3; ea.penStyle = .fountain
-        let s1 = ea.saveCurrentPenAsPreset()
-        ea.penColor = RGBA(0.1, 0.4, 0.8, 1); ea.penWidth = 1.5; ea.penStyle = .pencil
-        let s2 = ea.saveCurrentPenAsPreset()
-        let again = ea.saveCurrentPenAsPreset()   // trùng → false
-        let presets = ea.penSettings.presets.count
-
         // Thanh tuỳ chọn của bút + popover chọn màu (bấm nút cầu vồng bằng cây trợ năng).
         ea.tool = .pen
         ea.penStyle = .fountain
@@ -2594,7 +2555,7 @@ enum SnapshotDriver {
                 _ = btn.accessibilityPerformPress()
             } else {
                 // Cây trợ năng của SwiftUI không lộ nút: bấm bằng chuột thật vào vị trí nút cầu vồng (sau 6 ô màu bút).
-                let p = NSPoint(x: 704, y: root.bounds.height - 167)
+                let p = NSPoint(x: 686, y: root.bounds.height - 167)
                 for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                     if let ev = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
@@ -2616,7 +2577,7 @@ enum SnapshotDriver {
             if let btn = findPress(root, label: "Màu tuỳ chọn") {
                 _ = btn.accessibilityPerformPress()
             } else {
-                let p = NSPoint(x: 704, y: root.bounds.height - 167)
+                let p = NSPoint(x: 686, y: root.bounds.height - 167)
                 for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                     if let ev = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
@@ -2629,7 +2590,7 @@ enum SnapshotDriver {
                 NSApp.windows.first(where: { $0 !== window && $0.isVisible && String(describing: type(of: $0)).contains("Popover") })
             }
             if popoverWindow() == nil {
-                let p = NSPoint(x: 704, y: root.bounds.height - 167)
+                let p = NSPoint(x: 686, y: root.bounds.height - 167)
                 for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                     if let ev = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
@@ -2642,7 +2603,7 @@ enum SnapshotDriver {
             }
             for w in NSApp.windows where w !== window && String(describing: type(of: w)).contains("Popover") { w.close() }
         }
-        emit("SNAP pens styles=\(PenStyle.allCases.count) presets=\(presets) dashed-pieces=\(dashedPieces) saved=\(s1),\(s2),dup=\(again) popover=\(popover)")
+        emit("SNAP pens styles=\(PenStyle.allCases.count) dashed-pieces=\(dashedPieces) popover=\(popover)")
 
         // Ảnh minh hoạ của menu "Kiểu nét" (NSMenu đang mở không chụp được): 4 ảnh template xếp dọc như trong menu,
         // nhuộm theo nền sáng / tối.

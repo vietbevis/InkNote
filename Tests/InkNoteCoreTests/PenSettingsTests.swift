@@ -27,23 +27,6 @@ final class PenSettingsTests: XCTestCase {
         return try NotebookEditor(id: id, library: lib, penSettings: store)
     }
 
-    func testUnknownPresetStyleKeepsOtherPresets() throws {
-        let name = "inknote.test.\(UUID().uuidString)"
-        suites.append(name)
-        let defaults = UserDefaults(suiteName: name)!
-        let store = PenSettingsStore(defaults: defaults)
-        XCTAssertTrue(store.addPreset(color: RGBA(1, 0, 0, 1), width: 2, style: .pencil))
-        XCTAssertTrue(store.addPreset(color: RGBA(0, 1, 0, 1), width: 3, style: .fountain))
-        let data = try XCTUnwrap(defaults.data(forKey: "inknote.pen.presets"))
-        var arr = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
-        arr[0]["style"] = "futureStyle"
-        defaults.set(try JSONSerialization.data(withJSONObject: arr), forKey: "inknote.pen.presets")
-        let list = store.presets
-        XCTAssertEqual(list.count, 2)
-        XCTAssertEqual(list[0].style, .ballpoint)
-        XCTAssertEqual(list[1].style, .fountain)
-    }
-
     func testStoreRoundTripsPenAndHighlighter() {
         let s = makeStore()
         XCTAssertNil(s.pen); XCTAssertNil(s.highlighter)
@@ -91,65 +74,8 @@ final class PenSettingsTests: XCTestCase {
         XCTAssertEqual(b.highlighterWidth, 22)
     }
 
-    func testAddPresetDedupAndCap12() {
-        let s = makeStore()
-        XCTAssertTrue(s.addPreset(color: .ink, width: 2, style: .pencil))
-        XCTAssertFalse(s.addPreset(color: .ink, width: 2, style: .pencil))
-        XCTAssertTrue(s.addPreset(color: .ink, width: 2, style: .dashed))
-        for i in 0..<10 { XCTAssertTrue(s.addPreset(color: .ink, width: CGFloat(10 + i), style: .ballpoint)) }
-        XCTAssertEqual(s.presets.count, PenSettingsStore.maxPresets)
-        XCTAssertFalse(s.addPreset(color: .white, width: 1, style: .ballpoint))
-        XCTAssertEqual(PenSettingsStore(defaults: s.defaults).presets, s.presets)
-    }
-
-    func testRemovePreset() {
-        let s = makeStore()
-        s.addPreset(color: .ink, width: 1, style: .ballpoint)
-        s.addPreset(color: .ink, width: 2, style: .ballpoint)
-        let id = s.presets[0].id
-        s.removePreset(id: id)
-        XCTAssertEqual(s.presets.count, 1)
-        XCTAssertEqual(s.presets[0].width, 2)
-    }
-
-    func testPresetChangeNotifies() {
-        let s = makeStore()
-        let exp = expectation(description: "presets")
-        exp.assertForOverFulfill = false
-        let tok = NotificationCenter.default.addObserver(forName: PenSettingsStore.presetsDidChange, object: s, queue: nil) { _ in exp.fulfill() }
-        s.addPreset(color: .ink, width: 1, style: .ballpoint)
-        wait(for: [exp], timeout: 1)
-        NotificationCenter.default.removeObserver(tok)
-    }
-
-    func testApplyPresetSetsPenAndTool() throws {
-        let s = makeStore()
-        let ed = try makeEditor(s)
-        ed.tool = .highlighter
-        let p = PenPreset(id: UUID(), color: RGBA(0.1, 0.5, 0.2), width: 5, style: .fountain)
-        ed.applyPreset(p)
-        XCTAssertEqual(ed.penColor, p.color)
-        XCTAssertEqual(ed.penWidth, 5)
-        XCTAssertEqual(ed.penStyle, .fountain)
-        XCTAssertEqual(ed.tool, .pen)
-    }
-
-    func testSaveCurrentPenAsPreset() throws {
-        let s = makeStore()
-        let ed = try makeEditor(s)
-        ed.penStyle = .dashed
-        XCTAssertTrue(ed.saveCurrentPenAsPreset())
-        XCTAssertFalse(ed.saveCurrentPenAsPreset())
-        XCTAssertEqual(s.presets.first?.style, .dashed)
-    }
-
-    func testPresetLabelVietnamese() {
-        XCTAssertEqual(PenPreset(id: UUID(), color: .ink, width: 3.2, style: .fountain).label, "Bút máy · 3,2 pt")
-        XCTAssertEqual(PenPreset(id: UUID(), color: .ink, width: 2, style: .ballpoint).label, "Bút bi · 2 pt")
-    }
-
     func testSectionsForPenAndShape() {
-        XCTAssertEqual(ToolOptionsModel.sections(for: .pen, hasSelection: false), [.favorites, .colors, .widths, .penStyle, .pressure])
+        XCTAssertEqual(ToolOptionsModel.sections(for: .pen, hasSelection: false), [.colors, .widths, .penStyle, .pressure])
         XCTAssertEqual(ToolOptionsModel.sections(for: .shape, hasSelection: false), [.shapeKind, .colors, .widths, .penStyle])
     }
 

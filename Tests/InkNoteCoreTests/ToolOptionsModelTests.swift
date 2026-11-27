@@ -3,8 +3,8 @@ import XCTest
 
 final class ToolOptionsModelTests: XCTestCase {
     func testPenShowsColorsWidthsPressure() {
-        XCTAssertEqual(ToolOptionsModel.sections(for: .pen, hasSelection: false), [.favorites, .colors, .widths, .penStyle, .pressure])
-        XCTAssertEqual(ToolOptionsModel.sections(for: .pen, hasSelection: true), [.favorites, .colors, .widths, .penStyle, .pressure])
+        XCTAssertEqual(ToolOptionsModel.sections(for: .pen, hasSelection: false), [.colors, .widths, .penStyle, .pressure])
+        XCTAssertEqual(ToolOptionsModel.sections(for: .pen, hasSelection: true), [.colors, .widths, .penStyle, .pressure])
     }
 
     func testLassoDependsOnSelection() {
