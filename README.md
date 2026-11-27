@@ -47,7 +47,7 @@ Hiệu năng:
 - **Chỉ mục không gian**: `SpatialGrid` (lưới 256 pt) giúp tẩy, chọn, dựng vùng bẩn trên 50.000 nét mà không quét hết.
 - **Ngoài main thread**: dựng thumbnail (`ThumbnailService`), giải mã ảnh, nhập/xuất tài liệu, mở sổ, đổi tên/nhân bản và ghi đĩa (hàng đợi I/O theo từng sổ, ghi nguyên tử). Khi đóng cửa sổ hoặc về thư viện, chữ đang nhập, `camera.json` và sổ được chốt trước khi huỷ view.
 
-Cấu trúc thư mục: `Sources/InkNoteCore/{Models,Geometry,Rendering,Storage,Import,Editor,Tabs}`, `Sources/InkNote/{App,Canvas,Whiteboard,Editor,Library,Tabs,Theme,Views,Windows}`, `Tests/InkNoteCoreTests`. `Windows/` giữ `WindowManager` (cửa sổ, tab đang chọn, bảng sổ đang mở, kéo tab) và `InkWindowController` (một cửa sổ + dải tab); `Tabs/` là thanh tab tự vẽ; `InkNoteCore/Tabs` là phần thuần logic (dải tab, hình học, máy trạng thái kéo, bảng sổ đang mở).
+Cấu trúc thư mục: `Sources/InkNoteCore/{Models,Geometry,Rendering,Storage,Import,Editor,Tabs}`, `Sources/InkNote/{App,Canvas,Whiteboard,Editor,Library,Tabs,Theme,Views,Windows}`, `Tests/InkNoteCoreTests`. `Windows/` giữ `WindowManager` (cửa sổ, tab đang chọn, bảng sổ đang mở, kéo tab), `InkWindowController` (một cửa sổ + dải tab: nội dung cửa sổ là một `NSView` thường, lớp tab `tabLayer` ở dưới, `WindowChromeHostingView` — thanh tab và ảnh chụp khi kéo — ở trên), `TabViewHost` (mỗi tab một `NSHostingView` riêng, chỉ ẩn/hiện khi đổi tab, đi theo tab sang cửa sổ khác) và `TabViewKeeper` (bỏ view của tab nền rảnh 10 phút, vượt 6 view hoặc khi áp lực bộ nhớ); `Tabs/` là thanh tab tự vẽ; `InkNoteCore/Tabs` là phần thuần logic (dải tab, hình học, máy trạng thái kéo, bảng sổ đang mở, chính sách giữ view của tab `TabViewRetention`).
 
 ## Build, test, chạy
 
@@ -76,7 +76,7 @@ INKNOTE_LIBRARY_ROOT=/tmp/samplelib .build/debug/InkNote
 | `INKNOTE_LIBRARY_ROOT` | Dùng thư mục này làm thư viện thay cho Application Support (có hiệu lực cả ở bản release). Thư mục không dùng được thì cảnh báo và lùi về mặc định. |
 | `INKNOTE_SNAPSHOT_DIR` | Chỉ bản debug: app tự chụp cửa sổ (thư viện, sổ, các công cụ, bảng trắng) vào thư mục này rồi thoát. Bắt buộc kèm `INKNOTE_LIBRARY_ROOT`; từ chối chạy trên thư viện thật. |
 | `INKNOTE_SNAPSHOT_APPEARANCE` | `light` hoặc `dark`: ép giao diện khi chụp. |
-| `INKNOTE_SNAPSHOT_ONLY` | Chỉ bản debug: chỉ chụp một cảnh (`tabs`, `windows`, `lifecycle`, `drag`). |
+| `INKNOTE_SNAPSHOT_ONLY` | Chỉ bản debug: chỉ chụp một cảnh (`tabs`, `switch`, `windows`, `lifecycle`, `drag`, `keep`). |
 
 ## Định dạng lưu trữ
 

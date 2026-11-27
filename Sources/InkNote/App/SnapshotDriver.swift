@@ -609,6 +609,7 @@ enum SnapshotDriver {
         await keepDiscardClose(k)
         await keepCap(k, manager: manager)
         await keepPressure(k, manager: manager)
+        await keepMenu(k)
         // (Bước mới chèn ở đây.)
         await keepCloseHidden(k, manager: manager)
     }
@@ -664,7 +665,8 @@ enum SnapshotDriver {
         emit("PROBE keep-switch-board hosts=\(ViewBuildProbe.hosts) canvases=\(ViewBuildProbe.canvases)")
     }
 
-    /// Cửa sổ 2 (tab thư viện): đưa cửa sổ 1 rồi cửa sổ 2 lên trước, thu nhỏ rồi mở lại cửa sổ 2. Trả cửa sổ 2 (để mở).
+    /// Cửa sổ 2 (tab thư viện): đưa cửa sổ 1 rồi cửa sổ 2 lên trước, thu nhỏ rồi mở lại cửa sổ 2 — không dựng lại host,
+    /// canvas hay `TabContentView.body` nào (`bodies=0`: đổi cửa sổ trước chỉ làm mới menu). Trả cửa sổ 2 (để mở).
     private static func keepFront(_ k: KeepTabs, manager: WindowManager) async -> InkWindowController {
         let w2 = manager.newWindow(cascadeFrom: k.c1)
         try? await Task.sleep(for: .seconds(1))
@@ -885,8 +887,8 @@ enum SnapshotDriver {
              + "closed=\(closed && editor.isClosed && k.c1.tabs[k.board.id] == nil)")
     }
 
-    /// Thêm 7 tab thư viện vào cửa sổ 1, chọn lần lượt cách nhau 0,3 s: cả app chỉ còn 6 view (`live`), là 5 tab mới
-    /// nhất + tab đang chọn của w2 (`recentKept`).
+    /// Thêm 7 tab thư viện vào cửa sổ 1, chọn lần lượt cách nhau 0,3 s: cả app chỉ còn 6 view (`live`), là tab đang
+    /// chọn của mỗi cửa sổ khác (w2, và cửa sổ cảnh trước để lại) + các tab mới nhất của cửa sổ 1 (`recentKept`).
     private static func keepCap(_ k: KeepTabs, manager: WindowManager) async {
         var added: [TabModel] = []
         for _ in 0..<7 {
@@ -896,7 +898,9 @@ enum SnapshotDriver {
             try? await Task.sleep(for: .seconds(0.3))
         }
         try? await Task.sleep(for: .seconds(0.5))
-        let recentKept = added.suffix(5).allSatisfy { $0.view.map { !$0.isDiscarding } ?? false }
+        // Tab đang chọn của mỗi cửa sổ khác cũng tính vào giới hạn (các cảnh trước có thể để lại thêm cửa sổ).
+        let keptHere = manager.tabViews.retention.maxLiveViews - (manager.windows.count - 1)
+        let recentKept = added.suffix(keptHere).allSatisfy { $0.view.map { !$0.isDiscarding } ?? false }
         emit("PROBE keep-cap live=\(manager.tabViews.liveCount) recentKept=\(recentKept)")
     }
 
@@ -913,6 +917,36 @@ enum SnapshotDriver {
         try? await Task.sleep(for: .seconds(1))
         let after = ViewBuildProbe.footprintMB()
         emit("PROBE keep-pressure live=\(manager.tabViews.liveCount) before=\(before) after=\(after)")
+    }
+
+    /// Menu đi theo cửa sổ trước: A được chọn ở cửa sổ 1 (đang ở trước) → "Xuất PDF…" bật; đưa cửa sổ 2 (thư viện) lên
+    /// trước → tắt.
+    private static func keepMenu(_ k: KeepTabs) async {
+        guard let w2 = k.w2 else { emit("PROBE keep-menu no window 2"); return }
+        /// SwiftUI chỉ chép trạng thái lệnh vào menu con khi menu sắp mở (`menuNeedsUpdate` của delegate): gọi như AppKit
+        /// gọi lúc mở menu rồi `update()`, sau đó đọc mục.
+        func exportEnabled() async -> Bool? {
+            try? await Task.sleep(for: .seconds(0.3))
+            func find(_ menu: NSMenu?) -> NSMenuItem? {
+                for item in menu?.items ?? [] {
+                    if item.title == "Xuất PDF…" { return item }
+                    if let sub = item.submenu {
+                        sub.delegate?.menuNeedsUpdate?(sub)
+                        if let found = find(sub) { return found }
+                    }
+                }
+                return nil
+            }
+            NSApp.mainMenu?.update()
+            return find(NSApp.mainMenu)?.isEnabled
+        }
+        k.c1.select(k.pdf.id)
+        k.c1.window.makeKeyAndOrderFront(nil)
+        let editorFront = await exportEnabled()
+        w2.window.makeKeyAndOrderFront(nil)
+        let libraryFront = await exportEnabled()
+        emit("PROBE keep-menu editorFront=\(editorFront.map(String.init) ?? "none") "
+             + "libraryFront=\(libraryFront.map(String.init) ?? "none")")
     }
 
     /// Bấm "OK" trên thông báo đang gắn ở `window` rồi chờ thông báo tắt hẳn (tối đa ~2 s).

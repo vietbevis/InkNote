@@ -59,13 +59,15 @@ struct InkNoteApp: App {
     /// Không còn `WindowGroup`: cửa sổ do `WindowManager` tạo (AppKit). Cảnh `Settings` rỗng chỉ để gắn menu lệnh.
     var body: some Scene {
         Settings { EmptyView() }
-            .commands { InkNoteCommands(manager: WindowManager.shared) }
+            .commands { InkNoteCommands(manager: .shared, menu: WindowManager.shared.menu) }
     }
 }
 
-/// Menu lệnh nhắm vào tab đang chọn của cửa sổ đang ở trước (`manager.activeTab` / `activeEditor`).
+/// Menu lệnh nhắm vào tab đang chọn của cửa sổ đang ở trước (`manager.activeTab` / `activeEditor`). Chạy lại khi
+/// `menu` phát (cửa sổ trước, tab đang chọn hay tác vụ thư viện đổi), không theo `manager`.
 struct InkNoteCommands: Commands {
-    @ObservedObject var manager: WindowManager
+    let manager: WindowManager
+    @ObservedObject var menu: MenuTarget
 
     private var editor: NotebookEditor? { manager.activeEditor }
     /// Lệnh cần sổ: chỉ bật khi tab đang chọn mở sổ và không bận nhập/xuất.

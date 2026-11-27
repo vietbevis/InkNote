@@ -3,8 +3,14 @@ import Combine
 import InkNoteCore
 import SwiftUI
 
-/// Bộ quản lý cửa sổ: danh sách cửa sổ, cửa sổ đang ở trước và tab đang chọn của nó (menu lệnh nhắm vào đó),
-/// thư viện + bảng sổ đang mở dùng chung, trạng thái bận của thư viện.
+/// Đích của menu lệnh: phát (`objectWillChange`) khi danh sách cửa sổ, cửa sổ đang ở trước, tab đang chọn của nó, trạng
+/// thái của tab đó hay tác vụ thư viện đổi. `InkNoteCommands` quan sát đối tượng này chứ không quan sát `WindowManager`,
+/// để đổi cửa sổ trước chỉ làm mới menu, không chạy lại view của mọi tab.
+@MainActor
+final class MenuTarget: ObservableObject {}
+
+/// Bộ quản lý cửa sổ: danh sách cửa sổ, cửa sổ đang ở trước và tab đang chọn của nó (menu lệnh nhắm vào đó, qua `menu`),
+/// thư viện + bảng sổ đang mở dùng chung, trạng thái bận của thư viện (thay đổi duy nhất mà `objectWillChange` phát).
 @MainActor
 final class WindowManager: ObservableObject {
     /// `static let` khởi tạo lười: `LibraryStore()` chỉ được tạo ở lần truy cập đầu, không trong `App.init`.
@@ -21,14 +27,21 @@ final class WindowManager: ObservableObject {
     let registry = OpenNotebookRegistry()
     /// Kéo tab (một lúc chỉ một tab được kéo, trong mọi cửa sổ).
     let drag = TabDragController()
-    @Published private(set) var windows: [InkWindowController] = []
+    /// Menu lệnh quan sát đối tượng này (xem `MenuTarget`).
+    let menu = MenuTarget()
+    private(set) var windows: [InkWindowController] = [] {
+        willSet { menu.objectWillChange.send() }
+    }
     /// Bỏ view của tab nền rảnh lâu, vượt giới hạn hoặc khi áp lực bộ nhớ (dựng ở cửa sổ đầu tiên).
     lazy var tabViews = TabViewKeeper(manager: self)
-    @Published private(set) var front: InkWindowController? {
+    private(set) var front: InkWindowController? {
+        willSet { menu.objectWillChange.send() }
         didSet { if front !== oldValue { watchFront() } }
     }
     /// Tác vụ thư viện đang chạy (tạo, nhập, đổi tên, nhân bản…) và tab đã khởi động nó (chỉ tab đó hiện lớp phủ).
-    @Published var libraryBusy: LibraryBusy?
+    @Published var libraryBusy: LibraryBusy? {
+        willSet { menu.objectWillChange.send() }
+    }
 
     private var frontWatch: Set<AnyCancellable> = []
     private var tabWatch: AnyCancellable?
@@ -118,6 +131,7 @@ final class WindowManager: ObservableObject {
                                     frame: frame ?? source.map(Self.cascadedFrame(from:)) ?? Self.defaultFrame(),
                                     floatingSnapshot: floatingSnapshot)
         windows.append(c)
+        tabViews.scheduleEvaluation()   // cửa sổ mới thêm một tab đang chọn: giữ tổng số view trong giới hạn
         if activate {
             c.window.makeKeyAndOrderFront(nil)
             front = c
@@ -238,20 +252,21 @@ final class WindowManager: ObservableObject {
         }
     }
 
-    /// Menu lệnh quan sát `front` và tab đang chọn của nó (nối lại khi một trong hai đổi).
+    /// Menu lệnh (`menu`) quan sát thanh tab của `front` và tab đang chọn của nó (nối lại khi một trong hai đổi).
     private func watchFront() {
         frontWatch = []
         tabWatch = nil
         guard let c = front else { return }
-        c.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
+        let menu = self.menu
+        c.$strip
+            .sink { _ in menu.objectWillChange.send() }
             .store(in: &frontWatch)
         // `$strip` phát trong willSet: dùng id được phát ra (tab đã có trong `c.tabs`).
         c.$strip.map(\.selected).removeDuplicates()
             .sink { [weak self, weak c] selected in
                 guard let self else { return }
                 self.tabWatch = selected.flatMap { c?.tabs[$0] }?.objectWillChange
-                    .sink { [weak self] _ in self?.objectWillChange.send() }
+                    .sink { _ in menu.objectWillChange.send() }
             }
             .store(in: &frontWatch)
     }
