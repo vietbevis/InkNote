@@ -32,6 +32,7 @@ struct ToolOptionsBar: View {
         case .colors:
             if tool == .text { TextColorControls(editor: editor, style: editor.textStyle) } else { colors(for: tool) }
         case .widths: widths(for: tool)
+        case .penStyle, .favorites: EmptyView() // Task 4 dựng giao diện.
         case .pressure:
             TogglePill(title: "Lực nhấn", symbol: "hand.draw", isOn: $editor.usePressure,
                        help: "Dùng lực nhấn của bút trên bảng vẽ để thay đổi độ dày nét")

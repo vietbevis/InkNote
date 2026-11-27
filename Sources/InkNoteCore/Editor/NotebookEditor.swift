@@ -27,13 +27,15 @@ public final class NotebookEditor: ObservableObject {
     @Published public var tool: Tool = .pen {
         didSet { if oldValue != tool { toolDidChange(from: oldValue) } }
     }
-    @Published public var penColor: RGBA = .ink
+    @Published public var penColor: RGBA = .ink { didSet { if oldValue != penColor { savePenSettings() } } }
     @Published public var shapeKind: ShapeKind = .rectangle
-    @Published public var penWidth: CGFloat = 2.0
+    @Published public var penWidth: CGFloat = 2.0 { didSet { if oldValue != penWidth { savePenSettings() } } }
     /// Kiểu nét của bút và công cụ Hình (bút dạ quang không có kiểu).
-    @Published public var penStyle: PenStyle = .ballpoint
-    @Published public var highlighterColor: RGBA = RGBA.highlighterPalette[0]
-    @Published public var highlighterWidth: CGFloat = 14
+    @Published public var penStyle: PenStyle = .ballpoint { didSet { if oldValue != penStyle { savePenSettings() } } }
+    @Published public var highlighterColor: RGBA = RGBA.highlighterPalette[0] { didSet { if oldValue != highlighterColor { saveHighlighterSettings() } } }
+    @Published public var highlighterWidth: CGFloat = 14 { didSet { if oldValue != highlighterWidth { saveHighlighterSettings() } } }
+    /// Nơi nhớ bút/dạ quang và bút yêu thích (mặc định dùng chung toàn app; test truyền store riêng).
+    public let penSettings: PenSettingsStore
     @Published public var straightHighlighter = true
     @Published public var eraserMode: EraserMode = .stroke
     @Published public var eraserSize: CGFloat = 14
@@ -149,9 +151,9 @@ public final class NotebookEditor: ObservableObject {
     }
 
     /// Mở đồng bộ (đọc đĩa trên main) — dùng cho test/công cụ; UI dùng `open(id:library:)`.
-    public convenience init(id: UUID, library: LibraryStore) throws {
+    public convenience init(id: UUID, library: LibraryStore, penSettings: PenSettingsStore = .shared) throws {
         let folder = library.folder(for: id)
-        self.init(id: id, folder: folder, loaded: try Self.loadFromDisk(folder: folder))
+        self.init(id: id, folder: folder, loaded: try Self.loadFromDisk(folder: folder), penSettings: penSettings)
     }
 
     /// Mở sổ: đọc + giải mã trên luồng nền, chỉ dựng editor trên main.
@@ -161,13 +163,31 @@ public final class NotebookEditor: ObservableObject {
         return NotebookEditor(id: id, folder: folder, loaded: loaded)
     }
 
-    init(id: UUID, folder: URL, loaded: LoadedNotebook) {
+    init(id: UUID, folder: URL, loaded: LoadedNotebook, penSettings: PenSettingsStore = .shared) {
+        self.penSettings = penSettings
+        if let p = penSettings.pen { penColor = p.color; penWidth = p.width; penStyle = p.style }
+        if let h = penSettings.highlighter { highlighterColor = h.color; highlighterWidth = h.width }
         self.id = id
         self.folder = folder
         self.boardCamera = loaded.camera
         self.notebook = loaded.notebook
         self.assets = AssetStore(notebookFolder: folder)
         self.ioQueue = Self.ioQueue(for: folder)
+    }
+
+    private func savePenSettings() { penSettings.pen = (penColor, penWidth, penStyle) }
+    private func saveHighlighterSettings() { penSettings.highlighter = (highlighterColor, highlighterWidth) }
+
+    /// Chọn một bút yêu thích: đặt màu, dày, kiểu và chuyển sang công cụ bút.
+    public func applyPreset(_ p: PenPreset) {
+        penColor = p.color; penWidth = p.width; penStyle = p.style
+        tool = .pen
+    }
+
+    /// Lưu bút hiện tại vào yêu thích; false nếu đã đầy (12) hoặc trùng.
+    @discardableResult
+    public func saveCurrentPenAsPreset() -> Bool {
+        penSettings.addPreset(color: penColor, width: penWidth, style: penStyle)
     }
 
     private nonisolated(unsafe) static var ioQueues: [String: DispatchQueue] = [:]
