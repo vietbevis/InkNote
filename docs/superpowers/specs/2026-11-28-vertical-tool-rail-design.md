@@ -8,7 +8,7 @@ The user wants choosing a pen to be one click. Today the top floating bar holds 
 
 ## Goals
 
-- **Tool rail on the right.** A vertical floating panel on the trailing edge of the canvas, centred vertically, 16 pt from the edge, in both notebook and whiteboard. It holds, top to bottom:
+- **Tool rail on the left.** A vertical floating panel on the leading edge of the canvas (right of the page sidebar when it is shown), centred vertically, 24 pt from the edge, in both notebook and whiteboard. (First built on the right at 16 pt; on 2026-11-28 the user asked to move it to the left with more room: "chuyển toolbar bên phải sang bên trái nhé, cách lề 1 khoảng ra đừng để sát quá".) It holds, top to bottom:
   1. Bút máy (fountain)
   2. Bút chì (pencil)
   3. Bút dạ quang (highlighter)
@@ -19,7 +19,7 @@ The user wants choosing a pen to be one click. Today the top floating bar holds 
 
   The pen order is the user's. Icons only, with the same 32 pt buttons and selected look as today.
 - **Each pen remembers its own colour and width.** The four pen-style buttons and the highlighter each keep their own colour and width, saved between launches like today's pen settings. Clicking a pen restores its colour and width. Changing the colour or width while a pen is active changes only that pen.
-- **No custom tooltip.** The user dropped it on 2026-11-28 ("K cần tooltip đâu"). Rail buttons keep the shared `IconButton` behaviour (accessibility label, system help text).
+- **No custom tooltip.** The user dropped it on 2026-11-28 ("K cần tooltip đâu") and confirmed the system help text on the buttons is fine ("Giữ lại cái chú thích đó là oke rồi"). Rail buttons keep the shared `IconButton` behaviour (accessibility label, system help text).
 - **Options stay on top, centred.** The options capsule (colours, widths, pressure, …) stays a horizontal capsule at the top centre of the canvas, now alone. It keeps its horizontal scroll fallback for narrow windows. The bar is always one row, so the page's top inset becomes one fixed value.
 
 ## Non-goals
