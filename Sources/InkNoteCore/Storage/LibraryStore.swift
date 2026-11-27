@@ -6,13 +6,16 @@ import Foundation
 @MainActor
 public final class LibraryStore: ObservableObject {
     @Published public private(set) var notebooks: [NotebookMeta] = []
+    /// Sổ đã xoá còn trong `.trash`, xoá gần nhất đứng đầu (bằng nhau thì theo id).
+    @Published public private(set) var trashed: [TrashedNotebook] = []
     @Published public private(set) var thumbnailVersion = 0
     public let root: URL
     private let moveToTrash: Bool
 
     /// - Parameters:
     ///   - root: thư mục chứa các sổ (nil = `defaultRoot()`: biến môi trường INKNOTE_LIBRARY_ROOT hoặc Application Support).
-    ///   - moveToTrash: xoá vào Thùng rác (mặc định); test truyền `false` để xoá hẳn.
+    ///   - moveToTrash: chỉ áp dụng khi xoá vĩnh viễn (purge, dọn sạch, tự xoá sau 30 ngày): `true` (mặc định) chuyển vào
+    ///     Thùng rác của macOS, `false` (test) xoá hẳn. `delete` luôn chuyển sổ vào `.trash` trong thư viện.
     public init(root: URL? = nil, moveToTrash: Bool = true) {
         self.root = root ?? Self.defaultRoot()
         self.moveToTrash = moveToTrash
@@ -54,6 +57,10 @@ public final class LibraryStore: ObservableObject {
     public func folder(for id: UUID) -> URL { root.appendingPathComponent(id.uuidString, isDirectory: true) }
     public func thumbnailURL(for id: UUID) -> URL { folder(for: id).appendingPathComponent("thumb.png") }
 
+    public var trashRoot: URL { root.appendingPathComponent(LibraryTrash.folderName, isDirectory: true) }
+    public func trashFolder(for id: UUID) -> URL { trashRoot.appendingPathComponent(id.uuidString, isDirectory: true) }
+    public func trashThumbnailURL(for id: UUID) -> URL { trashFolder(for: id).appendingPathComponent("thumb.png") }
+
     public func reload() {
         let dirs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         var list: [NotebookMeta] = []
@@ -66,6 +73,7 @@ public final class LibraryStore: ObservableObject {
             }
         }
         notebooks = list.sorted { $0.modified > $1.modified }
+        trashed = Self.scanTrash(trashRoot)
         thumbnailVersion += 1
     }
 
@@ -160,13 +168,105 @@ public final class LibraryStore: ObservableObject {
         return true
     }
 
-    /// Chuyển vào Thùng rác (có thể khôi phục).
-    public func delete(_ id: UUID) {
-        if moveToTrash {
-            try? FileManager.default.trashItem(at: folder(for: id), resultingItemURL: nil)
-        } else {
-            try? FileManager.default.removeItem(at: folder(for: id))
+    /// Đọc `.trash`: chỉ thư mục tên UUID đọc được meta; ngày xoá lấy từ `deleted.json`, hỏng/thiếu thì dùng ngày sửa thư mục.
+    private static func scanTrash(_ trashRoot: URL) -> [TrashedNotebook] {
+        let fm = FileManager.default
+        let dirs = (try? fm.contentsOfDirectory(at: trashRoot, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        var list: [TrashedNotebook] = []
+        for d in dirs where UUID(uuidString: d.lastPathComponent) != nil {
+            let meta: NotebookMeta
+            if let m = try? NotebookIO.readMeta(from: d) {
+                meta = m
+            } else if let nb = try? NotebookIO.read(from: d) {
+                meta = NotebookMeta(id: nb.id, title: nb.title, modified: nb.modified, pageCount: nb.pages.count, kind: nb.kind)
+            } else {
+                continue
+            }
+            let deletedAt: Date
+            if let data = try? Data(contentsOf: d.appendingPathComponent(LibraryTrash.deletedFile)),
+               let rec = try? JSONDecoder().decode(TrashDeletedRecord.self, from: data) {
+                deletedAt = rec.deletedAt
+            } else {
+                let values = try? d.resourceValues(forKeys: [.contentModificationDateKey])
+                deletedAt = values?.contentModificationDate ?? Date()
+            }
+            list.append(TrashedNotebook(meta: meta, deletedAt: deletedAt))
+        }
+        return list.sorted { $0.deletedAt != $1.deletedAt ? $0.deletedAt > $1.deletedAt : $0.id.uuidString < $1.id.uuidString }
+    }
+
+    /// Chuyển sổ vào `.trash` (khôi phục được 30 ngày). Không có thư mục sổ hoặc chuyển lỗi thì trả `false`, không đổi gì.
+    @discardableResult
+    public func delete(_ id: UUID, now: Date = Date()) -> Bool {
+        let fm = FileManager.default
+        let src = folder(for: id), dst = trashFolder(for: id)
+        guard fm.fileExists(atPath: src.path) else { return false }
+        do {
+            try fm.createDirectory(at: trashRoot, withIntermediateDirectories: true)
+            if fm.fileExists(atPath: dst.path) { _ = removeFolder(dst) }
+            try fm.moveItem(at: src, to: dst)
+        } catch {
+            NSLog("InkNote: delete failed: \(error)")
+            return false
+        }
+        try? fm.setAttributes([.modificationDate: now], ofItemAtPath: dst.path)
+        if let data = try? JSONEncoder().encode(TrashDeletedRecord(deletedAt: now)) {
+            try? data.write(to: dst.appendingPathComponent(LibraryTrash.deletedFile), options: .atomic)
         }
         reload()
+        return true
+    }
+
+    /// Đưa sổ từ `.trash` về thư viện. `meta.json` giữ nguyên nên `modified` không đổi.
+    @discardableResult
+    public func restore(_ id: UUID) -> TrashRestoreResult {
+        let fm = FileManager.default
+        let src = trashFolder(for: id), dst = folder(for: id)
+        if fm.fileExists(atPath: dst.path) { return .alreadyInLibrary }
+        guard fm.fileExists(atPath: src.path) else { return .failed }
+        do { try fm.moveItem(at: src, to: dst) } catch {
+            NSLog("InkNote: restore failed: \(error)")
+            return .failed
+        }
+        try? fm.removeItem(at: dst.appendingPathComponent(LibraryTrash.deletedFile))
+        reload()
+        return .restored
+    }
+
+    /// Xoá vĩnh viễn một sổ trong `.trash`; đã mất sẵn thì coi như thành công.
+    @discardableResult
+    public func purge(_ id: UUID) -> Bool {
+        let ok = removeFolder(trashFolder(for: id))
+        reload()
+        return ok
+    }
+
+    /// Xoá vĩnh viễn mọi sổ trong `.trash`; trả số sổ đã xoá.
+    @discardableResult
+    public func emptyTrash() -> Int {
+        let n = trashed.filter { removeFolder(trashFolder(for: $0.id)) }.count
+        reload()
+        return n
+    }
+
+    /// Xoá vĩnh viễn các sổ đã quá 30 ngày; trả id đã xoá.
+    @discardableResult
+    public func purgeExpired(now: Date = Date()) -> [UUID] {
+        let ids = trashed.filter { $0.isExpired(now: now) }.map(\.id).filter { removeFolder(trashFolder(for: $0)) }
+        reload()
+        return ids
+    }
+
+    /// `trashItem` (vào Thùng rác macOS) khi `moveToTrash`, ngược lại xoá hẳn. Thư mục không còn thì trả `true`.
+    private func removeFolder(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return true }
+        do {
+            if moveToTrash { try fm.trashItem(at: url, resultingItemURL: nil) } else { try fm.removeItem(at: url) }
+            return true
+        } catch {
+            NSLog("InkNote: purge failed: \(error)")
+            return false
+        }
     }
 }

@@ -74,13 +74,158 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertEqual(try store.load(id).title, "Gốc")
     }
 
+    private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    private let day: TimeInterval = 86_400
+
+    private func make(_ store: LibraryStore, _ title: String) throws -> UUID {
+        try store.createNotebook(title: title, style: .lined, size: .a4Portrait, paperColor: .white)
+    }
+
+    private func deletedFile(_ store: LibraryStore, _ id: UUID) -> URL {
+        store.trashFolder(for: id).appendingPathComponent(LibraryTrash.deletedFile)
+    }
+
     func testDelete() throws {
         let store = makeStore()
-        let id = try store.createNotebook(title: "X", style: .lined, size: .a4Portrait, paperColor: .white)
-        let other = try store.createNotebook(title: "Y", style: .lined, size: .a4Portrait, paperColor: .white)
-        store.delete(id)
-        XCTAssertEqual(store.notebooks.map(\.id), [other])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: store.folder(for: id).path))
+        let x = try make(store, "X")
+        let y = try make(store, "Y")
+        XCTAssertTrue(store.delete(x, now: now))
+        XCTAssertEqual(store.notebooks.map(\.id), [y])
+        XCTAssertEqual(store.trashed.map(\.id), [x])
+        XCTAssertEqual(store.trashed[0].deletedAt, now)
+        XCTAssertEqual(store.trashed[0].meta.title, "X")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.folder(for: x).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.trashFolder(for: x).path))
+        let data = try Data(contentsOf: deletedFile(store, x))
+        struct D: Decodable { var deletedAt: Date }
+        XCTAssertEqual(try JSONDecoder().decode(D.self, from: data).deletedAt, now)
+    }
+
+    func testDeleteMissingNotebookReturnsFalse() {
+        let store = makeStore()
+        XCTAssertFalse(store.delete(UUID(), now: now))
+        XCTAssertTrue(store.trashed.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.trashRoot.path))
+    }
+
+    func testTrashSurvivesReload() throws {
+        let store = makeStore()
+        let x = try make(store, "X")
+        store.delete(x, now: now)
+        let again = LibraryStore(root: store.root, moveToTrash: false)
+        XCTAssertEqual(again.trashed.map(\.id), [x])
+        XCTAssertEqual(again.trashed[0].deletedAt, now)
+        XCTAssertEqual(again.trashed[0].meta.kind, store.trashed[0].meta.kind)
+        XCTAssertTrue(again.notebooks.isEmpty)
+    }
+
+    func testRestoreBringsBackWithOriginalModifiedDate() throws {
+        let store = makeStore()
+        let x = try make(store, "X")
+        let modified = try XCTUnwrap(store.notebooks.first { $0.id == x }).modified
+        store.delete(x, now: now)
+        XCTAssertEqual(store.restore(x), .restored)
+        XCTAssertEqual(store.notebooks.first { $0.id == x }?.modified, modified)
+        XCTAssertTrue(store.trashed.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.trashFolder(for: x).path))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: store.folder(for: x).appendingPathComponent(LibraryTrash.deletedFile).path))
+    }
+
+    func testRestoreRefusesWhenLibraryHasSameID() throws {
+        let store = makeStore()
+        let x = try make(store, "X")
+        store.delete(x, now: now)
+        try FileManager.default.copyItem(at: store.trashFolder(for: x), to: store.folder(for: x))
+        XCTAssertEqual(store.restore(x), .alreadyInLibrary)
+        XCTAssertEqual(store.trashed.map(\.id), [x])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.trashFolder(for: x).path))
+    }
+
+    func testRestoreOfUnknownIDFails() {
+        XCTAssertEqual(makeStore().restore(UUID()), .failed)
+    }
+
+    func testPurgeRemovesOutright() throws {
+        let store = makeStore()
+        let x = try make(store, "X")
+        let y = try make(store, "Y")
+        store.delete(x, now: now)
+        store.delete(y, now: now)
+        XCTAssertTrue(store.purge(x))
+        XCTAssertEqual(store.trashed.map(\.id), [y])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.trashFolder(for: x).path))
+        XCTAssertTrue(store.purge(x))
+    }
+
+    func testEmptyTrashPurgesEverythingAndKeepsLiveNotebooks() throws {
+        let store = makeStore()
+        let x = try make(store, "X")
+        let y = try make(store, "Y")
+        let z = try make(store, "Z")
+        store.delete(x, now: now)
+        store.delete(y, now: now)
+        XCTAssertEqual(store.emptyTrash(), 2)
+        XCTAssertTrue(store.trashed.isEmpty)
+        XCTAssertEqual(store.notebooks.map(\.id), [z])
+    }
+
+    func testPurgeExpiredBoundaryIsThirtyDaysInclusive() throws {
+        let store = makeStore()
+        let a = try make(store, "A")
+        let b = try make(store, "B")
+        let c = try make(store, "C")
+        store.delete(a, now: now - 30 * day)
+        store.delete(b, now: now - 30 * day + 60)
+        store.delete(c, now: now - 31 * day)
+        XCTAssertEqual(Set(store.purgeExpired(now: now)), [a, c])
+        XCTAssertEqual(store.trashed.map(\.id), [b])
+    }
+
+    func testMissingDeletedFileUsesFolderModificationDate() throws {
+        let store = makeStore()
+        let x = try make(store, "X")
+        store.delete(x, now: now)
+        try FileManager.default.removeItem(at: deletedFile(store, x))
+        try FileManager.default.setAttributes([.modificationDate: now - 40 * day], ofItemAtPath: store.trashFolder(for: x).path)
+        store.reload()
+        XCTAssertEqual(store.trashed[0].deletedAt.timeIntervalSince(now - 40 * day), 0, accuracy: 1)
+        XCTAssertEqual(store.purgeExpired(now: now), [x])
+    }
+
+    func testCorruptDeletedFileUsesFolderModificationDate() throws {
+        let store = makeStore()
+        let x = try make(store, "X")
+        store.delete(x, now: now)
+        try Data("{oops".utf8).write(to: deletedFile(store, x))
+        try FileManager.default.setAttributes([.modificationDate: now - 5 * day], ofItemAtPath: store.trashFolder(for: x).path)
+        store.reload()
+        XCTAssertEqual(store.trashed[0].deletedAt.timeIntervalSince(now - 5 * day), 0, accuracy: 1)
+        XCTAssertTrue(store.purgeExpired(now: now).isEmpty)
+        XCTAssertEqual(store.trashed.count, 1)
+    }
+
+    func testDeleteReplacesStaleTrashedCopy() throws {
+        let store = makeStore()
+        let x = try make(store, "X")
+        try FileManager.default.createDirectory(at: store.trashRoot, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: store.folder(for: x), to: store.trashFolder(for: x))
+        XCTAssertTrue(store.delete(x, now: now))
+        XCTAssertEqual(store.trashed.count, 1)
+        XCTAssertEqual(store.trashed[0].deletedAt, now)
+    }
+
+    func testDaysLeftCountsDownFromThirty() {
+        let m = NotebookMeta(id: UUID(), title: "T", modified: now, pageCount: 1)
+        let t = TrashedNotebook(meta: m, deletedAt: now)
+        XCTAssertEqual(t.daysLeft(now: now), 30)
+        XCTAssertEqual(t.daysLeft(now: now + 0.5 * day), 30)
+        XCTAssertEqual(t.daysLeft(now: now + day), 29)
+        XCTAssertEqual(t.daysLeft(now: now + 29.5 * day), 1)
+        XCTAssertEqual(t.daysLeft(now: now + 30 * day), 1)
+        XCTAssertEqual(t.daysLeft(now: now - 2 * day), 30)
+        XCTAssertTrue(t.isExpired(now: now + 30 * day))
+        XCTAssertFalse(t.isExpired(now: now + 30 * day - 1))
     }
 
     func testReloadPicksUpNotebookWithoutMetaFile() throws {
