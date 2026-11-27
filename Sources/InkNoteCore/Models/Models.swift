@@ -121,11 +121,13 @@ public struct SelectionScale: Equatable {
             .translatedBy(x: -anchor.x, y: -anchor.y)
     }
 
-    /// Hệ số nhỏ nhất để cạnh dài của vùng chọn còn ≥ 12 pt; không hữu hạn / vùng suy biến → 1.
-    public static func clampedFactor(_ f: CGFloat, bounds: CGRect) -> CGFloat {
+    /// Hệ số nhỏ nhất để cạnh dài của vùng chọn còn ≥ 12 pt (và ≥ `minimum`); không hữu hạn / vùng suy biến → 1.
+    /// Sàn không bao giờ vượt 1: vùng đã nhỏ hơn mức tối thiểu chỉ không được thu thêm, không bị ép to lên.
+    public static func clampedFactor(_ f: CGFloat, bounds: CGRect, minimum: CGFloat = 0) -> CGFloat {
         let m = max(bounds.width, bounds.height)
         guard f.isFinite, m.isFinite, m > 0 else { return 1 }
-        return max(f, 12 / m)
+        let floor = max(12 / m, minimum.isFinite ? minimum : 0)
+        return max(f, min(1, floor))
     }
 }
 
@@ -246,7 +248,11 @@ extension PageElement {
     public func scaled(by s: CGFloat, about a: CGPoint) -> PageElement {
         var e = self
         e.frame = frame.applying(SelectionScale(anchor: a, factor: s).transform)
-        if case .text(let tc) = content { e.content = .text(tc.scaledFontSizes(by: s)) }
+        if case .text(let tc) = content {
+            let scaledText = tc.scaledFontSizes(by: s)
+            e.content = .text(scaledText)
+            e.frame = scaledText.fittedFrame(e.frame)
+        }
         return e
     }
 }

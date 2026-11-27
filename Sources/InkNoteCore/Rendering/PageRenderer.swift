@@ -83,6 +83,7 @@ public enum PageRenderer {
 
     public static func frame(of el: PageElement, _ o: RenderOptions) -> CGRect {
         if let f = o.overrideFrames[el.id] { return f }
+        if o.selectionScale != nil, o.movingIDs.contains(el.id), case .text = el.content { return shown(el, o).frame }
         if o.movingIDs.contains(el.id) { return el.frame.applying(o.movingTransform) }
         return el.frame
     }

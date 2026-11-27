@@ -2217,7 +2217,7 @@ enum SnapshotDriver {
             let imgW0 = before?.elements.first { $0.id == imgID }?.frame.width ?? 0
             let pad: CGFloat = 4
             let handle = CGPoint(x: vb.maxX + pad, y: vb.maxY + pad)
-            let target = CGPoint(x: vb.minX + (vb.width) * 1.5, y: vb.minY + (vb.height) * 1.5)
+            let target = CGPoint(x: vb.minX + (handle.x - vb.minX) * 1.5, y: vb.minY + (handle.y - vb.minY) * 1.5)
             send(.leftMouseDown, map(handle))
             for i in 1...6 {
                 let f = CGFloat(i) / 6

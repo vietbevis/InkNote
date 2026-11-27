@@ -71,6 +71,8 @@ final class SelectionScaleTests: XCTestCase {
         XCTAssertEqual(SelectionScale.clampedFactor(2, bounds: b), 2, accuracy: 1e-9)
         XCTAssertEqual(SelectionScale.clampedFactor(.nan, bounds: b), 1)
         XCTAssertEqual(SelectionScale.clampedFactor(3, bounds: .zero), 1)
+        // M1: vùng đã nhỏ hơn 12 pt không bị ép to lên.
+        XCTAssertEqual(SelectionScale.clampedFactor(0.9, bounds: CGRect(x: 0, y: 0, width: 6, height: 6)), 1, accuracy: 1e-9)
     }
 
     func testScaleSelectionOneUndoStep() throws {
@@ -111,13 +113,14 @@ final class SelectionScaleTests: XCTestCase {
         let b = try XCTUnwrap(ci.selectionDisplayBounds())
         let h = try XCTUnwrap(ci.scaleHandleRects(for: b)?[.bottomRight])
         _ = ci.down(at: CGPoint(x: h.midX, y: h.midY), pressure: 1, modifiers: [], clickCount: 1)
-        _ = ci.dragged(to: CGPoint(x: 300, y: 300), pressure: 1)
+        // Handle tâm = (h.midX, h.midY) = (204, 204); anchor (100,100): kéo tới anchor + 2 * (start - anchor).
+        _ = ci.dragged(to: CGPoint(x: 100 + 2 * (h.midX - 100), y: 100 + 2 * (h.midY - 100)), pressure: 1)
         let s = try XCTUnwrap(ci.selectionScale)
         XCTAssertEqual(s.factor, 2, accuracy: 1e-9)
         XCTAssertEqual(s.anchor, CGPoint(x: 100, y: 100))
         let disp = try XCTUnwrap(ci.selectionDisplayBounds())
         XCTAssertEqual(disp, CGRect(x: 100, y: 100, width: 200, height: 200).insetBy(dx: -4, dy: -4))
-        _ = ci.up(at: CGPoint(x: 300, y: 300), modifiers: [])
+        _ = ci.up(at: .zero, modifiers: [])
         XCTAssertNil(ci.selectionScale)
         XCTAssertEqual(ed.page(pid)?.elements.first?.frame, CGRect(x: 100, y: 100, width: 200, height: 200))
     }
@@ -173,5 +176,68 @@ final class SelectionScaleTests: XCTestCase {
         o.movingIDs = [img.id]
         o.selectionScale = SelectionScale(anchor: CGPoint(x: 100, y: 100), factor: 2)
         XCTAssertEqual(PageRenderer.frame(of: img, o), CGRect(x: 100, y: 100, width: 200, height: 200))
+    }
+
+    // MARK: Review fixes
+
+    func testGrabWithoutMovementIsIdentity() throws {
+        for vs: CGFloat in [1, 0.25] {
+            let slop = 4 / vs
+            for off in [CGPoint.zero, CGPoint(x: slop * 0.8, y: -slop * 0.8)] {
+                let (ed, pid, ci) = try boxSelection()
+                ci.viewScale = vs
+                let b = try XCTUnwrap(ci.selectionDisplayBounds())
+                let h = try XCTUnwrap(ci.scaleHandleRects(for: b)?[.bottomRight])
+                // Lệch trong ô (nửa ô + slop) nhưng vẫn trúng ô bottomRight.
+                let p = CGPoint(x: h.midX + off.x, y: h.midY + off.y)
+                _ = ci.down(at: p, pressure: 1, modifiers: [], clickCount: 1)
+                XCTAssertEqual(ci.draggedCorner, .bottomRight, "vs \(vs) off \(off)")
+                _ = ci.dragged(to: p, pressure: 1)
+                XCTAssertEqual(try XCTUnwrap(ci.selectionScale).factor, 1, accuracy: 1e-12, "vs \(vs) off \(off)")
+                _ = ci.up(at: p, modifiers: [])
+                XCTAssertEqual(ed.page(pid)?.elements.first?.frame, CGRect(x: 100, y: 100, width: 100, height: 100))
+            }
+        }
+    }
+
+    func testSmallSelectionMovesFromCentreScalesFromOutsideCorner() throws {
+        let (ed, pid, ci) = try board()
+        let img = PageElement(frame: CGRect(x: 100, y: 100, width: 10, height: 10), content: .image(asset: "x.png"))
+        ed.mutatePage(pid) { $0.elements.append(img) }
+        ed.tool = .lasso
+        ed.select(on: pid, strokes: [], elements: [img.id])
+        ci.viewScale = 1
+        _ = ci.down(at: CGPoint(x: 105, y: 105), pressure: 1, modifiers: [], clickCount: 1)
+        guard case .move = ci.phase else { return XCTFail("expected .move, got \(ci.phase)") }
+        _ = ci.up(at: CGPoint(x: 105, y: 105), modifiers: [])
+        XCTAssertNil(ci.scaleCorner(at: CGPoint(x: 105, y: 105)))
+        XCTAssertEqual(ci.scaleCorner(at: CGPoint(x: 113, y: 113)), .bottomRight)
+        _ = ci.down(at: CGPoint(x: 113, y: 113), pressure: 1, modifiers: [], clickCount: 1)
+        XCTAssertEqual(ci.draggedCorner, .bottomRight)
+    }
+
+    func testShrinkingTextClampsAndKeepsFrameFitted() throws {
+        let (ed, pid, ci) = try board()
+        let img = PageElement(frame: CGRect(x: 100, y: 100, width: 200, height: 100), content: .image(asset: "x.png"))
+        let tc = TextContent(string: "Hộp chữ dài để thử xuống dòng", fontSize: 12, color: .ink)
+        let text = PageElement(frame: CGRect(x: 100, y: 220, width: 100, height: 40), content: .text(tc))
+        ed.mutatePage(pid) { $0.elements.append(contentsOf: [img, text]) }
+        ed.tool = .lasso
+        ed.select(on: pid, strokes: [], elements: [img.id, text.id])
+        let b = try XCTUnwrap(ci.selectionDisplayBounds())
+        let h = try XCTUnwrap(ci.scaleHandleRects(for: b)?[.bottomRight])
+        let start = CGPoint(x: h.midX, y: h.midY)
+        _ = ci.down(at: start, pressure: 1, modifiers: [], clickCount: 1)
+        _ = ci.dragged(to: CGPoint(x: 100, y: 100), pressure: 1)
+        // Chữ 12 pt chạm sàn 4 pt tại 1/3 (mạnh hơn sàn 12 pt cạnh dài và 24 pt rộng = 0.24).
+        XCTAssertEqual(try XCTUnwrap(ci.selectionScale).factor, 1.0 / 3, accuracy: 1e-9)
+        _ = ci.up(at: .zero, modifiers: [])
+        let el = try XCTUnwrap(ed.page(pid)?.elements.first { $0.id == text.id })
+        guard case .text(let out) = el.content else { return XCTFail() }
+        XCTAssertEqual(out.fontSize, 4, accuracy: 1e-9)
+        for r in out.effectiveRuns() { XCTAssertGreaterThanOrEqual(r.style.fontSize, 4 - 1e-9) }
+        XCTAssertGreaterThanOrEqual(el.frame.width, 24)
+        XCTAssertGreaterThanOrEqual(el.frame.height, TextMetrics.contentHeight(out, width: el.frame.width) - 1e-9)
+        XCTAssertEqual(out.fittedFrame(el.frame), el.frame)
     }
 }

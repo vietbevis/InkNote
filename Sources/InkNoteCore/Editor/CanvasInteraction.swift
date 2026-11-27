@@ -17,7 +17,9 @@ public final class CanvasInteraction {
         case move(start: CGPoint)
         case resize(elementID: UUID, start: CGPoint, original: CGRect, text: TextContent?)
         /// Kéo góc để phóng cả vùng chọn; `original` = khung chưa lề của vùng chọn, `anchor` = góc đối diện.
-        case scale(corner: Corner, anchor: CGPoint, original: CGRect)
+        /// `start` = điểm bấm lúc nắm tay nắm (hệ số đo từ đây nên nắm mà không kéo luôn cho 1);
+        /// `minFactor` = hệ số nhỏ nhất giữ chữ ≥ 4 pt và hộp chữ ≥ 24 pt rộng.
+        case scale(corner: Corner, anchor: CGPoint, original: CGRect, start: CGPoint, minFactor: CGFloat)
     }
 
     public weak var editor: NotebookEditor?
@@ -133,13 +135,16 @@ public final class CanvasInteraction {
                 resizeOverride = (id, CGRect(origin: original.origin, size: CGSize(width: w, height: w * original.height / max(original.width, 1))))
             }
             return .infinite
-        case .scale(let corner, let anchor, let original):
+        case .scale(let corner, let anchor, let original, let start, let minFactor):
             let c = Self.corner(corner, of: original)
             let dx = c.x - anchor.x, dy = c.y - anchor.y
             let len2 = dx * dx + dy * dy
             guard len2 > 0 else { return nil }
-            let raw = ((p.x - anchor.x) * dx + (p.y - anchor.y) * dy) / len2
-            selectionScale = SelectionScale(anchor: anchor, factor: SelectionScale.clampedFactor(raw, bounds: original))
+            var denom = (start.x - anchor.x) * dx + (start.y - anchor.y) * dy
+            if !(denom > 1e-6) { denom = len2 }
+            let raw = ((p.x - anchor.x) * dx + (p.y - anchor.y) * dy) / denom
+            selectionScale = SelectionScale(anchor: anchor,
+                                            factor: SelectionScale.clampedFactor(raw, bounds: original, minimum: minFactor))
             return .infinite
         case .idle:
             return nil
@@ -273,14 +278,42 @@ public final class CanvasInteraction {
     /// Góc phóng đang ở dưới điểm `p` (toạ độ trang/thế giới); nil nếu công cụ khác lasso, không có ô phóng hoặc đang kéo.
     public func scaleCorner(at p: CGPoint) -> Corner? {
         guard phase == .idle, let editor, editor.selection?.pageID == pageID,
-              let b = selectionDisplayBounds(), let rects = scaleHandleRects(for: b) else { return nil }
+              let vb = editor.selectionVisualBounds() else { return nil }
+        return hitScaleCorner(at: p, visual: vb)
+    }
+
+    /// Góc phóng trúng tại `p`: góc gần nhất trong các ô (đã nới); với vùng chọn nhỏ trên màn hình
+    /// (< 30 pt) chỉ tính khi `p` nằm ngoài nội dung `vb`, để bên trong vẫn dùng để dời.
+    private func hitScaleCorner(at p: CGPoint, visual vb: CGRect) -> Corner? {
+        let b = vb.insetBy(dx: -4, dy: -4)
+        guard let rects = scaleHandleRects(for: b) else { return nil }
+        if min(b.width, b.height) * viewScale < 30, vb.contains(p) { return nil }
         let slop = 4 / viewScale
-        return Corner.allCases.first { rects[$0]?.insetBy(dx: -slop, dy: -slop).contains(p) == true }
+        var best: (Corner, CGFloat)?
+        for c in Corner.allCases {
+            guard rects[c]?.insetBy(dx: -slop, dy: -slop).contains(p) == true else { continue }
+            let q = Self.corner(c, of: b)
+            let d = hypot(p.x - q.x, p.y - q.y)
+            if best == nil || d < best!.1 { best = (c, d) }
+        }
+        return best?.0
+    }
+
+    /// Hệ số nhỏ nhất của lần phóng: cạnh dài ≥ 12 pt, mọi cỡ chữ ≥ 4 pt, mọi hộp chữ rộng ≥ 24 pt.
+    private func minScaleFactor(vb: CGRect, selection sel: InkSelection, page: Page) -> CGFloat {
+        var m = 12 / max(vb.width, vb.height, 1e-6)
+        for el in page.elements where sel.elementIDs.contains(el.id) {
+            guard case .text(let tc) = el.content else { continue }
+            let smallest = ([tc.fontSize] + (tc.runs ?? []).map { $0.style.fontSize }).min() ?? tc.fontSize
+            if smallest > 0 { m = max(m, 4 / smallest) }
+            if el.frame.width > 0 { m = max(m, 24 / el.frame.width) }
+        }
+        return m
     }
 
     /// Góc đang kéo (chỉ trong `.scale`).
     public var draggedCorner: Corner? {
-        if case .scale(let c, _, _) = phase { return c }
+        if case .scale(let c, _, _, _, _) = phase { return c }
         return nil
     }
 
@@ -344,14 +377,11 @@ public final class CanvasInteraction {
         guard let editor, let page = editor.page(pageID) else { return nil }
         if let sel = editor.selection, sel.pageID == pageID,
            let b = editor.selectionVisualBounds()?.insetBy(dx: -4, dy: -4) {
-            if let rects = scaleHandleRects(for: b), let vb = editor.selectionVisualBounds() {
-                let slop = 4 / viewScale
-                for c in Corner.allCases {
-                    guard let h = rects[c], h.insetBy(dx: -slop, dy: -slop).contains(p) else { continue }
-                    selectionScale = nil
-                    phase = .scale(corner: c, anchor: Self.corner(Self.opposite(c), of: vb), original: vb)
-                    return nil
-                }
+            if let vb = editor.selectionVisualBounds(), let c = hitScaleCorner(at: p, visual: vb) {
+                selectionScale = nil
+                phase = .scale(corner: c, anchor: Self.corner(Self.opposite(c), of: vb), original: vb, start: p,
+                               minFactor: minScaleFactor(vb: vb, selection: sel, page: page))
+                return nil
             }
             if let h = resizeHandleRect(for: b),
                h.insetBy(dx: -4 / viewScale, dy: -4 / viewScale).contains(p),
