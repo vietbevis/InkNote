@@ -522,6 +522,11 @@ enum SnapshotDriver {
         /// Chỗ của `tab` trên thanh cửa sổ 1 (tab rê vào thanh thì vào hẳn dải tab), và tab đang kéo trên thanh đó.
         func attached(_ tab: TabModel) -> String { c.strip.index(of: tab.id).map(String.init) ?? "nil" }
         func visual() -> String { c.dragVisual == nil ? "nil" : "set" }
+        /// Cửa sổ hiện nội dung thật của tab đang chọn (không ảnh chụp: view của tab có trong cửa sổ và không ẩn).
+        func liveContent(_ w: InkWindowController?) -> Bool {
+            guard let w, let host = w.selectedTab?.view?.hostingView else { return false }
+            return !host.isHidden && host.window === w.window
+        }
 
         // Kéo tab 1 xuống 120 pt rồi thả → cửa sổ mới chỉ có tab đó (editor giữ nguyên).
         let moving = c.orderedTabs[1]
@@ -535,14 +540,14 @@ enum SnapshotDriver {
         await dragPath(start, end, steps: 8)
         try? await Task.sleep(for: .milliseconds(500))
         let floating = manager.windows.first { $0 !== c }
-        emit("DRAG tearout-mid active=\(manager.drag.isActive) snapshot=\(floating?.floatingSnapshot != nil) "
+        emit("DRAG tearout-mid active=\(manager.drag.isActive) live=\(liveContent(floating)) "
              + "floatingKey=\(floating?.window.isKeyWindow ?? false) frontIsSource=\(manager.front === c)")
         if let floating { capture("drag-floating.png", dir: dir, window: floating.window) }
         post(screenMouse(.leftMouseUp, end))
         try? await Task.sleep(for: .milliseconds(600))
         let w2 = manager.controller(containing: moving.id)
         emit("DRAG tearout windows=\(manager.windows.count) w1=\(c.strip.count) w2=\(w2?.strip.count ?? 0) "
-             + "snapshot=\(w2?.floatingSnapshot != nil) sameEditor=\(moving.editor === movingEditor)")
+             + "live=\(liveContent(w2)) sameEditor=\(moving.editor === movingEditor)")
         emit("PROBE drag-host tearout same=\(sameHost(moving, movingHost)) hosts=\(ViewBuildProbe.hosts) canvases=\(ViewBuildProbe.canvases)")
         guard let w2, w2 !== c else { emit("DRAG tearout failed"); return }
         ViewBuildProbe.reset()
@@ -683,7 +688,7 @@ enum SnapshotDriver {
         post(screenMouse(.leftMouseUp, end))
         try? await Task.sleep(for: .milliseconds(600))
         emit("DRAG source-closed windows=\(manager.windows.count) copies=\(copies(movingTab)) "
-             + "inFloating=\(floating2?.tabs[movingTab.id] != nil) snapshot=\(floating2?.floatingSnapshot != nil) "
+             + "inFloating=\(floating2?.tabs[movingTab.id] != nil) live=\(liveContent(floating2)) "
              + "alpha=\(floating2?.window.alphaValue ?? -1) active=\(manager.drag.isActive) monitoring=\(manager.drag.isMonitoring)")
 
         // Cửa sổ 1 tab: kéo cả cửa sổ đi, Esc → về khung cũ.
@@ -700,7 +705,7 @@ enum SnapshotDriver {
         await pause()
         post(screenMouse(.leftMouseUp, end))
         try? await Task.sleep(for: .milliseconds(400))
-        emit("DRAG solo-esc moved=\(moved) restored=\(solo.window.frame == frame0) snapshot=\(solo.floatingSnapshot != nil) "
+        emit("DRAG solo-esc moved=\(moved) restored=\(solo.window.frame == frame0) live=\(liveContent(solo)) "
              + "windows=\(manager.windows.count) active=\(manager.drag.isActive)")
     }
 

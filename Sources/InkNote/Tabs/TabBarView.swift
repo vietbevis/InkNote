@@ -303,7 +303,8 @@ private struct StripLayout {
 /// bóng về 0, `slots` theo số tab thật, bỏ giữ bề rộng nếu có tab mới; hoạt ảnh xong thì bỏ bóng. Ngoại lệ là tab đang
 /// kéo (`controller.dragVisual`): rê vào thanh thì hiện đủ rộng ngay dưới con trỏ (thêm chỗ ngay, `TabDragController`
 /// chèn nó trong `withAnimation` nên các tab khác trượt mở chỗ), kéo ra khỏi thanh thì bóng của nó ẩn ngay
-/// (`isTornOut`: tab đã nằm dưới con trỏ, chỉ chỗ của nó khép lại).
+/// (`isTornOut`: tab đã nằm dưới con trỏ, chỉ chỗ của nó khép lại). Thanh của cửa sổ chạy theo con trỏ
+/// (`isDragFloating`): tab vào hiện đủ rộng ngay, tab ra mất ngay, không có bóng.
 @MainActor
 final class TabBarMotion: ObservableObject {
     struct Entry {
@@ -342,6 +343,7 @@ final class TabBarMotion: ObservableObject {
         // Bóng (cũ và mới) đi theo tab thật còn lại đứng trước nó (`nil` = đầu dải).
         var ghosts: [UUID?: [Entry]] = [:]
         var anchor: UUID?
+        let floating = controller.isDragFloating
         for var entry in entries {
             if live.contains(entry.id) {
                 entry.isGhost = false
@@ -349,7 +351,7 @@ final class TabBarMotion: ObservableObject {
                 entry.shrinkingSince = nil
                 kept[entry.id] = entry
                 anchor = entry.id
-            } else {
+            } else if !floating {
                 if !entry.isGhost { entry.isTornOut = entry.id == controller.dragVisual?.tab }
                 entry.isGhost = true
                 ghosts[anchor, default: []].append(entry)
@@ -363,14 +365,15 @@ final class TabBarMotion: ObservableObject {
                 tabAdded = true
             }
             guard var entry else { continue }
-            if entry.factor == 0 && id == controller.dragVisual?.tab {
+            if entry.factor == 0 && (floating || id == controller.dragVisual?.tab) {
                 entry.factor = 1
-                slots += 1
+                if !floating { slots += 1 }
             }
             result.append(entry)
             result += ghosts[id] ?? []
         }
         entries = result
+        if floating { slots = ids.count }
         scheduleSettle()
     }
 

@@ -127,22 +127,23 @@ final class WindowManager: ObservableObject {
 
     /// Cửa sổ mới: có cửa sổ nguồn (`cascadeFrom` hoặc cửa sổ trước) → khung của nó dời (+28, −28) và giữ trong vùng nhìn
     /// thấy của màn hình, không vừa thì đặt giữa; không có cửa sổ nào → 1200×780 ở giữa màn hình.
-    /// `activate == false`: chỉ `orderFront`, không thành cửa sổ chính, `front` giữ nguyên. `floatingSnapshot`: cửa sổ
-    /// chạy theo con trỏ khi kéo tab ra (hiện ảnh này ngay từ lần vẽ đầu, không dựng nội dung thật).
+    /// `activate == false` (cửa sổ chạy theo con trỏ khi kéo tab ra): chỉ `orderFront`, không thành cửa sổ chính,
+    /// `front` giữ nguyên; thanh tab được dựng và vẽ trước khi cửa sổ hiện, để khung hình đầu đã có tab.
     @discardableResult
     func newWindow(tabs: [TabModel] = [], frame: NSRect? = nil, cascadeFrom: InkWindowController? = nil,
-                   activate: Bool = true, floatingSnapshot: NSImage? = nil) -> InkWindowController {
+                   activate: Bool = true) -> InkWindowController {
         _ = tabViews   // nguồn áp lực bộ nhớ chạy từ cửa sổ đầu tiên
         let source = frame == nil ? (cascadeFrom ?? front) : nil
         let c = InkWindowController(manager: self, tabs: tabs,
-                                    frame: frame ?? source.map(Self.cascadedFrame(from:)) ?? Self.defaultFrame(),
-                                    floatingSnapshot: floatingSnapshot)
+                                    frame: frame ?? source.map(Self.cascadedFrame(from:)) ?? Self.defaultFrame())
         windows.append(c)
         tabViews.scheduleEvaluation()   // cửa sổ mới thêm một tab đang chọn: giữ tổng số view trong giới hạn
         if activate {
             c.window.makeKeyAndOrderFront(nil)
             front = c
         } else {
+            c.window.contentView?.layoutSubtreeIfNeeded()
+            c.window.displayIfNeeded()
             c.window.orderFront(nil)
         }
         return c

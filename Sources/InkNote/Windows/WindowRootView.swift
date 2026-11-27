@@ -17,15 +17,12 @@ extension EnvironmentValues {
 
 /// Phần SwiftUI của một cửa sổ, phủ lên lớp tab (`InkWindowController.tabLayer`: view của mọi tab, chỉ tab đang chọn
 /// hiện, lấp cả cửa sổ): thanh tab 36 pt trên cùng (nền nội dung kéo dài lên sau thanh tab, lộ ra ở chỗ khoét của tab
-/// đang chọn) và ảnh chụp nội dung khi cửa sổ chạy theo con trỏ.
+/// đang chọn). Cửa sổ chạy theo con trỏ khi kéo tab cũng hiện nội dung thật của tab (dời cửa sổ không vẽ lại nội dung).
 struct WindowRootView: View {
     @ObservedObject var controller: InkWindowController
 
     var body: some View {
         ZStack(alignment: .top) {
-            if let snapshot = controller.floatingSnapshot {
-                FloatingSnapshotView(image: snapshot, libraryBand: controller.selectedTab?.editor == nil)
-            }
             TabBarView(controller: controller)
                 .frame(height: Theme.Chrome.tabBarHeight)
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -68,34 +65,6 @@ protocol CursorRectRecording: NSView {
 
 extension WindowChromeHostingView: CursorRectRecording {}
 #endif
-
-/// Nội dung cửa sổ đang chạy theo con trỏ khi kéo tab: ảnh chụp nội dung (bên dưới thanh tab) thay cho view thật, để
-/// kéo mượt với sổ nặng. Dải 36 pt sau thanh tab giả nền của nội dung kéo dài lên: thư viện → thanh bên mờ 220 pt +
-/// nền canvas, sổ/bảng trắng → nền chrome.
-private struct FloatingSnapshotView: View {
-    let image: NSImage
-    let libraryBand: Bool
-
-    var body: some View {
-        VStack(spacing: 0) {
-            band.frame(height: Theme.Chrome.tabBarHeight)
-            Image(nsImage: image)
-                .resizable()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
-    @ViewBuilder private var band: some View {
-        if libraryBand {
-            HStack(spacing: 0) {
-                VisualEffectBackground(material: .sidebar).frame(width: 220)
-                Theme.canvasBackground
-            }
-        } else {
-            Theme.chrome
-        }
-    }
-}
 
 /// Nội dung một tab: thư viện / đang mở (thư viện + lớp phủ bận) / trình soạn. Giữ sheet và các thông báo của tab.
 struct TabContentView: View {

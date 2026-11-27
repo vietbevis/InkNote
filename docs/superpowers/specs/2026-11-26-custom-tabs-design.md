@@ -179,8 +179,9 @@ Giữ nguyên ⌘N, ⌥⌘N, ⇧⌘N, ⇧⌘O, ⇧⌘L, ⌘E, ⌘= ⌘- ⌘0 ⌘
   - cửa sổ có ≥ 2 tab → tab rời khỏi cửa sổ cũ (cửa sổ cũ chọn tab bên cạnh), một **cửa sổ thật** mới cùng kích
     thước cửa sổ cũ xuất hiện, đặt sao cho tab của nó nằm dưới con trỏ đúng độ lệch lúc bấm, và chạy theo con trỏ;
   - cửa sổ chỉ có 1 tab → kéo tab là **kéo cả cửa sổ** đó (không tạo cửa sổ mới), và vẫn gộp được vào cửa sổ khác.
-- **Trong lúc kéo, cửa sổ chạy theo hiển thị ảnh chụp nội dung tab** (chụp lúc tách), nội dung thật gắn vào khi thả —
-  để kéo mượt với sổ nặng.
+- **Trong lúc kéo, cửa sổ chạy theo hiển thị nội dung thật của tab** (view của tab chuyển sang, không chụp ảnh): dời
+  cửa sổ là việc của WindowServer, không vẽ lại nội dung, nên vẫn kéo mượt với sổ nặng, và cửa sổ hiện dưới con trỏ
+  ngay khi tách (chụp ảnh nội dung có lớp mờ tốn 0,2–1 s trên luồng chính).
 - **Gộp:** con trỏ vào thanh tab của một cửa sổ InkNote khác (cửa sổ trên cùng tại điểm đó) → cửa sổ chạy theo ẩn
   đi, thanh đích mở khoảng trống đúng vị trí chèn; rời ra → cửa sổ chạy theo hiện lại. Thả trên thanh đích → tab chèn
   vào đó, được chọn, cửa sổ đích lên trước; cửa sổ tạm biến mất.

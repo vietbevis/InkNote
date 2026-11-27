@@ -30,8 +30,16 @@ final class TabDragController {
     private var startCount = 0
     private var startSelected: UUID?
     /// Cửa sổ chạy theo con trỏ sau khi tách (cửa sổ mới, hoặc chính `source` khi nó chỉ có 1 tab). Lúc tab nằm trong
-    /// thanh của cửa sổ khác (`attached`), nó ẩn (trong suốt) và không có tab.
-    private var floating: InkWindowController?
+    /// thanh của cửa sổ khác (`attached`), nó ẩn (trong suốt) và không có tab. Nó hiện nội dung thật của tab (dời cửa
+    /// sổ là việc của WindowServer, không vẽ lại nội dung) và được đánh dấu `isDragFloating` (tab vào nó hiện đủ rộng
+    /// ngay, không mọc từ 0).
+    private var floating: InkWindowController? {
+        didSet {
+            guard floating !== oldValue else { return }
+            oldValue?.isDragFloating = false
+            floating?.isDragFloating = true
+        }
+    }
     /// Khung ban đầu của cửa sổ 1 tab đang chạy theo (Esc → về đây).
     private var originalFrame: NSRect = .zero
     /// Cửa sổ đang giữ tab sau khi tab rê vào thanh của nó, và tab nó chọn trước đó (rê ra → chọn lại).
@@ -179,17 +187,15 @@ final class TabDragController {
         }
     }
 
-    /// Tách khỏi thanh nguồn: cửa sổ ≥ 2 tab → chụp nội dung, gỡ tab (cửa sổ nguồn chọn tab bên cạnh, các tab khác
-    /// khép chỗ trống), mở cửa sổ mới cùng kích thước (nguồn toàn màn hình → cửa sổ thường cỡ chuẩn, kẹp trong màn
-    /// hình) hiện ảnh chụp, đặt tab dưới con trỏ đúng độ lệch lúc bấm, không thành cửa sổ chính (menu vẫn nhắm cửa sổ
-    /// nguồn tới khi thả). Cửa sổ 1 tab → chính nó chạy theo.
+    /// Tách khỏi thanh nguồn: cửa sổ ≥ 2 tab → gỡ tab (cửa sổ nguồn chọn tab bên cạnh, các tab khác khép chỗ trống),
+    /// mở cửa sổ mới cùng kích thước (nguồn toàn màn hình → cửa sổ thường cỡ chuẩn, kẹp trong màn hình) hiện nội dung
+    /// thật của tab (view chuyển sang, không dựng lại, không chụp ảnh), đặt tab dưới con trỏ đúng độ lệch lúc bấm, không
+    /// thành cửa sổ chính (menu vẫn nhắm cửa sổ nguồn tới khi thả). Cửa sổ 1 tab → chính nó chạy theo.
     private func detach(_ tab: UUID, from source: InkWindowController, cursor: CGPoint) {
         source.unfreezeTabWidth()
-        let snapshot = source.contentSnapshot()
         if source.strip.count == 1 {
             source.dragVisual = nil
             originalFrame = source.window.frame
-            source.floatingSnapshot = snapshot
             floating = source
             return
         }
@@ -199,7 +205,7 @@ final class TabDragController {
                                                      sourceIsFullScreen: source.isFullScreen,
                                                      standard: WindowManager.standardWindowSize, visible: visible)
         floating = source.manager.newWindow(tabs: [moved], frame: NSRect(origin: floatingOrigin(cursor, size: size), size: size),
-                                            activate: false, floatingSnapshot: snapshot)
+                                            activate: false)
     }
 
     /// Gỡ tab đang kéo khỏi thanh `bar`: trước tiên đặt nó vào chỗ thả trên dải (chỗ trống nó để lại nằm đúng chỗ tab
@@ -234,17 +240,15 @@ final class TabDragController {
         w.window.orderFront(nil)
     }
 
-    /// Rê ra khỏi thanh của cửa sổ đang giữ tab: tab về cửa sổ chạy theo (hiện lại dưới con trỏ, ảnh chụp nội dung
-    /// của tab), cửa sổ vừa rời chọn lại tab nó chọn trước khi tab vào, các tab khác khép chỗ trống.
+    /// Rê ra khỏi thanh của cửa sổ đang giữ tab: tab về cửa sổ chạy theo (hiện lại dưới con trỏ, đủ rộng ngay, với
+    /// nội dung thật của tab), cửa sổ vừa rời chọn lại tab nó chọn trước khi tab vào, các tab khác khép chỗ trống.
     private func detachFromAttached(_ tab: UUID, cursor: CGPoint) {
         guard let w = attached else { return }
-        let snapshot = w.contentSnapshot()
         if let previous = attachedPreviousSelection, w.tabs[previous] != nil { w.select(previous) }
         attached = nil
         attachedPreviousSelection = nil
         guard let moved = takeDragged(tab, from: w) else { return }
         if let floating, isOpen(floating) {
-            floating.floatingSnapshot = snapshot
             floating.insertTab(moved, at: 0)
             floating.window.alphaValue = 1
             placeFloating(at: cursor)
@@ -254,7 +258,7 @@ final class TabDragController {
             // Cửa sổ chạy theo đã đóng giữa chừng: mở cửa sổ mới như khi tách.
             let size = w.window.frame.size
             floating = w.manager.newWindow(tabs: [moved], frame: NSRect(origin: floatingOrigin(cursor, size: size), size: size),
-                                           activate: false, floatingSnapshot: snapshot)
+                                           activate: false)
         }
     }
 
@@ -273,12 +277,10 @@ final class TabDragController {
         if floating.window.frame.origin != origin { floating.window.setFrameOrigin(origin) }
     }
 
-    /// Thả ngoài mọi thanh tab: cửa sổ chạy theo thành cửa sổ bình thường, nội dung thật (view của tab, giữ suốt lúc
-    /// kéo) hiện lại thay cho ảnh chụp, không dựng lại.
+    /// Thả ngoài mọi thanh tab: cửa sổ chạy theo thành cửa sổ bình thường (nội dung thật của tab đã hiện suốt lúc kéo).
     private func land(_ floating: InkWindowController) {
         guard isOpen(floating) else { return }
         floating.window.alphaValue = 1
-        floating.floatingSnapshot = nil
         floating.window.makeKeyAndOrderFront(nil)
     }
 
@@ -335,7 +337,6 @@ final class TabDragController {
             if let moved { source.insertTab(moved, at: 0) }
             source.window.setFrame(originalFrame, display: true)
             source.window.alphaValue = 1
-            source.floatingSnapshot = nil
         } else {
             if let moved { source.insertTab(moved, at: index) }
             if let startSelected { source.select(startSelected) }
@@ -371,12 +372,15 @@ final class TabDragController {
         return g.slotX(source.strip.index(of: tab) ?? 0) - g.clampedOffset(source.scrollOffset)
     }
 
-    /// Toạ độ màn hình của sự kiện. Sự kiện của cửa sổ đang chạy theo con trỏ → `NSEvent.mouseLocation` (đổi
-    /// `locationInWindow` theo khung đã dời sau sự kiện trước sẽ lệch, kéo giật). Sự kiện của cửa sổ khác → đổi theo
-    /// cửa sổ đó (sự kiện tổng hợp cũng đúng). Sự kiện không gắn cửa sổ (`windowNumber` 0) đã ở toạ độ màn hình.
+    /// Toạ độ màn hình của sự kiện. Sự kiện của cửa sổ đang chạy theo con trỏ, hoặc bất kỳ sự kiện gắn cửa sổ nào khi
+    /// tab đang chạy theo con trỏ → `NSEvent.mouseLocation` (đổi `locationInWindow` theo khung đã dời sau sự kiện trước
+    /// sẽ lệch, kéo giật; sau một khung hình bị trễ, cửa sổ tới thẳng chỗ con trỏ hiện tại thay vì đi lại các điểm cũ).
+    /// Sự kiện của cửa sổ khác → đổi theo cửa sổ đó. Sự kiện không gắn cửa sổ (`windowNumber` 0, sự kiện tổng hợp) đã ở
+    /// toạ độ màn hình.
     private func screenPoint(of event: NSEvent) -> CGPoint {
         guard let window = event.window else { return event.locationInWindow }
         if let floating, window === floating.window { return NSEvent.mouseLocation }
+        if case .floating = machine?.phase { return NSEvent.mouseLocation }
         return window.convertPoint(toScreen: event.locationInWindow)
     }
 }

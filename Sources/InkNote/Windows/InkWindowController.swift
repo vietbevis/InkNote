@@ -47,15 +47,11 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     /// Tab đang kéo trong thanh tab của cửa sổ này: tab của cửa sổ, hoặc tab từ cửa sổ khác vừa rê vào thanh
     /// (`TabDragController` đặt; `nil` khi không kéo).
     @Published var dragVisual: TabDragVisual?
+    /// Cửa sổ đang chạy theo con trỏ khi kéo tab (`TabDragController` đặt / bỏ). Tab vào thanh của nó hiện đủ rộng ngay
+    /// (nó nằm dưới con trỏ), tab rời đi mất ngay (cửa sổ ẩn đi hoặc đóng): không mọc / co. Không `@Published`.
+    var isDragFloating = false
     /// Bề rộng tab giữ nguyên sau khi đóng tab bằng ✕ / chuột giữa (`closeTabFromPointer`); `nil` = bề rộng thường.
     @Published private(set) var frozenTabWidth: CGFloat?
-    /// Cửa sổ đang chạy theo con trỏ khi kéo tab: hiện ảnh chụp nội dung thay cho nội dung thật (`nil` = nội dung thật,
-    /// view của tab đang chọn hiện lại, không dựng lại).
-    /// `didSet` chỉ ẩn/hiện view có sẵn: view của tab đang chọn đã được gắn vào `tabLayer` từ `init` (hoặc lúc tab được
-    /// chọn), nên khi ảnh chụp bị bỏ nó chỉ việc hiện lại.
-    @Published var floatingSnapshot: NSImage? {
-        didSet { selectedTab?.view?.hostingView.isHidden = floatingSnapshot != nil }
-    }
     /// Lớp chứa view của các tab trong cửa sổ này, nằm dưới thanh tab và lấp kín nội dung cửa sổ (mỗi view lấp kín lớp).
     let tabLayer = NSView()
     /// Cập nhật trước `strip` khi thêm tab và sau `strip` khi bớt tab, để `strip.selected` luôn có trong đây.
@@ -72,10 +68,9 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     var selectedContentView: NSView? { selectedTab?.view?.hostingView }
     var orderedTabs: [TabModel] { strip.ids.compactMap { tabs[$0] } }
 
-    init(manager: WindowManager, tabs: [TabModel], frame: NSRect, floatingSnapshot: NSImage? = nil) {
+    init(manager: WindowManager, tabs: [TabModel], frame: NSRect) {
         let tabs = tabs.isEmpty ? [TabModel()] : tabs
         self.manager = manager
-        self.floatingSnapshot = floatingSnapshot
         self.tabs = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
         strip = TabStrip(ids: tabs.map(\.id), selected: tabs.first?.id)
         window = InkWindow(contentRect: frame,
@@ -227,7 +222,7 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
         view.hide()
     }
 
-    /// Hiện view của tab đang chọn (dựng lần đầu nếu chưa có); cửa sổ chạy theo con trỏ thì vẫn ẩn sau ảnh chụp.
+    /// Hiện view của tab đang chọn (dựng lần đầu nếu chưa có).
     private func showSelectedView() {
         guard !isClosingTabs, let tab = selectedTab else { return }
         let view = tab.view ?? TabViewHost(tab: tab, manager: manager)
@@ -235,7 +230,6 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
         if view.isDiscarding { view.revive() }
         view.attach(to: tabLayer, in: window)
         view.show()
-        view.hostingView.isHidden = floatingSnapshot != nil
     }
 
     /// Bỏ view của tab nền `tabID` (giữ editor và bảng sổ đang mở; chọn lại tab thì dựng lại). Tab đang chọn, tab bận,
@@ -323,21 +317,6 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
 
     /// Hình học thanh tab theo bề rộng hiện tại của cửa sổ.
     var tabBarGeometry: TabBarGeometry { tabBarGeometry(barWidth: tabBarWidth) }
-
-    /// Ảnh chụp nội dung cửa sổ bên dưới thanh tab (cho cửa sổ chạy theo con trỏ khi kéo tab ra).
-    func contentSnapshot() -> NSImage? {
-        guard let view = window.contentView else { return nil }
-        let band = TabBarGeometry.height
-        let bounds = view.bounds
-        guard bounds.height > band else { return nil }
-        let rect = NSRect(x: bounds.minX, y: view.isFlipped ? bounds.minY + band : bounds.minY,
-                          width: bounds.width, height: bounds.height - band)
-        guard let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
-        view.cacheDisplay(in: rect, to: rep)
-        let image = NSImage(size: rect.size)
-        image.addRepresentation(rep)
-        return image
-    }
 
     // MARK: - Đóng cửa sổ
 
