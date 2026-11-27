@@ -316,10 +316,88 @@ enum SnapshotDriver {
         editor.undo()   // sổ mẫu giữ nguyên
     }
 
+    /// Vùng kéo cửa sổ mà AppKit gửi cho WindowServer (thanh tiêu đề `_draggableFrame` trừ vùng bị view chặn,
+    /// `_regionForOpaqueViewsBlockingDraggableFrame:`): WindowServer tự dời cửa sổ khi bấm-kéo trong vùng này, trước khi
+    /// app nhận sự kiện, nên `NSApp.postEvent` của cảnh `drag` không thấy lỗi. Ở giữa tab phải không kéo được cửa sổ
+    /// (`tab=false`), ở chỗ trống của thanh thì được (`empty=true`). `INKNOTE_REALDRAG=1`: kéo thêm bằng CGEvent thật
+    /// (di chuyển con trỏ thật) ở hai điểm đó, log `PROBE realdrag …`.
+    private static func titlebarDragProbe(_ c: InkWindowController, manager: WindowManager) async {
+        let window = c.window
+        let g = c.tabBarGeometry
+        let y = window.frame.height - (TabBarGeometry.tabTopInset + TabItemView.height / 2)
+        let tab = NSPoint(x: g.leadingInset + g.slotX(1) - g.clampedOffset(c.scrollOffset) + g.tabWidth / 2, y: y)
+        let empty = NSPoint(x: window.frame.width - 60, y: y)
+        func hitName(_ p: NSPoint) -> String {
+            guard let frame = window.contentView?.superview else { return "nil" }
+            return frame.hitTest(p).map { String(describing: type(of: $0)) } ?? "nil"
+        }
+        // Bấm (rồi nhả, không kéo) vào tab đang chọn: first responder giữ nguyên (view nhận chuột của tab không lấy focus).
+        let selectedIndex = c.strip.selected.flatMap { c.strip.index(of: $0) } ?? 0
+        let selectedTab = NSPoint(x: g.leadingInset + g.slotX(selectedIndex) - g.clampedOffset(c.scrollOffset) + g.tabWidth / 2, y: y)
+        let responder = window.firstResponder
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: selectedTab, modifierFlags: [],
+                                                 timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                 clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { continue }
+            window.sendEvent(event)
+        }
+        try? await Task.sleep(for: .milliseconds(100))
+        emit("PROBE titlebar-drag tab=\(windowServerDrags(window, at: tab)) empty=\(windowServerDrags(window, at: empty)) "
+             + "hitTab=\(hitName(tab)) hitEmpty=\(hitName(empty)) focusKept=\(window.firstResponder === responder)")
+        guard ProcessInfo.processInfo.environment["INKNOTE_REALDRAG"] == "1" else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        try? await Task.sleep(for: .milliseconds(800))
+        let order = c.strip.ids
+        let screenTop = NSScreen.screens.first?.frame.height ?? 0
+        for (label, p) in [("tab", tab), ("empty", empty)] {
+            let f0 = window.frame
+            let start = CGPoint(x: f0.minX + p.x, y: screenTop - (f0.minY + p.y))
+            func send(_ t: CGEventType, dx: CGFloat) async {
+                CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: CGPoint(x: start.x + dx, y: start.y),
+                        mouseButton: .left)?.post(tap: .cghidEventTap)
+                try? await Task.sleep(for: .milliseconds(60))
+            }
+            await send(.mouseMoved, dx: 0)
+            await send(.leftMouseDown, dx: 0)
+            var tabDrag = false
+            for i in 1...4 { await send(.leftMouseDragged, dx: CGFloat(30 * i)); tabDrag = tabDrag || manager.drag.isActive }
+            await send(.leftMouseUp, dx: 120)
+            try? await Task.sleep(for: .milliseconds(400))
+            emit("PROBE realdrag \(label) windowMoved=\(window.frame.origin != f0.origin) tabDrag=\(tabDrag)")
+            window.setFrameOrigin(f0.origin)
+            for (i, id) in order.enumerated() where c.strip.ids != order { c.moveTab(id, to: i) }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+    }
+
+    /// Điểm `p` (toạ độ cửa sổ) có nằm trong vùng WindowServer tự kéo cửa sổ không (API riêng của AppKit, chỉ debug).
+    private static func windowServerDrags(_ window: NSWindow, at p: NSPoint) -> Bool {
+        typealias FrameFn = @convention(c) (AnyObject, Selector) -> CGRect
+        typealias RegionFn = @convention(c) (AnyObject, Selector, CGRect) -> OpaquePointer?
+        typealias InitFn = @convention(c) (AnyObject, Selector, OpaquePointer) -> AnyObject
+        typealias ContainsFn = @convention(c) (AnyObject, Selector, CGPoint) -> Bool
+        let frameSel = NSSelectorFromString("_draggableFrame")
+        let regionSel = NSSelectorFromString("_regionForOpaqueViewsBlockingDraggableFrame:")
+        let initSel = NSSelectorFromString("initWithCGRegion:"), containsSel = NSSelectorFromString("containsPoint:")
+        guard window.responds(to: frameSel), window.responds(to: regionSel),
+              let regionClass = NSClassFromString("NSRegion") as? NSObject.Type else { return false }
+        let draggable = unsafeBitCast(window.method(for: frameSel), to: FrameFn.self)(window, frameSel)
+        guard draggable.contains(p) else { return false }
+        guard let cgRegion = unsafeBitCast(window.method(for: regionSel), to: RegionFn.self)(window, regionSel, draggable)
+        else { return true }
+        // `alloc` + `init…` gọi qua con trỏ hàm: số tham chiếu không theo ARC, cố ý để rò (vài byte, chỉ trong probe).
+        guard let blank = regionClass.perform(NSSelectorFromString("alloc"))?.takeUnretainedValue() else { return true }
+        let region = unsafeBitCast(blank.method(for: initSel), to: InitFn.self)(blank, initSel, cgRegion)
+        return !unsafeBitCast(region.method(for: containsSel), to: ContainsFn.self)(region, containsSel, p)
+    }
+
     /// Ba tab (thư viện, sổ tay, bảng trắng): kéo tab đầu sang phải 400 pt (tâm tab rơi vào chỗ 2) rồi thả → thứ tự
     /// mới; kéo lại như thế nhưng bấm Esc trước khi thả → thứ tự giữ nguyên. Sự kiện đi qua hàng đợi của app
     /// (`postEvent`), cách nhau 30 ms, như chuột thật. Sau đó: kéo tab 1 xuống 120 pt → cửa sổ mới; kéo cửa sổ 1 tab đó
-    /// vào thanh cửa sổ 1 ở chỗ 1 → gộp; kéo ra lần nữa, rê lại vào thanh, Esc → thứ tự cũ, một cửa sổ.
+    /// vào thanh cửa sổ 1 ở chỗ 1 → gộp; tách lại rồi kéo cửa sổ 1 tab vào đầu thanh (vùng nút đèn giao thông) → gộp ở
+    /// chỗ 0 (`PROBE drag-merge-start`); kéo ra lần nữa, rê lại vào thanh, Esc → thứ tự cũ, một cửa sổ.
     private static func dragScene(manager: WindowManager, dir: URL) async {
         guard let c = manager.windows.first, let libraryTab = c.selectedTab else { emit("DRAG no window"); return }
         let library = manager.library
@@ -376,6 +454,7 @@ enum SnapshotDriver {
                  + "windowMoved=\(window.frame.origin != origin) selected=\(c.selectedTab?.title ?? "none")")
         }
 
+        await titlebarDragProbe(c, manager: manager)
         emit("DRAG before order=\(order())")
         await drag(escape: false, captureMid: true)
         emit("DRAG reorder order=\(order())")
@@ -468,6 +547,36 @@ enum SnapshotDriver {
         emit("DRAG merge windows=\(manager.windows.count) order=\(order()) index=\(c.strip.index(of: moving.id).map(String.init) ?? "nil") "
              + "selected=\(c.selectedTab?.title ?? "none") gap=\(c.gapIndex.map(String.init) ?? "nil") sameEditor=\(moving.editor === movingEditor)")
         emit("PROBE drag-host merge same=\(sameHost(moving, movingHost)) hosts=\(ViewBuildProbe.hosts) canvases=\(ViewBuildProbe.canvases)")
+
+        // Gộp vào đầu thanh: tách tab vừa gộp ra cửa sổ riêng, kéo tab duy nhất của nó (cả cửa sổ chạy theo) tới vùng
+        // đầu thanh tab cửa sổ 1 (giữa các nút đèn giao thông, trước tab đầu) rồi thả → chỗ 0. Sau đó trả tab về chỗ cũ.
+        let mergeStartFrom = c.strip.index(of: moving.id) ?? 1
+        let windowsBeforeMergeStart = manager.windows.count
+        start = tabCenter(c, mergeStartFrom)
+        end = NSPoint(x: start.x, y: start.y - 120)
+        press(c, start)
+        await pause()
+        await dragPath(start, end, steps: 8)
+        post(screenMouse(.leftMouseUp, end))
+        try? await Task.sleep(for: .milliseconds(600))
+        if let w3 = manager.controller(containing: moving.id), w3 !== c {
+            start = tabCenter(w3, 0)
+            let lead = NSPoint(x: window.frame.minX + c.tabBarGeometry.leadingInset / 2, y: tabCenter(c, 0).y)
+            press(w3, start)
+            await pause()
+            await dragPath(start, lead, steps: 10)
+            try? await Task.sleep(for: .milliseconds(400))
+            let gap = c.gapIndex
+            post(screenMouse(.leftMouseUp, lead))
+            try? await Task.sleep(for: .milliseconds(600))
+            let index = c.strip.index(of: moving.id)
+            emit("PROBE drag-merge-start index=\(index.map(String.init) ?? "nil") gap=\(gap.map(String.init) ?? "nil") "
+                 + "windows=\(manager.windows.count) ok=\(index == 0 && gap == 0 && manager.windows.count == windowsBeforeMergeStart)")
+            c.moveTab(moving.id, to: mergeStartFrom)
+            try? await Task.sleep(for: .milliseconds(400))
+        } else {
+            emit("PROBE drag-merge-start tearout failed")
+        }
 
         // Kéo ra lần nữa, rê lại vào thanh tab cửa sổ 1 (có chỗ trống), Esc → tab về chỗ cũ, cửa sổ tạm đóng.
         let beforeEsc = order()

@@ -24,7 +24,12 @@ struct TabMouseView: NSViewRepresentable {
         if view.toolTip != toolTip { view.toolTip = toolTip }
     }
 
-    final class MouseView: NSView {
+    /// `NSControl`, không phải `NSView`: thanh tab nằm trong vùng thanh tiêu đề, nơi WindowServer tự kéo cửa sổ ngay khi
+    /// bấm-kéo, trước khi app nhận sự kiện (`mouseDownCanMoveWindow` = false không ngăn được). AppKit chỉ khoét khỏi vùng
+    /// kéo đó rect "chặn kéo trong thanh tiêu đề" của view, mà `NSView` thường luôn trả rỗng còn `NSControl` trả cả khung
+    /// khi nhận first responder (`acceptsFirstResponder`, mặc định true: không ghi đè thành false). Cửa sổ không tự chuyển
+    /// first responder sang view này khi bấm (`mouseDown` không gọi super), nên bấm tab không lấy focus của canvas.
+    final class MouseView: NSControl {
         var handlers: TabMouseView?
         private var tracking: NSTrackingArea?
         private var inside = false
