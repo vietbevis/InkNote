@@ -12,6 +12,8 @@ public final class CanvasInteraction {
     public enum Phase: Equatable {
         case idle
         case ink
+        /// Kéo tạo hình (đường/mũi tên/chữ nhật/elip/tam giác) từ `start`.
+        case shape(start: CGPoint)
         case erase
         case lasso
         case move(start: CGPoint)
@@ -44,6 +46,15 @@ public final class CanvasInteraction {
 
     private var lastErasePoint: CGPoint?
 
+    /// View đặt từ sự kiện (⇧ đang giữ) trước mỗi `dragged` / `up`; `.shape` dùng để ép vuông/tròn/góc 45°.
+    public var shiftHeld = false
+    /// Giữ yên bao lâu thì nét bút tự nắn thành hình.
+    public static let holdDelay: TimeInterval = 0.5
+    /// Tăng mỗi khi bút chạm xuống hoặc dời quá 3 pt màn hình khỏi điểm neo; hẹn giờ cũ thành vô hiệu.
+    public private(set) var holdToken = 0
+    private var holdAnchor: CGPoint?
+    private var snapped = false
+
     public init(editor: NotebookEditor, pageID: UUID) {
         self.editor = editor
         self.pageID = pageID
@@ -63,6 +74,9 @@ public final class CanvasInteraction {
         selectionScale = nil
         hoverPoint = nil
         lastErasePoint = nil
+        holdAnchor = nil
+        snapped = false
+        shiftHeld = false
     }
 
     // MARK: Events
@@ -80,7 +94,16 @@ public final class CanvasInteraction {
             let b = LiveStrokeBuilder(kind: kind, width: kind == .pen ? editor.penWidth : editor.highlighterWidth)
             live = b
             phase = .ink
+            snapped = false
+            holdAnchor = p
+            holdToken += 1
             return b.append(InkPoint(x: p.x, y: p.y, pressure: pressure))
+        case .shape:
+            editor.clearSelection()
+            liveColor = editor.penColor
+            live = nil
+            phase = .shape(start: p)
+            return nil
         case .eraser:
             editor.clearSelection()
             editor.beginGesture(on: pageID)
@@ -108,7 +131,22 @@ public final class CanvasInteraction {
     @discardableResult
     public func dragged(to p: CGPoint, pressure raw: CGFloat) -> CGRect? {
         switch phase {
+        case .shape(let start):
+            guard let editor else { return nil }
+            let old = live?.bounds ?? .null
+            let b = LiveStrokeBuilder(kind: .pen, width: editor.penWidth)
+            let pts = ShapeGeometry.densified(ShapeGeometry.outline(editor.shapeKind, from: start, to: p,
+                                                                    constrained: shiftHeld, width: editor.penWidth))
+            for q in pts { b.append(q) }
+            live = b
+            let r = old.union(b.bounds)
+            return r.isNull ? nil : r
         case .ink:
+            if snapped { return nil }
+            if let a = holdAnchor, hypot(p.x - a.x, p.y - a.y) > 3 / viewScale {
+                holdAnchor = p
+                holdToken += 1
+            }
             guard let live, let last = live.points.last else { return nil }
             if hypot(p.x - last.x, p.y - last.y) < 0.35 / viewScale { return nil }
             // Làm mượt lực nhấn theo thời gian để độ dày không giật.
@@ -159,6 +197,8 @@ public final class CanvasInteraction {
         switch state {
         case .ink:
             return finishInk(modifiers: modifiers)
+        case .shape(let start):
+            return finishShape(from: start, to: p, editor: editor)
         case .erase:
             editor.endGesture()
             lastErasePoint = nil
@@ -195,9 +235,42 @@ public final class CanvasInteraction {
 
     // MARK: Ink
 
+    /// Giữ yên đủ lâu: nhận dạng nét đang vẽ; khớp hình thì thay bằng đường nắn. Trả về vùng cần vẽ lại.
+    @discardableResult
+    public func holdElapsed(token: Int) -> CGRect? {
+        guard phase == .ink, !snapped, token == holdToken, let live, live.kind == .pen else { return nil }
+        let smoothed = InkMath.smooth(live.points, radius: 0.8 / viewScale)
+        guard let shape = ShapeRecognizer.recognize(smoothed) else { return nil }
+        let b = LiveStrokeBuilder(kind: .pen, width: live.width)
+        for q in ShapeGeometry.densified(shape.outline) { b.append(q) }
+        let dirty = live.bounds.union(b.bounds)
+        self.live = b
+        snapped = true
+        return dirty
+    }
+
+    private func finishShape(from start: CGPoint, to p: CGPoint, editor: NotebookEditor) -> CGRect? {
+        let old = live?.bounds ?? .null
+        live = nil
+        guard hypot(p.x - start.x, p.y - start.y) * viewScale >= 2 else { return old.isNull ? nil : old }
+        let stroke = ShapeGeometry.stroke(editor.shapeKind, from: start, to: p, constrained: shiftHeld,
+                                          color: liveColor, width: editor.penWidth)
+        editor.addStroke(stroke, to: pageID)
+        let pad = editor.penWidth * 2 + 2
+        return old.union(stroke.bounds.insetBy(dx: -pad, dy: -pad))
+    }
+
     private func finishInk(modifiers: NSEvent.ModifierFlags) -> CGRect? {
         guard let editor, let builder = live, !builder.points.isEmpty else { live = nil; return nil }
         let liveBounds = builder.bounds
+        if snapped {
+            snapped = false
+            live = nil
+            let stroke = Stroke(kind: builder.kind, color: liveColor, width: builder.width, points: builder.points)
+            editor.addStroke(stroke, to: pageID)
+            let pad = builder.width * 2 + 2
+            return liveBounds.union(stroke.bounds.insetBy(dx: -pad, dy: -pad))
+        }
         var pts = InkMath.smooth(builder.points, radius: 0.8 / viewScale)
         if builder.kind == .highlighter, modifiers.contains(.shift) || editor.straightHighlighter {
             if modifiers.contains(.shift), let f = pts.first, let l = pts.last, pts.count > 1 {

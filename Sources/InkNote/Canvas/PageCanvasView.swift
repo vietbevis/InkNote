@@ -372,7 +372,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
             NSCursor.closedHand.set()
             return
         }
-        if tool == .pen || tool == .highlighter {
+        if tool == .pen || tool == .highlighter || tool == .shape {
             NSEvent.isMouseCoalescingEnabled = false   // lấy đủ mẫu từ bút → nét mượt hơn
         }
         interaction.viewScale = magnification
@@ -464,7 +464,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     private func currentCursor() -> NSCursor {
         if let c = liveHoverCorner() { return ScaleCursor.cursor(for: c) }
         switch activeTool {
-        case .pen, .highlighter, .lasso: return .crosshair
+        case .pen, .highlighter, .shape, .lasso: return .crosshair
         case .eraser: return Self.dotCursor
         case .text: return .iBeam
         case .hand: return .openHand

@@ -671,7 +671,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
             NSCursor.closedHand.set()
             return
         }
-        if tool == .pen || tool == .highlighter { NSEvent.isMouseCoalescingEnabled = false }
+        if tool == .pen || tool == .highlighter || tool == .shape { NSEvent.isMouseCoalescingEnabled = false }
         interaction.viewScale = camera.zoom
         redraw(interaction.down(at: camera.viewToWorld(vp), pressure: pressure(of: event),
                                 modifiers: event.modifierFlags, clickCount: event.clickCount, tool: tool))
@@ -758,7 +758,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
     private func currentCursor() -> NSCursor {
         if let c = liveHoverCorner() { return ScaleCursor.cursor(for: c) }
         switch activeTool {
-        case .pen, .highlighter, .lasso: return .crosshair
+        case .pen, .highlighter, .shape, .lasso: return .crosshair
         case .eraser: return Self.dotCursor
         case .text: return .iBeam
         case .hand: return .openHand

@@ -28,6 +28,7 @@ public final class NotebookEditor: ObservableObject {
         didSet { if oldValue != tool { toolDidChange(from: oldValue) } }
     }
     @Published public var penColor: RGBA = .ink
+    @Published public var shapeKind: ShapeKind = .rectangle
     @Published public var penWidth: CGFloat = 2.0
     @Published public var highlighterColor: RGBA = RGBA.highlighterPalette[0]
     @Published public var highlighterWidth: CGFloat = 14

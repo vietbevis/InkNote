@@ -337,12 +337,13 @@ public struct NotebookMeta: Identifiable, Codable, Hashable, Sendable {
 // MARK: - Editor state types
 
 public enum Tool: String, CaseIterable, Identifiable, Sendable {
-    case pen, highlighter, eraser, lasso, text, hand
+    case pen, highlighter, shape, eraser, lasso, text, hand
     public var id: String { rawValue }
     public var title: String {
         switch self {
         case .pen: return "Bút"
         case .highlighter: return "Bút dạ quang"
+        case .shape: return "Hình"
         case .eraser: return "Tẩy"
         case .lasso: return "Chọn (lasso)"
         case .text: return "Chữ"
@@ -353,6 +354,7 @@ public enum Tool: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .pen: return "pencil.tip"
         case .highlighter: return "highlighter"
+        case .shape: return "square.on.circle"
         case .eraser: return "eraser"
         case .lasso: return "lasso"
         case .text: return "textformat"
@@ -364,6 +366,7 @@ public enum Tool: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .pen: return "p"
         case .highlighter: return "h"
+        case .shape: return "s"
         case .eraser: return "e"
         case .lasso: return "l"
         case .text: return "t"

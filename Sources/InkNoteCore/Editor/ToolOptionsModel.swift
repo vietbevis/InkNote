@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// Nhóm tuỳ chọn hiển thị trong bảng công cụ nổi, theo công cụ đang chọn.
 public enum ToolOptionSection: String, Sendable, Equatable {
-    case colors, widths, pressure, straighten, eraserMode, eraserSize, textSize, textStyle, textHighlight, textAlign, hint, recolor, duplicate, delete
+    case shapeKind, colors, widths, pressure, straighten, eraserMode, eraserSize, textSize, textStyle, textHighlight, textAlign, hint, recolor, duplicate, delete
 }
 
 /// Logic thuần của thanh tuỳ chọn theo ngữ cảnh: công cụ nào hiện nhóm nào, các mức độ dày, dòng gợi ý.
@@ -11,6 +11,7 @@ public enum ToolOptionsModel {
         switch tool {
         case .pen: return [.colors, .widths, .pressure]
         case .highlighter: return [.colors, .widths, .straighten]
+        case .shape: return [.shapeKind, .colors, .widths]
         case .eraser: return [.eraserMode, .eraserSize]
         case .lasso:
             guard hasSelection else { return [.hint] }
@@ -39,7 +40,7 @@ public enum ToolOptionsModel {
 
     public static func widths(for tool: Tool) -> [CGFloat] {
         switch tool {
-        case .pen: return [1.2, 2, 3.2, 5]
+        case .pen, .shape: return [1.2, 2, 3.2, 5]
         case .highlighter: return [8, 14, 22]
         default: return []
         }
