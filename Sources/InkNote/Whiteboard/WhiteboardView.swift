@@ -427,6 +427,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
     }
 
     func toolChanged() {
+        cancelHoldTimer()
         hoverCorner = nil
         window?.invalidateCursorRects(for: self)
         redraw(interaction.hover(at: nil, tool: activeTool))
@@ -656,6 +657,35 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
 
     private func viewPoint(_ event: NSEvent) -> CGPoint { convert(event.locationInWindow, from: nil) }
 
+    // MARK: Hold-to-snap timer
+
+    private var holdTimer: Timer?
+    private var scheduledHoldToken = -1
+
+    /// Hẹn một timer một lần khi `holdToken` đổi (nét vừa nhúc nhích); đứng yên đủ `holdDelay` thì nắn hình.
+    private func syncHoldTimer() {
+        let token = interaction.holdToken
+        guard token != scheduledHoldToken else { return }
+        cancelHoldTimer()
+        scheduledHoldToken = token
+        let t = Timer(timeInterval: CanvasInteraction.holdDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.holdTimer = nil
+                self.redraw(self.interaction.holdElapsed(token: token))
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        holdTimer = t
+    }
+
+    private func cancelHoldTimer() {
+        holdTimer?.invalidate()
+        holdTimer = nil
+        scheduledHoldToken = -1
+    }
+
+
     override func mouseDown(with event: NSEvent) {
         guard let editor else { return }
         if textView != nil {
@@ -675,6 +705,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         interaction.viewScale = camera.zoom
         redraw(interaction.down(at: camera.viewToWorld(vp), pressure: pressure(of: event),
                                 modifiers: event.modifierFlags, clickCount: event.clickCount, tool: tool))
+        syncHoldTimer()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -684,7 +715,9 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
             panLast = vp
             return
         }
+        interaction.shiftHeld = event.modifierFlags.contains(.shift)
         redraw(interaction.dragged(to: camera.viewToWorld(vp), pressure: pressure(of: event)))
+        syncHoldTimer()
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -694,6 +727,8 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
             window?.invalidateCursorRects(for: self)
             return
         }
+        cancelHoldTimer()
+        interaction.shiftHeld = event.modifierFlags.contains(.shift)
         redraw(interaction.up(at: camera.viewToWorld(viewPoint(event)), modifiers: event.modifierFlags))
         scheduleTileUpdate()   // cử chỉ xong: dựng snapshot mới, xin tile cho vùng vừa đổi
     }

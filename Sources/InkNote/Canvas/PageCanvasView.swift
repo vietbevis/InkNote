@@ -331,6 +331,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         ScrollBench.pageViewRecycled(pageID)
         #endif
         pageID = newID
+        cancelHoldTimer()
         interaction.reset(pageID: newID)
         panLast = nil
         penIsEraser = false
@@ -357,6 +358,35 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         return pressureCurve.widthFactor(forPressure: Double(event.pressure))
     }
 
+    // MARK: Hold-to-snap timer
+
+    private var holdTimer: Timer?
+    private var scheduledHoldToken = -1
+
+    /// Hẹn một timer một lần khi `holdToken` đổi (nét vừa nhúc nhích); đứng yên đủ `holdDelay` thì nắn hình.
+    private func syncHoldTimer() {
+        let token = interaction.holdToken
+        guard token != scheduledHoldToken else { return }
+        cancelHoldTimer()
+        scheduledHoldToken = token
+        let t = Timer(timeInterval: CanvasInteraction.holdDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.holdTimer = nil
+                self.redraw(self.interaction.holdElapsed(token: token))
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        holdTimer = t
+    }
+
+    private func cancelHoldTimer() {
+        holdTimer?.invalidate()
+        holdTimer = nil
+        scheduledHoldToken = -1
+    }
+
+
     override func mouseDown(with event: NSEvent) {
         guard let editor else { return }
         let p = convert(event.locationInWindow, from: nil)
@@ -378,6 +408,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         interaction.viewScale = magnification
         redraw(interaction.down(at: p, pressure: pressure(of: event), modifiers: event.modifierFlags,
                                 clickCount: event.clickCount, tool: tool))
+        syncHoldTimer()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -387,7 +418,9 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
             return
         }
         let p = convert(event.locationInWindow, from: nil)
+        interaction.shiftHeld = event.modifierFlags.contains(.shift)
         redraw(interaction.dragged(to: p, pressure: pressure(of: event)))
+        syncHoldTimer()
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -398,6 +431,8 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
             return
         }
         let p = convert(event.locationInWindow, from: nil)
+        cancelHoldTimer()
+        interaction.shiftHeld = event.modifierFlags.contains(.shift)
         redraw(interaction.up(at: p, modifiers: event.modifierFlags))
     }
 
@@ -504,6 +539,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     }
 
     func toolChanged() {
+        cancelHoldTimer()
         hoverCorner = nil
         window?.invalidateCursorRects(for: self)
         redraw(interaction.hover(at: nil, tool: activeTool))

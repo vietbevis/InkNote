@@ -22,7 +22,13 @@ struct ToolOptionsBar: View {
     @ViewBuilder
     private func view(for section: ToolOptionSection, tool: Tool) -> some View {
         switch section {
-        case .shapeKind: EmptyView()   // Task 3: bộ chọn hình
+        case .shapeKind:
+            HStack(spacing: 2) {
+                ForEach(ShapeKind.allCases) { k in
+                    IconButton(symbol: k.symbol, selected: editor.shapeKind == k, size: 28, help: k.title) { editor.shapeKind = k }
+                }
+            }
+            .padding(.trailing, 4)
         case .colors:
             if tool == .text { TextColorControls(editor: editor, style: editor.textStyle) } else { colors(for: tool) }
         case .widths: widths(for: tool)

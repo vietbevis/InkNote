@@ -28,6 +28,9 @@ import SwiftUI
 /// - `scale`: phóng cả vùng chọn (nét bút + nét highlight + ảnh + hộp chữ) bằng ô góc dưới-phải với sự kiện chuột thật
 ///   gửi qua `NSWindow.sendEvent` của chính cửa sổ: kéo tới ×1.5 (ảnh `scale-live.png`), thả (`scale-done.png`), hoàn tác
 ///   một bước, rồi lặp lại trên bảng trắng (`scale-board.png`) (log `SNAP scale …`);
+/// - `shapes`: công cụ Hình (5 loại) + nét bút giữ yên để nắn hình (chữ nhật, tròn), bằng sự kiện chuột thật qua
+///   `NSWindow.sendEvent`; chọn chữ nhật đã nắn rồi phóng ×2 (ảnh `shapes-page.png`); bảng trắng với mũi tên + elip
+///   (`shapes-board.png`) (log `SNAP shapes …`);
 /// - `lifecycle` (chỉ chạy khi chọn riêng): đóng cửa sổ / thoát app khi bận, khi lưu được, khi lưu lỗi (log `TABS`/`TERM`).
 @MainActor
 enum SnapshotDriver {
@@ -99,6 +102,7 @@ enum SnapshotDriver {
             if shouldRun("trash") { await trashScene(manager: manager, dir: dir) }
             if shouldRun("clipboard") { await clipboardScene(manager: manager, dir: dir) }
             if shouldRun("scale") { await scaleScene(manager: manager, dir: dir) }
+            if shouldRun("shapes") { await shapesScene(manager: manager, dir: dir) }
             // `lifecycle` đóng mọi editor (`.terminateNow`): không nằm trong lượt chạy mặc định.
             if ProcessInfo.processInfo.environment[onlyVariable] == "lifecycle" { await lifecycleScene(manager: manager) }
             NSApp.terminate(nil)
@@ -2297,6 +2301,141 @@ enum SnapshotDriver {
             guard let w = firstView(WhiteboardView.self, in: selectedContentView(of: window)) else { return nil }
             return { w.convert(w.camera.worldToView($0), to: nil) }
         }
+    }
+
+    /// Cảnh `shapes`: vẽ 5 loại hình bằng công cụ Hình, 2 nét bút giữ yên để nắn, phóng ×2 chữ nhật đã nắn.
+    private static func shapesScene(manager: WindowManager, dir: URL) async {
+        guard let c = manager.windows.first else { emit("SNAP shapes no window"); return }
+        let library = manager.library
+        c.window.setContentSize(NSSize(width: 1280, height: 800))
+        guard let a = try? library.createNotebook(title: "Shapes — Sổ", style: .blank, size: .a4Portrait, paperColor: .white),
+              let b = try? library.createWhiteboard(title: "Shapes — Bảng") else { emit("SNAP shapes setup ok=false"); return }
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        func open(_ id: UUID) async -> TabModel? {
+            let tab = TabModel()
+            c.insertTabAfterSelected(tab)
+            manager.open(id, in: tab)
+            for _ in 0..<80 where tab.editor == nil { await wait(0.1) }
+            return tab
+        }
+        guard let tabA = await open(a), let tabB = await open(b), let ea = tabA.editor, let eb = tabB.editor else {
+            emit("SNAP shapes setup ok=false"); return
+        }
+        let window = c.window
+        func send(_ t: NSEvent.EventType, _ p: NSPoint) {
+            guard let ev = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                              pressure: t == .leftMouseUp ? 0 : 1) else { return }
+            window.sendEvent(ev)
+        }
+        /// Một cử chỉ: nhấn ở điểm đầu, kéo qua các điểm, (tuỳ chọn) đứng yên `hold` giây, nhả ở điểm cuối.
+        func gesture(_ pts: [CGPoint], map: (CGPoint) -> NSPoint, hold: Double = 0) async {
+            guard let first = pts.first, let last = pts.last else { return }
+            send(.leftMouseDown, map(first))
+            for p in pts.dropFirst() { send(.leftMouseDragged, map(p)) }
+            if hold > 0 { await wait(hold) }
+            send(.leftMouseUp, map(last))
+        }
+        func line(_ a: CGPoint, _ b: CGPoint, n: Int = 24) -> [CGPoint] {
+            (0...n).map { CGPoint(x: a.x + (b.x - a.x) * CGFloat($0) / CGFloat(n), y: a.y + (b.y - a.y) * CGFloat($0) / CGFloat(n)) }
+        }
+        func noise(_ i: Int) -> CGPoint { CGPoint(x: 1.6 * sin(CGFloat(i) * 1.7), y: 1.6 * cos(CGFloat(i) * 2.3)) }
+        func noisyRect(_ r: CGRect) -> [CGPoint] {
+            let c = [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY),
+                     CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.minX + 2, y: r.minY + 2)]
+            var out: [CGPoint] = []
+            for k in 0..<4 { out += line(c[k], c[k + 1], n: 18).dropLast() }
+            out.append(c[4])
+            return out.enumerated().map { CGPoint(x: $1.x + noise($0).x, y: $1.y + noise($0).y) }
+        }
+        func noisyCircle(center o: CGPoint, r: CGFloat) -> [CGPoint] {
+            (0...56).map { i in
+                let t = CGFloat(i) / 54 * 2 * .pi
+                let n = noise(i)
+                return CGPoint(x: o.x + (r + n.x) * cos(t), y: o.y + (r + n.y) * sin(t))
+            }
+        }
+
+        // Trang: 5 loại hình, 2 nét bút nắn, phóng ×2 chữ nhật đã nắn.
+        c.select(tabA.id)
+        await wait(1)
+        guard let p1 = ea.notebook.pages.first?.id,
+              let canvas = firstView(PageCanvasView.self, in: selectedContentView(of: window)) else { emit("SNAP shapes setup ok=false"); return }
+        if let sv = canvas.enclosingScrollView {
+            sv.magnification = 0.8
+            canvas.noteMagnificationChange()
+            sv.contentView.scroll(to: .zero)
+            sv.reflectScrolledClipView(sv.contentView)
+        }
+        let pageMap: (CGPoint) -> NSPoint = { canvas.convert($0, to: nil) }
+        ea.tool = .shape
+        ea.penColor = RGBA(0.1, 0.3, 0.8, 1)
+        ea.penWidth = 3
+        for (i, kind) in ShapeKind.allCases.enumerated() {
+            ea.shapeKind = kind
+            let x = 40 + CGFloat(i) * 105
+            await gesture(line(CGPoint(x: x, y: 260), CGPoint(x: x + 90, y: 330), n: 8), map: pageMap)
+            await wait(0.1)
+        }
+        ea.tool = .pen
+        ea.penColor = .ink
+        let before = ea.page(p1)?.strokes.count ?? 0
+        await gesture(noisyRect(CGRect(x: 60, y: 540, width: 110, height: 70)), map: pageMap, hold: 0.8)
+        await wait(0.2)
+        let rectStroke = ea.page(p1)?.strokes.last
+        await gesture(noisyCircle(center: CGPoint(x: 400, y: 580), r: 45), map: pageMap, hold: 0.8)
+        await wait(0.2)
+        let circleStroke = ea.page(p1)?.strokes.last
+        // Nét bút giữ yên thì nắn: đường nắn dày đặc hơn nhiều so với số điểm kéo.
+        let snapped = [rectStroke, circleStroke].filter { ($0?.points.count ?? 0) > 120 }.count
+        let strokes = ea.page(p1)?.strokes ?? []
+        _ = before
+        let kinds = Set(strokes.map { $0.kind.rawValue }).sorted().joined(separator: ",")
+        // Chọn chữ nhật đã nắn rồi phóng ×2 bằng ô góc dưới-phải.
+        ea.tool = .lasso
+        if let r = rectStroke { ea.selection = InkSelection(pageID: p1, strokeIDs: [r.id], elementIDs: []) }
+        await wait(0.8)
+        var scaled = false
+        var scaleFactor: CGFloat = 0
+        if let vb = ea.selectionVisualBounds() {
+            let handle = CGPoint(x: vb.maxX + 4, y: vb.maxY + 4)
+            let target = CGPoint(x: vb.minX + (handle.x - vb.minX) * 2, y: vb.minY + (handle.y - vb.minY) * 2)
+            await gesture(line(handle, target, n: 8), map: pageMap)
+            await wait(0.6)
+            func span(_ st: Stroke?) -> CGFloat {
+                let xs = st?.points.map(\.x) ?? []
+                return (xs.max() ?? 0) - (xs.min() ?? 0)
+            }
+            let w1 = (ea.page(p1)?.strokes ?? []).map { span($0) }.max() ?? 0
+            scaleFactor = w1 / max(span(rectStroke), 1)
+            scaled = abs(scaleFactor - 2) < 0.25
+        }
+        capture("shapes-page.png", dir: dir)
+        ea.undo()   // hoàn tác phóng; phần còn lại là các nét vừa vẽ
+        var steps = 0
+        while ea.canUndo && steps < 20 { ea.undo(); steps += 1 }
+        emit("SNAP shapes strokes=\(strokes.count) kinds=\(kinds) snapped=\(snapped) undo-steps=\(steps) scaled2x=\(scaled) factor=\(String(format: "%.2f", scaleFactor)) pts=\(rectStroke?.points.count ?? 0)/\(circleStroke?.points.count ?? 0)")
+
+        // Bảng trắng: mũi tên + elip.
+        c.select(tabB.id)
+        await wait(1)
+        guard let bp = eb.notebook.pages.first?.id,
+              let w = firstView(WhiteboardView.self, in: selectedContentView(of: window)) else { return }
+        #if DEBUG
+        w.debugSetZoom(1, showing: CGRect(x: -100, y: -60, width: 500, height: 350))
+        #endif
+        await wait(0.6)
+        let boardMap: (CGPoint) -> NSPoint = { w.convert(w.camera.worldToView($0), to: nil) }
+        eb.tool = .shape
+        eb.penColor = RGBA(0.8, 0.2, 0.15, 1)
+        eb.penWidth = 3
+        eb.shapeKind = .arrow
+        await gesture(line(CGPoint(x: 0, y: 40), CGPoint(x: 160, y: 120), n: 8), map: boardMap)
+        eb.shapeKind = .ellipse
+        await gesture(line(CGPoint(x: 200, y: 20), CGPoint(x: 340, y: 150), n: 8), map: boardMap)
+        await wait(0.6)
+        capture("shapes-board.png", dir: dir)
+        emit("SNAP shapes board strokes=\(eb.page(bp)?.strokes.count ?? 0)")
     }
 
     /// Cảnh `clipboard`: dùng pasteboard đặt tên riêng của cảnh (không bao giờ ghi `NSPasteboard.general`).
