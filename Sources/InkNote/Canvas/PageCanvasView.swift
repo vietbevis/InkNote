@@ -4,7 +4,7 @@ import InkNoteCore
 /// Một trang trên canvas. Nhận sự kiện chuột/bút (kể cả lực nhấn từ bảng vẽ như XP-Pen Deco 640),
 /// vẽ trang bằng PageRenderer. Hệ toạ độ của view = hệ toạ độ trang (point, gốc trên-trái);
 /// phóng to/thu nhỏ do NSScrollView.magnification lo.
-final class PageCanvasView: NSView, NSTextViewDelegate, NSMenuItemValidation, PageCanvasHost {
+final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     private(set) var pageID: UUID
     weak var editor: NotebookEditor?
 
@@ -498,23 +498,6 @@ final class PageCanvasView: NSView, NSTextViewDelegate, NSMenuItemValidation, Pa
             window?.invalidateCursorRects(for: self)
         }
         return super.resignFirstResponder()
-    }
-
-    /// ⌘V khi trang đang focus: dán ảnh / file / chữ vào trang đang xem (canvas giữ tiêu điểm có thể là của trang khác).
-    @objc func paste(_ sender: Any?) {
-        editor?.pasteFromClipboard(onto: editor?.currentPage?.id ?? pageID)
-    }
-
-    @objc func copy(_ sender: Any?) { editor?.copySelection() }
-    @objc func cut(_ sender: Any?) { editor?.cutSelection() }
-
-    func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        guard let editor, editor.busyMessage == nil else { return false }
-        switch item.action {
-        case #selector(cut(_:)), #selector(copy(_:)): return editor.canCopySelection
-        case #selector(paste(_:)): return editor.pasteboardHasPastable
-        default: return true
-        }
     }
 
     // MARK: - Text
