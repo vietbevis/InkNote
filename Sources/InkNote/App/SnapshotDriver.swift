@@ -133,7 +133,7 @@ enum SnapshotDriver {
             capture("notebook.png", dir: dir)
             // Thanh tuỳ chọn của từng công cụ (chỉ phần trên cùng là đáng xem).
             if let e = tab.editor {
-                // Thanh công cụ của từng công cụ ở 1280 pt (một hàng nếu vừa) và 1024 pt (hai hàng / cuộn ngang).
+                // Thanh công cụ của từng công cụ ở 1280 pt và 1024 pt (một hàng, cuộn ngang nếu hẹp).
                 for (width, suffix) in [(CGFloat(1280), ""), (1024, "-1024")] {
                     Self.window?.setContentSize(NSSize(width: width, height: width == 1280 ? 800 : 768))
                     try? await Task.sleep(for: .seconds(0.8))
@@ -2543,6 +2543,7 @@ enum SnapshotDriver {
         ea.penStyle = .fountain
         await wait(0.8)
         capture("pens-toolbar.png", dir: dir)
+        await railShortWindowCheck(window: window, dir: dir, wait: wait)
         func findPress(_ e: Any?, label: String, depth: Int = 0) -> NSAccessibilityProtocol? {
             guard depth < 40, let obj = e as? NSAccessibilityProtocol else { return nil }
             if obj.accessibilityLabel() == label { return obj }
@@ -2859,7 +2860,57 @@ enum SnapshotDriver {
         try? await Task.sleep(for: .milliseconds(300))
     }
 
-    /// Ghi vị trí viên tuỳ chọn (phải căn giữa canvas, nằm trên cùng) và thanh công cụ dọc (sát mép phải, căn giữa theo
+    /// Thu cửa sổ để canvas cao ~320 pt, chụp `pens-rail-short.png` và kiểm tra thanh dọc vẫn nằm trọn trong canvas,
+    /// không đè viên số trang (giữa dưới) và viên thu phóng (phải dưới). Khung các viên được dò bằng hit-test
+    /// (mọi thứ không thuộc view canvas là chrome SwiftUI), rồi trả cửa sổ về 1280 × 800.
+    private static func railShortWindowCheck(window: NSWindow, dir: URL, wait: (Double) async -> Void) async {
+        func canvasView() -> NSView? {
+            guard let tab = selectedContentView(of: window) else { return nil }
+            var found: NSView?
+            func walk(_ v: NSView) {
+                if found == nil, v is WhiteboardView || v is NSScrollView && v.frame.width > 400 { found = v }
+                v.subviews.forEach(walk)
+            }
+            walk(tab)
+            return found
+        }
+        guard let canvas0 = canvasView() else { emit("SNAP pens rail items=\(RailItem.pens.count + RailItem.tools.count) short-fits=false"); return }
+        let target: CGFloat = 320
+        let delta = canvas0.bounds.height - target
+        window.setContentSize(NSSize(width: 1280, height: 800 - delta))
+        await wait(1)
+        guard let canvas = canvasView(), let content = window.contentView else { return }
+        let r = canvas.convert(canvas.bounds, to: nil)
+        func isChrome(_ p: NSPoint) -> Bool {
+            guard let v = content.hitTest(content.superview?.convert(p, from: nil) ?? p) else { return false }
+            return !(v === canvas || v.isDescendant(of: canvas))
+        }
+        /// Khung chrome liền khối quanh `p` (bước 1 pt, giới hạn trong canvas).
+        func extent(around p: NSPoint) -> CGRect? {
+            guard isChrome(p) else { return nil }
+            var x0 = p.x, x1 = p.x, y0 = p.y, y1 = p.y
+            while x0 > r.minX, isChrome(NSPoint(x: x0 - 1, y: p.y)) { x0 -= 1 }
+            while x1 < r.maxX, isChrome(NSPoint(x: x1 + 1, y: p.y)) { x1 += 1 }
+            while y0 > r.minY, isChrome(NSPoint(x: p.x, y: y0 - 1)) { y0 -= 1 }
+            while y1 < r.maxY, isChrome(NSPoint(x: p.x, y: y1 + 1)) { y1 += 1 }
+            return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+        }
+        let rail = extent(around: NSPoint(x: r.minX + ToolbarLayout.railMargin + ToolbarLayout.railWidth / 2, y: r.midY))
+        let zoom = extent(around: NSPoint(x: r.maxX - 16 - 20, y: r.minY + 16 + 14))
+        let page = extent(around: NSPoint(x: r.midX, y: r.minY + 16 + 14))
+        capture("pens-rail-short.png", dir: dir)
+        var fits = false
+        if let rail {
+            fits = r.insetBy(dx: -0.5, dy: -0.5).contains(rail)
+                && !(zoom.map { rail.intersects($0) } ?? false) && !(page.map { rail.intersects($0) } ?? false)
+        }
+        NSLog("rail short: canvas=\(Int(r.width))x\(Int(r.height)) rail=\(String(describing: rail)) zoom=\(String(describing: zoom)) page=\(String(describing: page))")
+        emit("SNAP pens rail items=\(RailItem.pens.count + RailItem.tools.count) short-fits=\(fits)")
+        window.setContentSize(NSSize(width: 1280, height: 800))
+        await wait(0.8)
+    }
+
+    /// Ghi vị trí viên tuỳ chọn (phải căn giữa canvas, nằm trên cùng) và thanh công cụ dọc (bên trái, căn giữa theo
     /// chiều cao), kèm hit-test cửa sổ tại giữa thanh dọc (phải là chrome SwiftUI) và tại giữa canvas ngay dưới viên tuỳ chọn
     /// (phải xuyên xuống canvas).
     private static func logToolbar(_ label: String) {
@@ -2877,7 +2928,7 @@ enum SnapshotDriver {
             return String(describing: type(of: v))
         }
         let optionsCentre = NSPoint(x: r.midX, y: r.maxY - ToolbarLayout.topMargin - ToolbarLayout.capsuleHeight / 2)
-        let railCentre = NSPoint(x: r.maxX - 16 - 21, y: r.midY)
+        let railCentre = NSPoint(x: r.minX + ToolbarLayout.railMargin + ToolbarLayout.railWidth / 2, y: r.midY)
         let below = NSPoint(x: r.midX, y: r.maxY - ToolbarLayout.topInset - 4)
         NSLog("toolbar \(label): canvas=\(Int(r.width))x\(Int(r.height)) optionsCentre=(\(Int(optionsCentre.x)),\(Int(optionsCentre.y))) railCentre=(\(Int(railCentre.x)),\(Int(railCentre.y))) hit(rail)=\(hit(railCentre)) hit(belowOptions)=\(hit(below))")
     }
