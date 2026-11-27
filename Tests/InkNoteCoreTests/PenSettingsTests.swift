@@ -27,6 +27,23 @@ final class PenSettingsTests: XCTestCase {
         return try NotebookEditor(id: id, library: lib, penSettings: store)
     }
 
+    func testUnknownPresetStyleKeepsOtherPresets() throws {
+        let name = "inknote.test.\(UUID().uuidString)"
+        suites.append(name)
+        let defaults = UserDefaults(suiteName: name)!
+        let store = PenSettingsStore(defaults: defaults)
+        XCTAssertTrue(store.addPreset(color: RGBA(1, 0, 0, 1), width: 2, style: .pencil))
+        XCTAssertTrue(store.addPreset(color: RGBA(0, 1, 0, 1), width: 3, style: .fountain))
+        let data = try XCTUnwrap(defaults.data(forKey: "inknote.pen.presets"))
+        var arr = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        arr[0]["style"] = "futureStyle"
+        defaults.set(try JSONSerialization.data(withJSONObject: arr), forKey: "inknote.pen.presets")
+        let list = store.presets
+        XCTAssertEqual(list.count, 2)
+        XCTAssertEqual(list[0].style, .ballpoint)
+        XCTAssertEqual(list[1].style, .fountain)
+    }
+
     func testStoreRoundTripsPenAndHighlighter() {
         let s = makeStore()
         XCTAssertNil(s.pen); XCTAssertNil(s.highlighter)

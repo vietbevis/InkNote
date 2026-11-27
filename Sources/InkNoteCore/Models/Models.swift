@@ -66,6 +66,12 @@ public enum StrokeKind: String, Codable, Sendable {
 public enum PenStyle: String, Codable, Sendable, CaseIterable {
     case ballpoint, pencil, fountain, dashed
 
+    /// Giá trị lạ (bản mới hơn thêm kiểu) → `.ballpoint`: mất kiểu, không mất nét hay sổ tay.
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = PenStyle(rawValue: raw) ?? .ballpoint
+    }
+
     public var title: String {
         switch self {
         case .ballpoint: return "Bút bi"

@@ -78,4 +78,14 @@ final class StrokeCodingTests: XCTestCase {
         data.append(contentsOf: [1, 2, 3])
         XCTAssertEqual(Stroke.decodePacked(data).count, 2)
     }
+
+    func testUnknownStyleDecodesAsBallpoint() throws {
+        let s = Fixtures.stroke([(1, 2), (3, 4)])
+        var obj = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(s)) as? [String: Any])
+        obj["st"] = "futureStyle"
+        let back = try JSONDecoder().decode(Stroke.self, from: json(obj))
+        XCTAssertEqual(back.style, .ballpoint)
+        XCTAssertEqual(back.points, s.points)
+        XCTAssertNil(try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(back)) as? [String: Any])["st"])
+    }
 }
