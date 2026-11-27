@@ -70,7 +70,7 @@ public enum PenStyle: String, Codable, Sendable, CaseIterable {
         switch self {
         case .ballpoint: return "Bút bi"
         case .pencil: return "Bút chì"
-        case .fountain: return "Bút mực"
+        case .fountain: return "Bút máy"
         case .dashed: return "Nét đứt"
         }
     }

@@ -66,6 +66,20 @@ final class CanvasInteractionTests: XCTestCase {
         XCTAssertEqual(undoDepth(ed), 1)
     }
 
+    func testLiveStyleAppliesToPenNotHighlighter() throws {
+        let (ed, pid, ci) = try board()
+        ci.liveStyle = .dashed
+        ed.tool = .pen
+        drag(ci, from: CGPoint(x: 100, y: 100), to: CGPoint(x: 200, y: 120))
+        ed.tool = .highlighter
+        drag(ci, from: CGPoint(x: 100, y: 200), to: CGPoint(x: 200, y: 220))
+        let strokes = try XCTUnwrap(ed.page(pid)?.strokes)
+        XCTAssertEqual(strokes.count, 2)
+        XCTAssertEqual(strokes[0].style, .dashed)
+        XCTAssertEqual(strokes[1].kind, .highlighter)
+        XCTAssertEqual(strokes[1].style, .ballpoint)
+    }
+
     func testHighlighterShiftMakesStraightLine() throws {
         let (ed, pid, ci) = try board()
         ed.tool = .highlighter

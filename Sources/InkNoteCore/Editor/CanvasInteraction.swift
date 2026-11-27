@@ -272,7 +272,7 @@ public final class CanvasInteraction {
             snapped = false
             live = nil
             let stroke = Stroke(kind: builder.kind, color: liveColor, width: builder.width, points: builder.points,
-                                style: liveStyle)
+                                style: builder.kind == .pen ? liveStyle : .ballpoint)
             editor.addStroke(stroke, to: pageID)
             let pad = builder.width * 2 + 2
             return liveBounds.union(stroke.bounds.insetBy(dx: -pad, dy: -pad))
@@ -286,7 +286,8 @@ public final class CanvasInteraction {
             }
         }
         live = nil
-        let stroke = Stroke(kind: builder.kind, color: liveColor, width: builder.width, points: pts, style: liveStyle)
+        let stroke = Stroke(kind: builder.kind, color: liveColor, width: builder.width, points: pts,
+                        style: builder.kind == .pen ? liveStyle : .ballpoint)
         editor.addStroke(stroke, to: pageID)
         // Nét sau làm mượt/làm thẳng có thể lệch khỏi nét tạm: vẽ lại hợp của hai vùng.
         let pad = builder.width * 2 + 2

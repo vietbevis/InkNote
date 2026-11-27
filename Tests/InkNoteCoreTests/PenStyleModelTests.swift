@@ -18,6 +18,20 @@ final class PenStyleModelTests: XCTestCase {
         XCTAssertTrue(try json(styled(.dashed)).contains("\"st\""))
     }
 
+    func testTitlesAreExact() {
+        XCTAssertEqual(PenStyle.allCases.map(\.title), ["Bút bi", "Bút chì", "Bút máy", "Nét đứt"])
+    }
+
+    func testBallpointJSONIsByteIdenticalToLegacyKeySet() throws {
+        let id = UUID()
+        let s = Stroke(id: id, kind: .pen, color: .ink, width: 2, points: Fixtures.points([(1, 2), (3, 4)]))
+        let enc = JSONEncoder(); enc.outputFormatting = [.sortedKeys]
+        let got = String(decoding: try enc.encode(s), as: UTF8.self)
+        let c = String(decoding: try enc.encode(RGBA.ink), as: UTF8.self)
+        let p = Stroke.encodePacked(Fixtures.points([(1, 2), (3, 4)])).base64EncodedString().replacingOccurrences(of: "/", with: "\\/")
+        XCTAssertEqual(got, "{\"color\":\(c),\"id\":\"\(id.uuidString)\",\"kind\":\"pen\",\"p\":\"\(p)\",\"width\":2}")
+    }
+
     func testCodingRoundTripsStyles() throws {
         for st in PenStyle.allCases {
             let s = styled(st)
