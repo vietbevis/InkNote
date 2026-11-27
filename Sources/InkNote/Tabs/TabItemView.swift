@@ -21,8 +21,8 @@ struct TabItemView: View {
     static let titleFadeWidth: CGFloat = 20
     private static let accessorySize: CGFloat = 16
     private static let accessoryTrailing: CGFloat = 8
-    /// Hẹp hơn chừng này (tab đang mọc / co) thì không có ô phụ.
-    private static let accessoryMinWidth: CGFloat = 2 * accessorySize + 12
+    /// Mép trái nhỏ nhất của ô phụ: sau biểu tượng (lề 12 + 16).
+    private static let accessoryMinX: CGFloat = 12 + 16 + 4
 
     private var showsClose: Bool { interactive && (selected || hovering) }
 
@@ -47,16 +47,20 @@ struct TabItemView: View {
                     .padding(.vertical, 3)
                     .allowsHitTesting(false)
             }
+            // `minWidth: 0`: nội dung không làm tab rộng hơn bề rộng đang hiện (tab mọc từ 0 thì ✕ đi theo mép phải
+            // ngay từ đầu, không nằm ngoài chỗ cắt tới cuối hoạt ảnh).
             label
                 .padding(.leading, 12)
                 .padding(.trailing, Self.accessoryTrailing + Self.accessorySize + 4)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .allowsHitTesting(false)
-            if width >= Self.accessoryMinWidth {
-                accessory
-                    .frame(width: Self.accessorySize, height: Self.accessorySize)
-                    .padding(.trailing, Self.accessoryTrailing)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
+            // Luôn có mặt (không điều kiện theo bề rộng): view chèn giữa hoạt ảnh sẽ mờ dần vào và hiện muộn.
+            accessory
+                .frame(width: Self.accessorySize, height: Self.accessorySize)
+                .padding(.trailing, Self.accessoryTrailing)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+                // Tab còn hẹp (đang mọc / co): ô phụ không vẽ đè lên biểu tượng.
+                .mask(alignment: .leading) { Color.black.padding(.leading, Self.accessoryMinX) }
         }
         // Đổi tab chọn (kể cả trong lượt có hoạt ảnh trượt, vd. bỏ `dragVisual`): đậm / màu / ✕ đổi ngay, không nội suy
         // chữ trong lúc tab trượt.
@@ -129,7 +133,8 @@ private struct FadingTitle: View {
                         .onChange(of: proxy.size.width) { naturalWidth = proxy.size.width }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // `minWidth: 0`: chỗ của tên không nở theo tên dài (khung co giãn không đặt min thì lấy cỡ của view con).
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .mask {
                 GeometryReader { box in
                     let overflows = naturalWidth > box.size.width + 0.5
