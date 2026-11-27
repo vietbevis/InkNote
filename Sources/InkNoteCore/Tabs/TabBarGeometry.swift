@@ -16,22 +16,47 @@ public struct TabBarGeometry: Equatable, Sendable {
     public let viewportWidth: CGFloat
     /// `slots * tabWidth + plusButtonWidth`.
     public let contentWidth: CGFloat
+    /// True when `frozenTabWidth` was applied (it fit without overflow); false when the normal width is used.
+    public let isFrozen: Bool
 
-    public init(barWidth: CGFloat, leadingInset: CGFloat, slots: Int) {
+    /// `frozenTabWidth` pins `tabWidth` (e.g. while the cursor is still in the bar after closing a tab) as long as
+    /// `slots * frozen + plusButtonWidth` fits the available width; otherwise it is ignored.
+    public init(barWidth: CGFloat, leadingInset: CGFloat, slots: Int, frozenTabWidth: CGFloat? = nil) {
         let slots = max(0, slots)
         self.slots = slots
         self.leadingInset = leadingInset
         let avail = max(0, barWidth - leadingInset - Self.trailingPadding)
         let fit = slots == 0 ? Self.maxTabWidth : (avail - Self.plusButtonWidth) / CGFloat(slots)
         let over = slots > 0 && fit < Self.minTabWidth
-        overflows = over
-        tabWidth = over ? Self.minTabWidth : min(fit, Self.maxTabWidth)
-        viewportWidth = max(0, over ? avail - Self.overflowButtonWidth : avail)
+        if let frozen = frozenTabWidth, frozen > 0, CGFloat(slots) * frozen + Self.plusButtonWidth <= avail {
+            isFrozen = true
+            overflows = false
+            tabWidth = frozen
+        } else {
+            isFrozen = false
+            overflows = over
+            tabWidth = over ? Self.minTabWidth : min(fit, Self.maxTabWidth)
+        }
+        viewportWidth = max(0, overflows ? avail - Self.overflowButtonWidth : avail)
         contentWidth = CGFloat(slots) * tabWidth + Self.plusButtonWidth
     }
 
     public static func leadingInset(isFullScreen: Bool, trafficLightInset: CGFloat) -> CGFloat {
         isFullScreen ? fullScreenLeadingInset : trafficLightInset
+    }
+
+    /// x of each tab's leading edge given per-tab width factors (1 = full `tabWidth`, 0 = collapsed), in order.
+    public func xPositions(widthFactors: [CGFloat]) -> [CGFloat] {
+        var x: CGFloat = 0
+        return widthFactors.map { factor in
+            defer { x += factor * tabWidth }
+            return x
+        }
+    }
+
+    /// Total width of tabs with these factors plus `plusButtonWidth` (where ＋ and the strip's end are).
+    public func contentWidth(widthFactors: [CGFloat]) -> CGFloat {
+        widthFactors.reduce(0) { $0 + $1 * tabWidth } + Self.plusButtonWidth
     }
 
     public func slotX(_ index: Int) -> CGFloat { CGFloat(index) * tabWidth }

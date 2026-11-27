@@ -111,4 +111,35 @@ final class TabBarGeometryTests: XCTestCase {
         XCTAssertEqual(TabBarGeometry.gapSlot(index: 1, gap: 1), 2)
         XCTAssertEqual(TabBarGeometry.gapSlot(index: 3, gap: nil), 3)
     }
+
+    func testFrozenWidthIsKeptWhileItFits() {
+        let geo = TabBarGeometry(barWidth: 1000, leadingInset: 80, slots: 3, frozenTabWidth: 220)
+        XCTAssertEqual(geo.tabWidth, 220)
+        XCTAssertTrue(geo.isFrozen)
+    }
+
+    func testFrozenWidthIgnoredWhenItWouldOverflow() {
+        let geo = TabBarGeometry(barWidth: 600, leadingInset: 80, slots: 3, frozenTabWidth: 220)
+        let plain = TabBarGeometry(barWidth: 600, leadingInset: 80, slots: 3)
+        XCTAssertFalse(geo.isFrozen)
+        XCTAssertEqual(geo.tabWidth, plain.tabWidth)
+    }
+
+    func testXPositionsAccumulateFactors() {
+        let geo = g(1280, 3)
+        let w = geo.tabWidth
+        XCTAssertEqual(geo.xPositions(widthFactors: [1, 0.5, 1]), [0, w, 1.5 * w])
+        XCTAssertEqual(geo.contentWidth(widthFactors: [1, 0.5, 1]), 2.5 * w + TabBarGeometry.plusButtonWidth)
+    }
+
+    func testAllFullFactorsMatchSlotX() {
+        let geo = g(1280, 5)
+        XCTAssertEqual(geo.xPositions(widthFactors: Array(repeating: 1, count: 5)), (0..<5).map(geo.slotX))
+    }
+
+    func testZeroFactorTabTakesNoSpace() {
+        let geo = g(1280, 3)
+        let w = geo.tabWidth
+        XCTAssertEqual(geo.xPositions(widthFactors: [1, 0, 1]), [0, w, w])
+    }
 }
