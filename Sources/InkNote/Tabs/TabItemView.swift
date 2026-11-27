@@ -8,46 +8,59 @@ import SwiftUI
 struct TabItemView: View {
     @ObservedObject var tab: TabModel
     let selected: Bool
-    /// Bề rộng đang hiện (tab đang mọc / co: nhỏ hơn `fullWidth`).
+    /// Bề rộng đang hiện (tab đang mọc / co: đi từ / về 0).
     let width: CGFloat
-    /// Bề rộng đủ của tab, theo đó xếp nhãn và ✕; `nil` = `width`.
-    var fullWidth: CGFloat? = nil
+    /// `false`: tab đang co sau khi đóng / chuyển đi (bóng trên thanh): không nền rê chuột, không ô phụ.
+    var interactive = true
     let onClose: () -> Void
     let mouse: TabMouseView
     @State private var hovering = false
 
     static let height = TabBarGeometry.height - TabBarGeometry.tabTopInset
+    /// Phần cuối của tên mờ dần khi tên dài hơn chỗ của nó (như Chrome, không cắt "…").
+    static let titleFadeWidth: CGFloat = 20
+    private static let accessorySize: CGFloat = 16
+    private static let accessoryTrailing: CGFloat = 8
+    /// Hẹp hơn chừng này (tab đang mọc / co) thì không có ô phụ.
+    private static let accessoryMinWidth: CGFloat = 2 * accessorySize + 12
 
-    private var showsClose: Bool { selected || hovering }
+    private var showsClose: Bool { interactive && (selected || hovering) }
 
     private var isOpening: Bool {
         if case .opening = tab.content { return true }
         return false
     }
 
+    /// Tên / loại đang hiện: tab đang đóng giữ tên và biểu tượng của sổ vừa đóng (`closingDisplay`).
+    private var title: String { tab.closingDisplay?.title ?? tab.title }
+    private var kind: TabModel.Kind { tab.closingDisplay?.kind ?? tab.kind }
+
     var body: some View {
-        // Nội dung xếp theo bề rộng đủ (`fullWidth`) rồi cắt theo bề rộng đang hiện: tab đang mọc / co lộ dần / khuất dần
-        // từ mép phải, nhãn không xếp lại theo từng khung hình. Lớp chuột chỉ rộng bằng phần đang hiện.
+        // Mọi phần xếp theo bề rộng đang hiện: tên không xếp lại khi bề rộng đổi (giữ cỡ tự nhiên, mờ dần ở mép phải
+        // chỗ của nó), ✕ / chấm lưu nằm sát mép phải đang hiện, nên tab đang mọc có ✕ ngay từ đầu.
         ZStack(alignment: .leading) {
             mouseLayer
-            ZStack(alignment: .trailing) {
-                if hovering && !selected {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Theme.tabHover)
-                        .padding(.horizontal, 3)
-                        .padding(.vertical, 3)
-                        .allowsHitTesting(false)
-                }
-                label
-                    .padding(.leading, 12)
-                    .padding(.trailing, 8 + 16 + 4)
+            if interactive && hovering && !selected {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Theme.tabHover)
+                    .padding(.horizontal, 3)
+                    .padding(.vertical, 3)
                     .allowsHitTesting(false)
-                accessory
-                    .frame(width: 16, height: 16)
-                    .padding(.trailing, 8)
             }
-            .frame(width: fullWidth ?? width, height: Self.height)
+            label
+                .padding(.leading, 12)
+                .padding(.trailing, Self.accessoryTrailing + Self.accessorySize + 4)
+                .allowsHitTesting(false)
+            if width >= Self.accessoryMinWidth {
+                accessory
+                    .frame(width: Self.accessorySize, height: Self.accessorySize)
+                    .padding(.trailing, Self.accessoryTrailing)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
         }
+        // Đổi tab chọn (kể cả trong lượt có hoạt ảnh trượt, vd. bỏ `dragVisual`): đậm / màu / ✕ đổi ngay, không nội suy
+        // chữ trong lúc tab trượt.
+        .animation(nil, value: selected)
         .frame(width: width, height: Self.height, alignment: .leading)
         .clipped()
         .background {
@@ -78,16 +91,12 @@ struct TabItemView: View {
                 if isOpening || tab.isBusy {
                     ProgressView().controlSize(.mini)
                 } else {
-                    Image(systemName: tab.kind.symbol)
+                    Image(systemName: kind.symbol)
                         .font(.system(size: 12, weight: .medium))
                 }
             }
             .frame(width: 16, height: 16)
-            Text(tab.title)
-                .font(selected ? Theme.Fonts.body.weight(.medium) : Theme.Fonts.body)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 0)
+            FadingTitle(text: Text(title).font(selected ? Theme.Fonts.body.weight(.medium) : Theme.Fonts.body))
         }
         .foregroundStyle(selected ? Theme.textPrimary : Theme.textSecondary)
     }
@@ -95,10 +104,43 @@ struct TabItemView: View {
     @ViewBuilder private var accessory: some View {
         if showsClose {
             TabCloseButton(action: onClose)
-        } else if let editor = tab.editor {
+        } else if interactive, let editor = tab.editor {
             TabSaveDot(status: editor.saveStatus)
                 .allowsHitTesting(false)
         }
+    }
+}
+
+/// Tên tab một dòng ở cỡ tự nhiên (không xuống dòng, không "…"), cắt theo chỗ của nó; dài hơn chỗ thì
+/// `TabItemView.titleFadeWidth` cuối mờ dần. Bề rộng chỗ đổi (tab mọc / co / trượt) chỉ dời mép mờ, chữ không xếp lại.
+private struct FadingTitle: View {
+    let text: Text
+    @State private var naturalWidth: CGFloat = 0
+
+    var body: some View {
+        text
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .contentTransition(.identity)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { naturalWidth = proxy.size.width }
+                        .onChange(of: proxy.size.width) { naturalWidth = proxy.size.width }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .mask {
+                GeometryReader { box in
+                    let overflows = naturalWidth > box.size.width + 0.5
+                    HStack(spacing: 0) {
+                        Rectangle()
+                        LinearGradient(colors: [.black, overflows ? .clear : .black],
+                                       startPoint: .leading, endPoint: .trailing)
+                            .frame(width: min(TabItemView.titleFadeWidth, box.size.width))
+                    }
+                }
+            }
     }
 }
 

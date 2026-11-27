@@ -30,6 +30,9 @@ final class TabModel: ObservableObject, Identifiable {
     @Published private(set) var content: Content = .library
     @Published private(set) var title = TabModel.libraryTitle
     @Published private(set) var kind: Kind = .library
+    /// Tên và loại tab hiện trên thanh tab khi tab đang đóng (`InkWindowController.closeTab`): đặt trước khi tab quay về
+    /// thư viện, để tab đang co trên thanh vẫn mang tên / biểu tượng của sổ đã đóng, không thành "Thư viện".
+    @Published var closingDisplay: (title: String, kind: Kind)?
     /// Gương của `editor.busyMessage != nil` (để menu lệnh và thanh tab tự cập nhật).
     @Published private(set) var isBusy = false
     @Published var showNewNotebookSheet = false

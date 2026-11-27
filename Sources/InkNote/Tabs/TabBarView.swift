@@ -182,13 +182,13 @@ struct TabBarView: View {
     private func tabView(_ entry: TabBarMotion.Entry, selected: Bool, width: CGFloat, _ g: TabBarGeometry) -> some View {
         let tab = entry.tab
         if entry.isGhost {
-            TabItemView(tab: tab, selected: false, width: width, fullWidth: g.tabWidth, onClose: {},
+            TabItemView(tab: tab, selected: false, width: width, interactive: false, onClose: {},
                         mouse: Self.inertMouse)
                 .opacity(entry.isTornOut ? 0 : entry.factor)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         } else {
-            TabItemView(tab: tab, selected: selected, width: width, fullWidth: g.tabWidth,
+            TabItemView(tab: tab, selected: selected, width: width,
                         onClose: { controller.closeTabFromPointer(tab.id) },
                         mouse: mouse(for: tab, g))
         }

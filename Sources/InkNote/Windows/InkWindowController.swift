@@ -187,7 +187,9 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     func closeTab(_ tabID: UUID, force: Bool = false) -> Bool {
         guard let tab = tabs[tabID], !tab.isBusy else { return false }
         let record = closedRecord(of: tab)   // trước `backToLibrary`: sau đó tab đã là tab thư viện
+        tab.closingDisplay = (tab.title, tab.kind)
         if tab.editor != nil, !manager.backToLibrary(tab, force: force, failureAction: .closeTab) {
+            tab.closingDisplay = nil
             select(tabID)
             return false
         }
@@ -341,7 +343,9 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
         isClosingTabs = true
         for tab in orderedTabs {
             let record = closedRecord(of: tab)
+            tab.closingDisplay = (tab.title, tab.kind)
             if tab.editor != nil, !manager.backToLibrary(tab, failureAction: failureAction) {
+                tab.closingDisplay = nil
                 failed.append(tab)
                 continue
             }
