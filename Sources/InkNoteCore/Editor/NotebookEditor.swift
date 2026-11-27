@@ -808,8 +808,11 @@ public final class NotebookEditor: ObservableObject {
     }
 
     @discardableResult
-    public func copySelection() -> Bool {
-        guard let sel = selection, let p = page(sel.pageID) else { return false }
+    public func copySelection() -> Bool { copySelectionPayload() != nil }
+
+    /// Ghi clipboard và trả payload đã ghi (chỉ gồm các mục thực sự được chép).
+    private func copySelectionPayload() -> InkClipboard.Payload? {
+        guard let sel = selection, let p = page(sel.pageID) else { return nil }
         let strokes = p.strokes.filter { sel.strokeIDs.contains($0.id) }
         var elements: [PageElement] = []
         var images: [String: Data] = [:]
@@ -820,7 +823,7 @@ public final class NotebookEditor: ObservableObject {
             }
             elements.append(e)
         }
-        guard !strokes.isEmpty || !elements.isEmpty else { return false }
+        guard !strokes.isEmpty || !elements.isEmpty else { return nil }
         var bounds = CGRect.null
         for s in strokes { bounds = bounds.union(s.bounds) }
         for e in elements { bounds = bounds.union(e.frame) }
@@ -828,13 +831,19 @@ public final class NotebookEditor: ObservableObject {
                                            strokes: strokes, elements: elements, images: images)
         InkClipboard.write(payload, png: InkClipboard.png(of: payload, assets: assets), to: pasteboard)
         pasteChain = nil
-        return true
+        return payload
     }
 
+    /// Cắt: chỉ xoá các mục đã vào clipboard (mục không đọc được vẫn ở lại trang), một bước undo.
     @discardableResult
     public func cutSelection() -> Bool {
-        guard copySelection() else { return false }
-        deleteSelection()
+        guard let payload = copySelectionPayload(), let sel = selection else { return false }
+        let strokeIDs = Set(payload.strokes.map(\.id)), elementIDs = Set(payload.elements.map(\.id))
+        mutatePage(sel.pageID) { p in
+            p.strokes.removeAll { strokeIDs.contains($0.id) }
+            p.elements.removeAll { elementIDs.contains($0.id) }
+        }
+        selection = nil
         return true
     }
 

@@ -82,6 +82,35 @@ final class ClipboardTests: XCTestCase {
         XCTAssertEqual(corner.alphaComponent, 0, accuracy: 0.001)
     }
 
+    func testPNGIsCappedForHugeSelection() throws {
+        let ed = try makeEditor()
+        let pid = ed.notebook.pages[0].id
+        let s = Fixtures.stroke([(0, 0), (20000, 20000)])
+        ed.addStroke(s, to: pid)
+        ed.selection = InkSelection(pageID: pid, strokeIDs: [s.id], elementIDs: [])
+        XCTAssertTrue(ed.copySelection())
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(pb.data(forType: .png))))
+        XCTAssertLessThanOrEqual(max(rep.pixelsWide, rep.pixelsHigh), 4096)
+        XCTAssertGreaterThan(rep.pixelsWide, 0)
+    }
+
+    func testCutKeepsUncopiedUnreadableImage() throws {
+        let ed = try makeEditor()
+        let (pid, s, _) = seed(ed)
+        let name = try ed.assets.add(data: pngData(), ext: "png")
+        ed.addImageElement(named: name, size: CGSize(width: 40, height: 40), to: pid, at: CGPoint(x: 300, y: 500))
+        let imgID = try XCTUnwrap(ed.page(pid)?.elements.last?.id)
+        let textID = try XCTUnwrap(ed.page(pid)?.elements.first?.id)
+        ed.selection = InkSelection(pageID: pid, strokeIDs: [s.id], elementIDs: [imgID, textID])
+        try FileManager.default.removeItem(at: ed.assets.url(for: name))
+        XCTAssertTrue(ed.cutSelection())
+        XCTAssertEqual(ed.page(pid)?.strokes.count, 0)
+        XCTAssertEqual(ed.page(pid)?.elements.map(\.id), [imgID])
+        ed.undo()
+        XCTAssertEqual(ed.page(pid)?.strokes.count, 1)
+        XCTAssertEqual(ed.page(pid)?.elements.count, 2)
+    }
+
     func testPasteOtherPageKeepsPositionAndFreshIDs() throws {
         let ed = try makeEditor()
         let (_, s, el) = seed(ed)

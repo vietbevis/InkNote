@@ -56,6 +56,9 @@ public enum InkClipboard {
         page.elements = p.elements.map { e in
             var e = e; e.frame = e.frame.offsetBy(dx: d.width, dy: d.height); return e
         }
+        // Giới hạn cạnh dài 4096 px: vùng chọn bảng trắng rất lớn vẫn ra PNG (độ phân giải thấp hơn), không cấp bộ nhớ khổng lồ.
+        let scale = PageRenderer.cappedExportScale(for: page.size, requested: scale,
+                                                   maxSide: 4096, maxPixels: 4096 * 4096).scale
         let w = max(1, Int((page.size.width * scale).rounded())), h = max(1, Int((page.size.height * scale).rounded()))
         guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
