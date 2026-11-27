@@ -283,4 +283,31 @@ final class PenSettingsTests: XCTestCase {
         ed.select(.highlighter)
         XCTAssertEqual(all.filter { ed.isSelected($0) }, [.highlighter])
     }
+
+    func testSelectPenRereadsRecordChangedByAnotherWindow() throws {
+        let s = makeStore()
+        let a = try makeEditor(s), b = try makeEditor(s)
+        a.select(.pen(.fountain)); b.select(.pen(.fountain))
+        let green = RGBA(0.1, 0.8, 0.2)
+        a.penColor = green
+        b.select(.pen(.fountain))
+        XCTAssertEqual(b.penColor, green)
+        let red = RGBA(0.9, 0.1, 0.1)
+        a.penColor = red
+        b.select(.highlighter)
+        b.select(.pen(.fountain))
+        XCTAssertEqual(b.penColor, red)
+    }
+
+    func testLeavingShapeRestoresThisWindowsOwnPen() throws {
+        let s = makeStore()
+        let a = try makeEditor(s), b = try makeEditor(s)
+        a.select(.pen(.pencil))
+        b.select(.pen(.fountain))
+        XCTAssertEqual(s.lastPenStyle, .fountain)
+        a.select(.tool(.shape))
+        a.select(.pen(.pencil))
+        XCTAssertEqual(a.penStyle, .pencil)
+        XCTAssertEqual(s.lastPenStyle, .fountain)
+    }
 }

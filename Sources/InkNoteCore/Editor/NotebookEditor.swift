@@ -48,6 +48,8 @@ public final class NotebookEditor: ObservableObject {
     }
     /// Đang nạp giá trị của một ô vào `penColor/penWidth/penStyle` — không được ghi ngược xuống store.
     private var isLoadingSlot = false
+    /// Kiểu bút của cửa sổ này lúc vào công cụ Hình, để quay lại đúng kiểu đó.
+    private var penStyleBeforeShape: PenStyle?
     @Published public var highlighterColor: RGBA = RGBA.highlighterPalette[0] { didSet { if oldValue != highlighterColor { penSettings.updateHighlighter(color: highlighterColor, current: (highlighterColor, highlighterWidth)) } } }
     @Published public var highlighterWidth: CGFloat = 14 { didSet { if oldValue != highlighterWidth { penSettings.updateHighlighter(width: highlighterWidth, current: (highlighterColor, highlighterWidth)) } } }
     /// Nơi nhớ bút/dạ quang và màu gần đây (mặc định dùng chung toàn app; test truyền store riêng).
@@ -270,7 +272,10 @@ public final class NotebookEditor: ObservableObject {
     /// Chọn một nút trên thanh công cụ dọc.
     public func select(_ item: RailItem) {
         switch item {
-        case .pen(let s): tool = .pen; penStyle = s
+        case .pen(let s):
+            tool = .pen
+            // Cùng kiểu thì `penStyle` không đổi nên didSet không nạp lại: đọc lại ô từ store (cửa sổ khác có thể đã đổi màu).
+            if penStyle == s { loadPenSlot(s) } else { penStyle = s }
         case .highlighter: tool = .highlighter
         case .tool(let t): tool = t
         }
@@ -286,8 +291,9 @@ public final class NotebookEditor: ObservableObject {
 
     private func toolDidChange(from old: Tool) {
         // Vào Hình: nạp ô Hình; rời Hình: nạp lại ô của kiểu bút gần nhất.
-        if tool == .shape { loadShapeSlot() }
-        else if old == .shape { loadPenSlot(penSettings.lastPenStyle ?? Self.defaultPen.style) }
+        // Kiểu bút của chính cửa sổ này được nhớ trong bộ nhớ, không lấy `lastPenStyle` chung (cửa sổ khác có thể đã đổi).
+        if tool == .shape { penStyleBeforeShape = penStyle; loadShapeSlot() }
+        else if old == .shape { loadPenSlot(penStyleBeforeShape ?? penSettings.lastPenStyle ?? Self.defaultPen.style) }
         endAllTextEditing()
         if old == .lasso { selection = nil }
         for h in hosts.values { h.host?.toolChanged() }
