@@ -2247,6 +2247,30 @@ enum SnapshotDriver {
         var kind = "none"
         if els.count == before + 1, let last = els.last { if case .text = last.content { kind = "text" } else { kind = "image" } }
         emit("SNAP clipboard text handled=\(pastedT) kind=\(kind)")
+
+        // Phím ⌘V thật qua menu chính (có validateMenuItem), vẫn chỉ dùng pasteboard riêng của cảnh.
+        func menuCmdV() -> Bool {
+            let cg = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true)
+            cg?.flags = [.maskCommand]
+            return cg.flatMap(NSEvent.init(cgEvent:)).map { NSApp.mainMenu?.performKeyEquivalent(with: $0) ?? false } ?? false
+        }
+        pb.clearContents()
+        pb.setString("Chữ qua menu ⌘V", forType: .string)
+        pb.setData(Data(count: 8), forType: .pdf)
+        let beforeM = eb.notebook.pages.first?.elements.count ?? 0
+        let handledM = menuCmdV()
+        await wait(0.5)
+        let elsM = eb.notebook.pages.first?.elements ?? []
+        var kindM = "none"
+        if elsM.count == beforeM + 1, let last = elsM.last { if case .text = last.content { kindM = "text" } else { kindM = "image" } }
+        emit("SNAP clipboard menu-cmdV handled=\(handledM) kind=\(kindM)")
+
+        _ = c.window.makeFirstResponder(nil)
+        let beforeU = eb.notebook.pages.first?.elements.count ?? 0
+        let handledU = menuCmdV()
+        await wait(0.5)
+        let addedU = (eb.notebook.pages.first?.elements.count ?? 0) - beforeU
+        emit("SNAP clipboard menu-cmdV-unfocused handled=\(handledU) added=\(addedU)")
     }
 
     private static func emit(_ line: String) {
