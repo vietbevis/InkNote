@@ -23,16 +23,19 @@ public final class NotebookEditor: ObservableObject {
         }
     }
 
+    /// Giá trị mặc định của một ô bút/hình chưa lưu gì.
+    private static let defaultPen: (color: RGBA, width: CGFloat, style: PenStyle) = (.ink, 2.0, .ballpoint)
+
     // Công cụ
     @Published public var tool: Tool = .pen {
         didSet { if oldValue != tool { toolDidChange(from: oldValue) } }
     }
     /// Màu/độ dày/kiểu đang vẽ: là giá trị của "ô" đang chọn — công cụ Hình có ô riêng, còn lại là ô của `penStyle`.
-    @Published public var penColor: RGBA = .ink { didSet { if oldValue != penColor, !isLoadingSlot { saveSlot(color: penColor) } } }
+    @Published public var penColor: RGBA = NotebookEditor.defaultPen.color { didSet { if oldValue != penColor, !isLoadingSlot { saveSlot(color: penColor) } } }
     @Published public var shapeKind: ShapeKind = .rectangle
-    @Published public var penWidth: CGFloat = 2.0 { didSet { if oldValue != penWidth, !isLoadingSlot { saveSlot(width: penWidth) } } }
-    /// Kiểu nét của bút và công cụ Hình (bút dạ quang không có kiểu).
-    @Published public var penStyle: PenStyle = .ballpoint {
+    @Published public var penWidth: CGFloat = NotebookEditor.defaultPen.width { didSet { if oldValue != penWidth, !isLoadingSlot { saveSlot(width: penWidth) } } }
+    /// Kiểu nét đang vẽ: của ô bút đang chọn, hoặc của ô riêng của công cụ Hình khi `tool == .shape` (bút dạ quang không có kiểu).
+    @Published public var penStyle: PenStyle = NotebookEditor.defaultPen.style {
         didSet {
             guard oldValue != penStyle, !isLoadingSlot else { return }
             if tool == .shape {
@@ -178,7 +181,7 @@ public final class NotebookEditor: ObservableObject {
 
     init(id: UUID, folder: URL, loaded: LoadedNotebook, penSettings: PenSettingsStore = .shared) {
         self.penSettings = penSettings
-        let style = penSettings.lastPenStyle ?? .ballpoint
+        let style = penSettings.lastPenStyle ?? Self.defaultPen.style
         penStyle = style
         if let p = penSettings.pen(for: style) { penColor = p.color; penWidth = p.width }
         if let h = penSettings.highlighter { highlighterColor = h.color; highlighterWidth = h.width }
@@ -250,8 +253,8 @@ public final class NotebookEditor: ObservableObject {
         defer { isLoadingSlot = false }
         penStyle = style
         let r = penSettings.pen(for: style)
-        penColor = r?.color ?? .ink
-        penWidth = r?.width ?? 2.0
+        penColor = r?.color ?? Self.defaultPen.color
+        penWidth = r?.width ?? Self.defaultPen.width
     }
 
     /// Nạp ô của công cụ Hình (chưa có thì mặc định) mà không ghi ngược.
@@ -259,9 +262,9 @@ public final class NotebookEditor: ObservableObject {
         isLoadingSlot = true
         defer { isLoadingSlot = false }
         let r = penSettings.shape
-        penColor = r?.color ?? .ink
-        penWidth = r?.width ?? 2.0
-        penStyle = r?.style ?? .ballpoint
+        penColor = r?.color ?? Self.defaultPen.color
+        penWidth = r?.width ?? Self.defaultPen.width
+        penStyle = r?.style ?? Self.defaultPen.style
     }
 
     /// Chọn một nút trên thanh công cụ dọc.
@@ -284,7 +287,7 @@ public final class NotebookEditor: ObservableObject {
     private func toolDidChange(from old: Tool) {
         // Vào Hình: nạp ô Hình; rời Hình: nạp lại ô của kiểu bút gần nhất.
         if tool == .shape { loadShapeSlot() }
-        else if old == .shape { loadPenSlot(penSettings.lastPenStyle ?? .ballpoint) }
+        else if old == .shape { loadPenSlot(penSettings.lastPenStyle ?? Self.defaultPen.style) }
         endAllTextEditing()
         if old == .lasso { selection = nil }
         for h in hosts.values { h.host?.toolChanged() }

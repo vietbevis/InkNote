@@ -18,7 +18,7 @@ struct ToolPalette: View {
                     .transition(.opacity)
             }
         }
-        .padding(.horizontal, 16)   // không chạm mép cửa sổ hẹp
+        .padding(.horizontal, ToolbarLayout.railClearance)   // chừa chỗ cho thanh dọc ở bên trái (đối xứng để viên vẫn căn giữa)
         .animation(spring, value: set)
     }
 }

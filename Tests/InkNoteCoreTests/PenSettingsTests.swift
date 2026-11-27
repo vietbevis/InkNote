@@ -216,10 +216,11 @@ final class PenSettingsTests: XCTestCase {
     func testEachPenRemembersColourAndWidth() throws {
         let ed = try makeEditor(makeStore())
         let blue = RGBA(0.1, 0.2, 0.8)
-        ed.select(.pen(.ballpoint)); ed.penColor = .ink; ed.penWidth = 2
+        let red = RGBA(0.8, 0.1, 0.1)
+        ed.select(.pen(.ballpoint)); ed.penColor = red; ed.penWidth = 5
         ed.select(.pen(.fountain)); ed.penColor = blue; ed.penWidth = 3.2
         ed.select(.pen(.ballpoint))
-        XCTAssertEqual(ed.penColor, .ink); XCTAssertEqual(ed.penWidth, 2)
+        XCTAssertEqual(ed.penColor, red); XCTAssertEqual(ed.penWidth, 5)
         ed.select(.pen(.fountain))
         XCTAssertEqual(ed.penColor, blue); XCTAssertEqual(ed.penWidth, 3.2)
     }
@@ -241,6 +242,7 @@ final class PenSettingsTests: XCTestCase {
         let blue = RGBA(0.1, 0.2, 0.8), red = RGBA(1, 0, 0)
         ed.penStyle = .fountain; ed.penColor = blue
         ed.tool = .shape
+        XCTAssertNil(s.shape)   // chưa lưu gì: chỉ vào công cụ Hình không ghi ô
         ed.penColor = red; ed.penStyle = .dashed
         ed.tool = .pen
         XCTAssertEqual(ed.penStyle, .fountain)

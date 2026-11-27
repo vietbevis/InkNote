@@ -35,7 +35,7 @@ struct EditorView: View {
     }
 
     /// Dải trên canvas bị viên tuỳ chọn che (content inset, cuộn tới trang, fit bảng trắng) cố định một hàng;
-    /// thanh công cụ dọc nằm sát mép phải, căn giữa theo chiều cao.
+    /// thanh công cụ dọc nằm bên trái cách mép `railMargin`, căn giữa theo chiều cao.
     private var canvas: some View {
         let inset = ToolbarLayout.topInset
         return Group {
@@ -45,8 +45,8 @@ struct EditorView: View {
         .overlay(alignment: .top) {
             ToolPalette(editor: editor).padding(.top, ToolbarLayout.topMargin)
         }
-        .overlay(alignment: .trailing) {
-            ToolRail(editor: editor).padding(.trailing, 16)
+        .overlay(alignment: .leading) {
+            ToolRail(editor: editor).padding(.leading, ToolbarLayout.railMargin)
         }
         .overlay(alignment: .bottomTrailing) {
             ZoomPill(editor: editor, viewport: editor.viewport, board: board).padding(16)

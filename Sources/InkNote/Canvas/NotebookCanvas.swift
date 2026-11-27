@@ -108,7 +108,7 @@ final class PagesContainerView: NSView {
 
 struct NotebookCanvas: NSViewRepresentable {
     @ObservedObject var editor: NotebookEditor
-    /// Dải trên cùng bị thanh công cụ nổi che (theo số hàng của thanh).
+    /// Dải trên cùng bị viên tuỳ chọn nổi che (cố định một hàng).
     var topInset: CGFloat
 
     func makeCoordinator() -> CanvasCoordinator { CanvasCoordinator(editor: editor) }

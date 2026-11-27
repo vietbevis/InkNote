@@ -23,21 +23,6 @@ public enum ToolOptionsModel {
         }
     }
 
-    /// Mọi bộ tuỳ chọn có thể hiện (mọi công cụ × có/không vùng chọn × có/không hộp chữ), không trùng lặp —
-    /// thanh công cụ đo bộ rộng nhất trong số này để quyết định một hàng hay hai hàng.
-    public static var allOptionSets: [ToolOptionSet] {
-        var out: [ToolOptionSet] = []
-        for tool in Tool.allCases {
-            for sel in [false, true] {
-                for text in [false, true] {
-                    let s = ToolOptionSet(tool: tool, sections: sections(for: tool, hasSelection: sel, selectionHasText: text))
-                    if !out.contains(s) { out.append(s) }
-                }
-            }
-        }
-        return out
-    }
-
     public static func widths(for tool: Tool) -> [CGFloat] {
         switch tool {
         case .pen, .shape: return [1.2, 2, 3.2, 5]
@@ -62,13 +47,19 @@ public struct ToolOptionSet: Hashable, Sendable {
     public init(tool: Tool, sections: [ToolOptionSection]) { self.tool = tool; self.sections = sections }
 }
 
-/// Bố cục thanh nổi phía trên canvas: chỉ còn viên tuỳ chọn, căn giữa, luôn một hàng. Công cụ nằm ở thanh dọc bên phải.
+/// Bố cục thanh nổi phía trên canvas: chỉ còn viên tuỳ chọn, căn giữa, luôn một hàng. Công cụ nằm ở thanh dọc bên trái.
 public enum ToolbarLayout {
     /// Cao một viên (nút 32 + đệm 5 trên/dưới).
     public static let capsuleHeight: CGFloat = 42
     /// Lề trên của thanh trong canvas và khoảng thở dưới thanh (phần trang bắt đầu lộ ra).
     public static let topMargin: CGFloat = 12
     public static let breathing: CGFloat = 10
+    /// Bề rộng thanh công cụ dọc (nút 32 + đệm 5 hai bên).
+    public static let railWidth: CGFloat = 42
+    /// Lề của thanh dọc tới mép trái canvas: bằng lề trên của viên tuỳ chọn cho đều.
+    public static let railMargin: CGFloat = topMargin
+    /// Chỗ chừa cho thanh dọc ở mỗi bên viên tuỳ chọn (đối xứng để viên vẫn căn giữa): lề + bề rộng + khoảng hở 8.
+    public static let railClearance: CGFloat = railMargin + railWidth + 8
 
     /// Dải phía trên canvas bị viên tuỳ chọn che: content inset / cuộn tới trang của sổ tay và `fit` của bảng trắng.
     public static let topInset: CGFloat = topMargin + capsuleHeight + breathing

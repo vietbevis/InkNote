@@ -42,7 +42,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
     private var savedCamera: Camera?
     /// Camera vừa được `fit` theo nội dung (chưa bị người dùng cuộn/phóng) — dải trên đổi thì fit lại.
     private var fittedCamera: Camera?
-    /// Dải trên cùng bị thanh công cụ che; đổi khi thanh chuyển một ↔ hai hàng (đổi cỡ cửa sổ).
+    /// Dải trên cùng bị thanh công cụ che; cố định (viên tuỳ chọn luôn một hàng).
     var topInset: CGFloat = ToolbarLayout.topInset {
         didSet {
             guard topInset != oldValue, cameraReady, let fitted = fittedCamera, fitted == camera else { return }

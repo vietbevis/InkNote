@@ -85,8 +85,8 @@ public enum PenStyle: String, Codable, Sendable, CaseIterable {
         switch self {
         case .ballpoint: return "pencil.tip"
         case .pencil: return "pencil"
-        case .fountain: return "paintbrush.pointed"
-        case .dashed: return "line.horizontal.3"
+        case .fountain: return "signature"
+        case .dashed: return "line.diagonal"   // thanh dọc vẽ nét đứt riêng (ToolRail); đây là dự phòng
         }
     }
 }
