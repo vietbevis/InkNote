@@ -517,7 +517,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
             editingContent = editor.textDefaults
             editingContent.string = ""
             editingID = UUID()
-            let w = max(120, min(360, page.size.width - p.x - 24))
+            let w = max(120, min(180, page.size.width - p.x - 24))
             let h = TextMetrics.contentHeight(editingContent, width: w)
             editingFrame = CGRect(x: max(8, min(p.x, page.size.width - w - 8)), y: max(4, p.y - h / 2), width: w, height: h)
         }

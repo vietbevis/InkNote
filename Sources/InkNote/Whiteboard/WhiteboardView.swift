@@ -779,7 +779,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
             editingContent = editor.textDefaults
             editingContent.string = ""
             editingID = UUID()
-            let w: CGFloat = 360
+            let w: CGFloat = 180
             let h = TextMetrics.contentHeight(editingContent, width: w)
             editingFrame = CGRect(x: p.x, y: p.y - h / 2, width: w, height: h)
         }
