@@ -28,9 +28,15 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     @Published private(set) var strip: TabStrip {
         didSet {
             guard strip.selected != oldValue.selected else { return }
-            if let old = oldValue.selected { tabs[old]?.view?.hide() }
+            let now = manager.tabViews.now()
+            if let old = oldValue.selected, let tab = tabs[old] {
+                tab.lastViewed = now
+                tab.view?.hide()
+            }
+            selectedTab?.lastViewed = now
             showSelectedView()
             watchTitle(of: selectedTab)
+            manager.tabViews.scheduleEvaluation()
         }
     }
     @Published private(set) var isFullScreen = false
@@ -192,9 +198,20 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
         guard let tab = selectedTab else { return }
         let view = tab.view ?? TabViewHost(tab: tab, manager: manager)
         tab.view = view
+        if view.isDiscarding { view.revive() }
         view.attach(to: tabLayer, in: window)
         view.show()
         view.hostingView.isHidden = floatingSnapshot != nil
+    }
+
+    /// Bỏ view của tab nền `tabID` (giữ editor và bảng sổ đang mở; chọn lại tab thì dựng lại). Tab đang chọn, tab bận,
+    /// tab chưa có view hoặc view đang bị bỏ: không làm gì.
+    func discardView(of tabID: UUID) {
+        guard let tab = tabs[tabID], strip.selected != tabID, !tab.isBusy,
+              let host = tab.view, !host.isDiscarding else { return }
+        host.discard { [weak tab, weak host] in
+            if let tab, tab.view === host { tab.view = nil }
+        }
     }
 
     /// Đóng mọi tab khác, dừng ở tab đầu tiên không đóng được.

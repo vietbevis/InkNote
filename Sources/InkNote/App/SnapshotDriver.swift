@@ -13,7 +13,8 @@ import SwiftUI
 /// - `drag`: kéo tab đổi thứ tự bằng sự kiện chuột tổng hợp, thả và huỷ bằng Esc; kéo tab ra cửa sổ mới, gộp vào
 ///   cửa sổ khác, Esc khi đã kéo ra (log `DRAG …`, ảnh giữa lúc kéo, cửa sổ chạy theo, chỗ trống);
 /// - `keep`: view của tab được giữ khi chuyển tab, đổi cửa sổ trước, thu nhỏ, đóng tab nền; tab nền không giữ phím,
-///   không trình bày thông báo, bảng trắng ẩn không xin tile (log `PROBE keep-…`, ảnh `keep-board-after-hidden.png`);
+///   không trình bày thông báo, bảng trắng ẩn không xin tile; view nền bị bỏ khi rảnh, quá 6, áp lực bộ nhớ (log
+///   `PROBE keep-…`, ảnh `keep-board-after-hidden.png`);
 /// - `lifecycle` (chỉ chạy khi chọn riêng): đóng cửa sổ / thoát app khi bận, khi lưu được, khi lưu lỗi (log `TABS`/`TERM`).
 @MainActor
 enum SnapshotDriver {
@@ -602,6 +603,12 @@ enum SnapshotDriver {
         await keepHiddenWork(k, dir: dir)
         await keepOpenHidden(k, manager: manager)
         await keepOpenFail(k, manager: manager)
+        let before = await keepIdle(k, manager: manager)
+        await keepRebuild(k, manager: manager, before: before)
+        await keepRevive(k)
+        await keepDiscardClose(k)
+        await keepCap(k, manager: manager)
+        await keepPressure(k, manager: manager)
         // (Bước mới chèn ở đây.)
         await keepCloseHidden(k, manager: manager)
     }
@@ -825,6 +832,87 @@ enum SnapshotDriver {
         k.c1.closeTab(tab.id)
         try? await Task.sleep(for: .seconds(0.3))
         emit("PROBE keep-open-fail hidden=\(hidden) shown=\(shown)")
+    }
+
+    /// Giới hạn rảnh 1 s: A (trang 5) → L, chờ 2,5 s → view của A bị bỏ (`hostGone`), editor vẫn mở, bảng sổ đang mở
+    /// vẫn ghi A là chủ sổ. Trả trang A đang thấy trước khi rời (cho `keep-rebuild`).
+    private static func keepIdle(_ k: KeepTabs, manager: WindowManager) async -> Int? {
+        manager.tabViews.retention = TabViewRetention(idleLimit: 1, maxLiveViews: 6)
+        k.c1.select(k.pdf.id)
+        try? await Task.sleep(for: .seconds(1))
+        let before = canvasPage(of: k.editorA, in: k.c1)
+        k.c1.select(k.library.id)
+        try? await Task.sleep(for: .seconds(2.5))
+        emit("PROBE keep-idle hostGone=\(k.pdf.view == nil) editorOpen=\(!k.editorA.isClosed && k.pdf.editor === k.editorA) "
+             + "owner=\(manager.registry.owner(of: k.editorA.notebook.id) == k.pdf.id)")
+        return before
+    }
+
+    /// Chọn lại A sau khi view bị bỏ: dựng đúng 1 host + 1 canvas, về đúng trang cũ. Trả giới hạn mặc định.
+    private static func keepRebuild(_ k: KeepTabs, manager: WindowManager, before: Int?) async {
+        ViewBuildProbe.reset()
+        let (_, page) = await selectAndMeasure(k.pdf, in: k.c1, editor: k.editorA, until: before)
+        emit("PROBE keep-rebuild hosts=\(ViewBuildProbe.hosts) canvases=\(ViewBuildProbe.canvases) "
+             + "page=\(page.map(String.init) ?? "none") before=\(before.map(String.init) ?? "none") "
+             + "restored=\(page != nil && page == before)")
+        manager.tabViews.retention = TabViewRetention()
+    }
+
+    /// L đang chọn; bỏ view của A rồi chọn A ngay trong cùng lượt → view được giữ lại, không dựng gì.
+    private static func keepRevive(_ k: KeepTabs) async {
+        k.c1.select(k.library.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        ViewBuildProbe.reset()
+        k.c1.discardView(of: k.pdf.id)
+        k.c1.select(k.pdf.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        let live = k.pdf.view.map { !$0.isDiscarding && $0.context.isLive && $0.hostingView.superview === k.c1.tabLayer } ?? false
+        emit("PROBE keep-revive hosts=\(ViewBuildProbe.hosts) canvases=\(ViewBuildProbe.canvases) live=\(live)")
+    }
+
+    /// Chọn B (dựng lại host sau khi `keep-idle` bỏ nó), chọn A, rồi bỏ view của B và đóng B trong cùng lượt: view của B
+    /// gỡ khỏi cây view, tab đóng (editor đóng).
+    private static func keepDiscardClose(_ k: KeepTabs) async {
+        k.c1.select(k.board.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        guard let editor = k.board.editor else { emit("PROBE keep-discard-close no board editor"); return }
+        let hostingView = k.board.view?.hostingView
+        k.c1.select(k.pdf.id)
+        k.c1.discardView(of: k.board.id)
+        let closed = k.c1.closeTab(k.board.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        emit("PROBE keep-discard-close hostRemoved=\(hostingView != nil && hostingView?.superview == nil) "
+             + "closed=\(closed && editor.isClosed && k.c1.tabs[k.board.id] == nil)")
+    }
+
+    /// Thêm 7 tab thư viện vào cửa sổ 1, chọn lần lượt cách nhau 0,3 s: cả app chỉ còn 6 view (`live`), là 5 tab mới
+    /// nhất + tab đang chọn của w2 (`recentKept`).
+    private static func keepCap(_ k: KeepTabs, manager: WindowManager) async {
+        var added: [TabModel] = []
+        for _ in 0..<7 {
+            let tab = TabModel()
+            k.c1.insertTabAfterSelected(tab)
+            added.append(tab)
+            try? await Task.sleep(for: .seconds(0.3))
+        }
+        try? await Task.sleep(for: .seconds(0.5))
+        let recentKept = added.suffix(5).allSatisfy { $0.view.map { !$0.isDiscarding } ?? false }
+        emit("PROBE keep-cap live=\(manager.tabViews.liveCount) recentKept=\(recentKept)")
+    }
+
+    /// Dựng lại view nặng của A, về một tab thư viện, đo bộ nhớ (`before`); áp lực bộ nhớ → mọi view nền bị bỏ, chỉ còn
+    /// view của tab đang chọn ở mỗi cửa sổ (`live`), đo lại (`after`).
+    private static func keepPressure(_ k: KeepTabs, manager: WindowManager) async {
+        guard let back = k.c1.selectedTab, back.isLibrary else { emit("PROBE keep-pressure no library tab"); return }
+        k.c1.select(k.pdf.id)
+        try? await Task.sleep(for: .seconds(1))
+        k.c1.select(back.id)
+        try? await Task.sleep(for: .seconds(1))
+        let before = ViewBuildProbe.footprintMB()
+        manager.tabViews.discardForMemoryPressure()
+        try? await Task.sleep(for: .seconds(1))
+        let after = ViewBuildProbe.footprintMB()
+        emit("PROBE keep-pressure live=\(manager.tabViews.liveCount) before=\(before) after=\(after)")
     }
 
     /// Bấm "OK" trên thông báo đang gắn ở `window` rồi chờ thông báo tắt hẳn (tối đa ~2 s).

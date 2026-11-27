@@ -44,6 +44,8 @@ final class TabModel: ObservableObject, Identifiable {
 
     /// View của tab (dựng khi tab được chọn lần đầu), đi theo tab khi chuyển cửa sổ. Không `@Published`.
     var view: TabViewHost?
+    /// Lần cuối tab được chọn hoặc bỏ chọn (để bỏ view của tab nền rảnh lâu). Không `@Published`.
+    var lastViewed = Date()
 
     private var editorWatch: Set<AnyCancellable> = []
 

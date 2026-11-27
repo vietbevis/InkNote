@@ -91,6 +91,29 @@ final class TabViewHost {
         return responder as? NSView
     }
 
+    /// Đang bị bỏ (`discard`) và chưa gỡ khỏi cửa sổ; `revive` huỷ việc bỏ.
+    private(set) var isDiscarding = false
+
+    /// Bỏ view của tab nền: gỡ nội dung ngay (SwiftUI tháo canvas, canvas lưu vị trí xem khi còn trong cửa sổ); lượt
+    /// kế tiếp của hàng đợi chính, nếu chưa được `revive`, gỡ view khỏi cửa sổ rồi gọi `onRemoved`.
+    func discard(onRemoved: @escaping @MainActor () -> Void) {
+        isDiscarding = true
+        context.isLive = false
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isDiscarding else { return }
+                self.hostingView.removeFromSuperview()
+                onRemoved()
+            }
+        }
+    }
+
+    /// Huỷ việc bỏ đang chờ (tab được chọn lại trước khi view bị gỡ): dựng lại nội dung.
+    func revive() {
+        isDiscarding = false
+        context.isLive = true
+    }
+
     /// Đóng tab: gỡ nội dung (canvas tháo xuống) rồi gỡ view khỏi cửa sổ.
     func tearDown() {
         context.isLive = false

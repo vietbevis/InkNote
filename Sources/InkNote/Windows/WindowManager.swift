@@ -22,6 +22,8 @@ final class WindowManager: ObservableObject {
     /// Kéo tab (một lúc chỉ một tab được kéo, trong mọi cửa sổ).
     let drag = TabDragController()
     @Published private(set) var windows: [InkWindowController] = []
+    /// Bỏ view của tab nền rảnh lâu, vượt giới hạn hoặc khi áp lực bộ nhớ (dựng ở cửa sổ đầu tiên).
+    lazy var tabViews = TabViewKeeper(manager: self)
     @Published private(set) var front: InkWindowController? {
         didSet { if front !== oldValue { watchFront() } }
     }
@@ -110,6 +112,7 @@ final class WindowManager: ObservableObject {
     @discardableResult
     func newWindow(tabs: [TabModel] = [], frame: NSRect? = nil, cascadeFrom: InkWindowController? = nil,
                    activate: Bool = true, floatingSnapshot: NSImage? = nil) -> InkWindowController {
+        _ = tabViews   // nguồn áp lực bộ nhớ chạy từ cửa sổ đầu tiên
         let source = frame == nil ? (cascadeFrom ?? front) : nil
         let c = InkWindowController(manager: self, tabs: tabs,
                                     frame: frame ?? source.map(Self.cascadedFrame(from:)) ?? Self.defaultFrame(),
