@@ -57,8 +57,10 @@ final class WindowManager: ObservableObject {
 
     private init() {
         #if DEBUG
-        // SNAP (có INKNOTE_SNAPSHOT_DIR): xoá vĩnh viễn thì xoá hẳn, không đẩy vào Thùng rác macOS của người dùng.
-        let library = LibraryStore(moveToTrash: SnapshotDriver.directory == nil)
+        // SNAP (bộ chụp ảnh thật sự sẽ chạy trên thư viện không phải thư viện thật): xoá vĩnh viễn thì xoá hẳn,
+        // không đẩy vào Thùng rác macOS. Mọi trường hợp khác (kể cả SNAP bị từ chối) vẫn dùng Thùng rác macOS.
+        let root = LibraryStore.defaultRoot()
+        let library = LibraryStore(root: root, moveToTrash: !SnapshotDriver.willRun(libraryRoot: root))
         #else
         let library = LibraryStore()
         #endif

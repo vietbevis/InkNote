@@ -36,6 +36,13 @@ enum SnapshotDriver {
         return URL(fileURLWithPath: (raw as NSString).expandingTildeInPath, isDirectory: true)
     }
 
+    /// Cùng một phép kiểm cho `runIfRequested` và cờ `moveToTrash` của WindowManager.
+    static func willRun(libraryRoot: URL) -> Bool {
+        LibraryStore.snapshotMayRun(snapshotDirSet: directory != nil,
+                                    libraryRootEnv: ProcessInfo.processInfo.environment[LibraryStore.libraryRootVariable],
+                                    root: libraryRoot)
+    }
+
     /// Gọi sớm (applicationDidFinishLaunching): ép giao diện sáng/tối nếu được yêu cầu.
     static func applyAppearance() {
         guard directory != nil else { return }   // không có SNAPSHOT_DIR thì không đụng tới giao diện
@@ -52,10 +59,8 @@ enum SnapshotDriver {
         let library = manager.library
         Self.manager = manager
         // Tuyệt đối không chạy trên thư viện thật (~/Library/Application Support/InkNote): mở/đóng sổ sẽ ghi đè mtime, ảnh bìa.
-        let root = ProcessInfo.processInfo.environment[LibraryStore.libraryRootVariable] ?? ""
         // (Biến đặt nhưng không dùng được → LibraryStore lùi về thư viện mặc định: cũng từ chối.)
-        let usingRealLibrary = library.root.standardizedFileURL.path.contains("/Library/Application Support/InkNote")
-        guard !root.trimmingCharacters(in: .whitespaces).isEmpty, !usingRealLibrary else {
+        guard willRun(libraryRoot: library.root) else {
             NSLog("snapshot: bỏ qua vì thiếu \(LibraryStore.libraryRootVariable) (không chụp trên thư viện thật)")
             return
         }

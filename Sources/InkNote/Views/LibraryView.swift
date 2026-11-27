@@ -117,7 +117,7 @@ struct LibraryView: View {
             }
             Button("Huỷ", role: .cancel) { renaming = nil }
         }
-        .confirmationDialog("Xoá vĩnh viễn “\(pendingPurge?.meta.title ?? "")”?",
+        .confirmationDialog("Xoá vĩnh viễn “\(pendingPurge.map { $0.meta.title.isEmpty ? TabModel.untitled : $0.meta.title } ?? "")”?",
                             isPresented: Binding(get: { pendingPurge != nil },
                                                  set: { if !$0 { pendingPurge = nil } }).whenSelected(isSelected),
                             presenting: pendingPurge) { item in

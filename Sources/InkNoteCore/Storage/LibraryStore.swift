@@ -24,6 +24,19 @@ public final class LibraryStore: ObservableObject {
     }
 
     /// Biến môi trường chỉ định thư mục thư viện (dùng khi test/thử app mà không đụng thư viện thật).
+    /// `root` là thư viện thật của người dùng (Application Support/InkNote).
+    public nonisolated static func isUserLibrary(_ root: URL) -> Bool {
+        root.standardizedFileURL.path.contains("/Library/Application Support/InkNote")
+    }
+
+    /// Bộ chụp ảnh (SNAP) chỉ được chạy khi có `INKNOTE_SNAPSHOT_DIR`, `INKNOTE_LIBRARY_ROOT` không trống và thư viện
+    /// đang dùng không phải thư viện thật. Dùng chung cho SnapshotDriver và cờ `moveToTrash` của WindowManager.
+    public nonisolated static func snapshotMayRun(snapshotDirSet: Bool, libraryRootEnv: String?, root: URL) -> Bool {
+        snapshotDirSet
+            && !(libraryRootEnv ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !isUserLibrary(root)
+    }
+
     public nonisolated static let libraryRootVariable = "INKNOTE_LIBRARY_ROOT"
 
     /// Thư mục thư viện mặc định: `$INKNOTE_LIBRARY_ROOT` nếu dùng được, ngược lại Application Support/InkNote/Notebooks.
@@ -204,6 +217,8 @@ public final class LibraryStore: ObservableObject {
         do {
             try fm.createDirectory(at: trashRoot, withIntermediateDirectories: true)
             if fm.fileExists(atPath: dst.path) { _ = removeFolder(dst) }
+            // Đặt ngày trước khi chuyển: nếu app chết giữa chừng, mục không hết hạn sớm.
+            try? fm.setAttributes([.modificationDate: now], ofItemAtPath: src.path)
             try fm.moveItem(at: src, to: dst)
         } catch {
             NSLog("InkNote: delete failed: \(error)")
@@ -253,7 +268,7 @@ public final class LibraryStore: ObservableObject {
     @discardableResult
     public func purgeExpired(now: Date = Date()) -> [UUID] {
         let ids = trashed.filter { $0.isExpired(now: now) }.map(\.id).filter { removeFolder(trashFolder(for: $0)) }
-        reload()
+        if !ids.isEmpty { reload() }
         return ids
     }
 

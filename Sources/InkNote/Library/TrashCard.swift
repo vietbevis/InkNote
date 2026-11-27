@@ -39,7 +39,7 @@ struct TrashCard: View {
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hovering)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.meta.title.isEmpty ? "Không tên" : item.meta.title)
+                Text(item.meta.title.isEmpty ? TabModel.untitled : item.meta.title)
                     .font(Theme.Fonts.headline)
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)

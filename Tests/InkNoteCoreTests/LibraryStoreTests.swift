@@ -210,9 +210,25 @@ final class LibraryStoreTests: XCTestCase {
         let x = try make(store, "X")
         try FileManager.default.createDirectory(at: store.trashRoot, withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: store.folder(for: x), to: store.trashFolder(for: x))
+        let marker = store.trashFolder(for: x).appendingPathComponent("stale.txt")
+        try "stale".write(to: marker, atomically: true, encoding: .utf8)
         XCTAssertTrue(store.delete(x, now: now))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
         XCTAssertEqual(store.trashed.count, 1)
         XCTAssertEqual(store.trashed[0].deletedAt, now)
+    }
+
+    func testSnapshotMayRunRequiresDirRootEnvAndNonUserLibrary() {
+        let user = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/InkNote")
+        let temp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("snaplib")
+        XCTAssertTrue(LibraryStore.isUserLibrary(user))
+        XCTAssertFalse(LibraryStore.isUserLibrary(temp))
+        XCTAssertTrue(LibraryStore.snapshotMayRun(snapshotDirSet: true, libraryRootEnv: temp.path, root: temp))
+        XCTAssertFalse(LibraryStore.snapshotMayRun(snapshotDirSet: false, libraryRootEnv: temp.path, root: temp))
+        XCTAssertFalse(LibraryStore.snapshotMayRun(snapshotDirSet: true, libraryRootEnv: nil, root: temp))
+        XCTAssertFalse(LibraryStore.snapshotMayRun(snapshotDirSet: true, libraryRootEnv: "  ", root: temp))
+        XCTAssertFalse(LibraryStore.snapshotMayRun(snapshotDirSet: true, libraryRootEnv: temp.path, root: user))
     }
 
     func testDaysLeftCountsDownFromThirty() {
