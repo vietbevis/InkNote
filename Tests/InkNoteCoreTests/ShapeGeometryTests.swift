@@ -14,7 +14,8 @@ final class ShapeGeometryTests: XCTestCase {
             XCTAssertEqual(p.y, q.y, accuracy: acc, file: file, line: line)
         }
     }
-    /// Mẫu chu vi đa giác kín mỗi `step` pt (dừng ngay trước điểm đầu), thêm jitter. `stopShort` chỉ để đọc cho rõ.
+    /// Mẫu chu vi đa giác kín mỗi `step` pt (dừng ngay trước điểm đầu), thêm jitter. Bỏ các điểm cuối còn cách điểm đầu
+    /// dưới `stopShort` pt để nét thật sự chưa khép hẳn.
     private func sample(_ corners: [CGPoint], step: CGFloat, jitter: CGFloat, stopShort: CGFloat) -> [InkPoint] {
         var out: [CGPoint] = []
         let ring = corners + [corners[0]]
@@ -27,6 +28,7 @@ final class ShapeGeometryTests: XCTestCase {
                 out.append(P(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t))
             }
         }
+        while out.count > 3, let f = out.first, let l = out.last, hypot(l.x - f.x, l.y - f.y) < stopShort { out.removeLast() }
         return ink(out.enumerated().map { P($1.x + jit($0, jitter).x, $1.y + jit($0, jitter).y) })
     }
 
@@ -124,6 +126,51 @@ final class ShapeGeometryTests: XCTestCase {
         guard case .polygon(let c)? = ShapeRecognizer.recognize(sample(truth, step: 2, jitter: 1.5, stopShort: 6)) else { return XCTFail() }
         XCTAssertEqual(c.count, 3)
         for t in truth { XCTAssertTrue(c.contains { hypot($0.x - t.x, $0.y - t.y) < 6 }) }
+    }
+
+    /// Chữ "o"/"0" viết tay: elip kín, mẫu mỗi ~1 pt, jitter nhỏ, hơi chồng đầu.
+    private func loop(w: CGFloat, h: CGFloat) -> [InkPoint] {
+        let n = max(24, Int(CGFloat.pi * (w + h) / 2))
+        return ink((0...(n + 2)).map { i in
+            let t = 2 * CGFloat.pi * CGFloat(i) / CGFloat(n) - CGFloat.pi / 2
+            let j = jit(i, 0.3)
+            return P(100 + w / 2 * cos(t) + j.x, 100 + h / 2 * sin(t) + j.y)
+        })
+    }
+
+    /// Chữ "D": nét sổ thẳng rồi vòng bán nguyệt về đỉnh.
+    private func letterD(h: CGFloat) -> [InkPoint] {
+        var out: [CGPoint] = []
+        let w = h * 0.7
+        for i in 0..<Int(h) { out.append(P(100, 100 + CGFloat(i))) }
+        let n = Int(CGFloat.pi * h / 2)
+        for i in 0...n {
+            let t = CGFloat.pi / 2 - CGFloat.pi * CGFloat(i) / CGFloat(n)
+            out.append(P(100 + w * cos(t), 100 + h / 2 + h / 2 * sin(t) * -1))
+        }
+        return ink(out.enumerated().map { P($1.x + jit($0, 0.3).x, $1.y + jit($0, 0.3).y) })
+    }
+
+    private func assertNoPolygon(_ pts: [InkPoint], _ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        for smooth in [false, true] {
+            let input = smooth ? InkMath.smooth(pts, radius: 0.8) : pts
+            if case .polygon? = ShapeRecognizer.recognize(input) {
+                XCTFail("\(name) smooth=\(smooth) bị nhận là đa giác", file: file, line: line)
+            }
+        }
+    }
+
+    func testSmallHandwrittenLoopsNeverBecomePolygons() {
+        for s in [12, 14, 16, 20, 24, 28] as [CGFloat] {
+            assertNoPolygon(loop(w: s, h: s), "o \(s)")
+            assertNoPolygon(loop(w: s * 0.8, h: s), "o hẹp \(s)")
+        }
+        for h in [14, 18, 22] as [CGFloat] { assertNoPolygon(letterD(h: h), "D \(h)") }
+    }
+
+    func testCursiveWaveIsNotALine() {
+        let wave = ink((0...100).map { P(CGFloat($0), 100 + 3 * sin(CGFloat($0) * 0.63)) })
+        XCTAssertNil(ShapeRecognizer.recognize(wave))
     }
 
     func testRecognizeCircle() {

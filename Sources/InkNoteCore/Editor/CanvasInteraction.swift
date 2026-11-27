@@ -239,6 +239,9 @@ public final class CanvasInteraction {
     @discardableResult
     public func holdElapsed(token: Int) -> CGRect? {
         guard phase == .ink, !snapped, token == holdToken, let live, live.kind == .pen else { return nil }
+        // Cổng kích thước theo màn hình: nét nhỏ hơn 40 pt trên màn hình là chữ viết, không phải hình.
+        let lb = live.bounds
+        guard max(lb.width, lb.height) * viewScale >= 40 else { return nil }
         let smoothed = InkMath.smooth(live.points, radius: 0.8 / viewScale)
         guard let shape = ShapeRecognizer.recognize(smoothed) else { return nil }
         let b = LiveStrokeBuilder(kind: .pen, width: live.width)

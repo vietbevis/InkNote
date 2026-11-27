@@ -150,7 +150,11 @@ public enum ShapeRecognizer {
         guard diag >= 16 else { return nil }
 
         if let l = StrokeOps.straightenedIfNearlyStraight(pts), l.count == 2 {
-            return .line(l[0].cg, l[1].cg)
+            // Đường lượn thấp (chữ nối) có chiều dài nét >> dây cung: không phải đường thẳng.
+            var arcLen: CGFloat = 0
+            for (a, b) in zip(pts, pts.dropFirst()) { arcLen += hypot(b.x - a.x, b.y - a.y) }
+            let chord = hypot(l[1].x - l[0].x, l[1].y - l[0].y)
+            if arcLen <= 1.25 * chord { return .line(l[0].cg, l[1].cg) }
         }
 
         let path = pts.map(\.cg)
@@ -159,8 +163,10 @@ public enum ShapeRecognizer {
 
         let eps = max(4, 0.04 * diag)
         let corners = closedCorners(path, epsilon: eps)
-        if corners.count == 3 { return .polygon(corners) }
-        if corners.count == 4 {
+        // Đa giác chỉ nhận khi mọi điểm nằm sát cạnh của nó; vòng nhỏ (chữ "o", "0", "D") rơi xuống phép thử elip.
+        let polygonFits = (corners.count == 3 || corners.count == 4) && hugsPolygon(path, corners)
+        if polygonFits, corners.count == 3 { return .polygon(corners) }
+        if polygonFits {
             if isAxisAligned(corners) {
                 return .polygon([CGPoint(x: minX, y: minY), CGPoint(x: maxX, y: minY),
                                  CGPoint(x: maxX, y: maxY), CGPoint(x: minX, y: maxY)])
@@ -183,6 +189,20 @@ public enum ShapeRecognizer {
             return .ellipse(CGRect(x: cx - r, y: cy - r, width: 2 * r, height: 2 * r))
         }
         return .ellipse(CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY))
+    }
+
+    /// Mọi điểm cách cạnh đa giác gần nhất ≤ max(1.5, 9% chiều dài cạnh đó).
+    private static func hugsPolygon(_ path: [CGPoint], _ c: [CGPoint]) -> Bool {
+        for p in path {
+            var ok = false
+            for i in 0..<c.count {
+                let a = c[i], b = c[(i + 1) % c.count]
+                let d = sqrt(StrokeOps.distanceSq(p, a, b))
+                if d <= max(1.5, 0.09 * hypot(b.x - a.x, b.y - a.y)) { ok = true; break }
+            }
+            if !ok { return false }
+        }
+        return true
     }
 
     /// Mọi cạnh lệch ≤ 10° so với ngang/dọc.

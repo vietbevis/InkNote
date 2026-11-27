@@ -118,6 +118,49 @@ final class ShapeInteractionTests: XCTestCase {
         XCTAssertEqual(sp.count, pts.count)
     }
 
+    private func feed(_ ci: CanvasInteraction, _ pts: [CGPoint]) {
+        ci.down(at: pts[0], pressure: 0.5, modifiers: [], clickCount: 1)
+        for p in pts.dropFirst() { ci.dragged(to: p, pressure: 0.5) }
+    }
+
+    private func circlePath(r: CGFloat, step: CGFloat) -> [CGPoint] {
+        let n = max(24, Int(2 * CGFloat.pi * r / step))
+        return (0...n).map { i in
+            let t = 2 * CGFloat.pi * CGFloat(i) / CGFloat(n)
+            return P(100 + r * cos(t), 100 + r * sin(t))
+        }
+    }
+
+    func testHoldIgnoresSmallLoopOnScreen() throws {
+        let (ed, _, ci) = try board()
+        ed.tool = .pen
+        feed(ci, circlePath(r: 10, step: 1))
+        XCTAssertNil(ci.holdElapsed(token: ci.holdToken))
+    }
+
+    func testHoldIgnoresCursiveWave() throws {
+        let (ed, _, ci) = try board()
+        ed.tool = .pen
+        feed(ci, (0...100).map { P(CGFloat($0), 100 + 3 * sin(CGFloat($0) * 0.63)) })
+        XCTAssertNil(ci.holdElapsed(token: ci.holdToken))
+    }
+
+    func testHoldSnapsCircleThatIs50ScreenPointsAtZoom4() throws {
+        let (ed, _, ci) = try board()
+        ed.tool = .pen
+        ci.viewScale = 4
+        feed(ci, circlePath(r: 6.25, step: 0.25))
+        XCTAssertNotNil(ci.holdElapsed(token: ci.holdToken))
+    }
+
+    func testSecondHoldAfterSnapIsNil() throws {
+        let (ed, _, ci) = try board()
+        ed.tool = .pen
+        feedNoisyRect(ci)
+        XCTAssertNotNil(ci.holdElapsed(token: ci.holdToken))
+        XCTAssertNil(ci.holdElapsed(token: ci.holdToken))
+    }
+
     func testHoldStaleTokenIgnored() throws {
         let (ed, _, ci) = try board()
         ed.tool = .pen
