@@ -25,6 +25,7 @@
 - **Live preview equals the committed stroke** for every style.
 - **Favourites.** At most 12. No exact duplicates (same color, width and style). App-wide.
 - **Remembered settings.** Pen color, width and style, and highlighter color and width.
+- **Custom colour popover** replaces `NSColorPanel` for every `CustomColorButton`. It has an S/B square, a hue strip, a preview, a `#RRGGBB` hex field and up to 8 recent custom colours (app-wide, most recent first, no duplicates). A colour applies on drag release or hex Return, never per mouse move.
 - **Persistence** goes through `PenSettingsStore(defaults:)`. Tests and SNAP use a private `UserDefaults(suiteName:)` and never `.standard`.
 - Test only the changed parts with `swift test --filter`, with logs to files and 0 warnings. Run the full suite only at the end.
 - SNAP never touches the user's real library or `NSPasteboard.general`. Commits carry no attribution lines. Never commit `.codegraph/`.
@@ -35,7 +36,8 @@
 2. **Old files and ballpoint byte-identity.** A notebook saved before this change opens with all strokes as ballpoint. Re-saving it without using a new style produces no `"st"` key.
 3. **Pencil grain stability.** Scrolling, whiteboard tiles at different zooms, and a thumbnail versus the page must not shimmer or show tile seams in the grain. The grain is in page space, not screen space.
 4. **Dashed continuity.** A dashed stroke drawn slowly (many short segments) shows real dashes, not a solid line. The dash phase must not restart every 0.35 pt sample. The preview while drawing matches the result.
-5. **Settings across tabs and windows.** Changing the pen in one tab and then opening a new tab or relaunching uses the latest settings. Favourites saved in one window appear in another window's ⭐ menu.
+5. **Colour popover while editing text.** Picking a custom text colour or highlight from the popover applies to the text box's current selection. Clicking in the popover must not lose that selection. A lasso recolour from the popover is one undo step per release.
+6. **Settings across tabs and windows.** Changing the pen in one tab and then opening a new tab or relaunching uses the latest settings. Favourites saved in one window appear in another window's ⭐ menu.
 
 ---
 
@@ -105,6 +107,7 @@
 - Create: `Sources/InkNoteCore/Editor/PenSettingsStore.swift`
 - Modify: `Sources/InkNoteCore/Editor/NotebookEditor.swift`: init reads the store, and the property observers write to it
 - Modify: `Sources/InkNoteCore/Editor/ToolOptionsModel.swift`
+- Create: `Sources/InkNoteCore/Models/ColorMath.swift`. It provides `RGBA.hsb -> (h, s, b)`, `RGBA(hue:saturation:brightness:)` and `RGBA(hex:)` (an optional failable init that accepts `#RRGGBB` or `RRGGBB`, case-insensitive), plus `var hex: String` in `#RRGGBB` uppercase form.
 - Test: `Tests/InkNoteCoreTests/PenSettingsTests.swift` (new). Update `ToolbarLayoutTests` only if it hardcodes sets.
 
 **Interfaces (Produces):**
@@ -116,6 +119,7 @@
   - `@discardableResult func addPreset(color:width:style:) -> Bool` returns false when the list is full (12) or holds an exact duplicate;
   - `func removePreset(id:)`;
   - `static let maxPresets = 12`;
+  - `var recentColors: [RGBA]` and `func noteRecentColor(_ c: RGBA)`. The list is capped at 8, the newest is first, duplicates move to the front, and alpha is stored as 1;
   - posts `PenSettingsStore.presetsDidChange` (a `Notification.Name`) on change.
 - `NotebookEditor`:
   - gains an injectable `penSettings: PenSettingsStore`. It defaults to `.shared`, and tests pass a private-suite store;
@@ -137,6 +141,9 @@
   - `testPresetLabelVietnamese`: `3.2` gives "Bút máy · 3,2 pt".
   - `testSectionsForPenAndShape`.
   - `testTestsNeverTouchStandardDefaults`: the store under test is not `.standard`. This is a guard on the test helper.
+  - `testRecentColorsCapDedupOrder`.
+  - `testHexParseAndFormat`: `#1a2B3c` and `1A2B3C` parse, while `#12345`, `GGGGGG` and an empty string give nil, and `hex` round-trips.
+  - `testHSBRoundTrip`: a few colours, within 1/255.
 - [ ] **Step 2:** Run `swift test --filter PenSettingsTests > $LOG 2>&1`. Expected: it fails to compile.
 - [ ] **Step 3:** Implement. Make sure no existing test constructs a `NotebookEditor` that writes to `.standard`. If tests build editors with the default store, change the default for tests in a safe way, such as an explicit store in the test helpers, and say how in the report.
 - [ ] **Step 4:** Run `swift test --filter 'PenSettingsTests|ToolbarLayoutTests|EditorTests|PenStyleModelTests' > $LOG 2>&1`. Expected: all pass. `swift build` has 0 warnings.
@@ -149,7 +156,7 @@
 - Possibly modify: `Sources/InkNote/Theme/MenuControls.swift` (reuse `IconMenu`)
 - Modify: `Sources/InkNote/App/SnapshotDriver.swift` (new scene `pens`)
 
-**Interfaces (Consumes):** `PenStyle` (title, symbol), `editor.penStyle`, `editor.penSettings.presets`, `applyPreset`, `saveCurrentPenAsPreset`, `removePreset`, `PenSettingsStore.presetsDidChange`, `PenSettingsStore.maxPresets`, and `PenPreset.label`.
+**Interfaces (Consumes):** `ColorMath` (hsb, hex), `PenSettingsStore.recentColors`/`noteRecentColor`, `PenStyle` (title, symbol), `editor.penStyle`, `editor.penSettings.presets`, `applyPreset`, `saveCurrentPenAsPreset`, `removePreset`, `PenSettingsStore.presetsDidChange`, `PenSettingsStore.maxPresets`, and `PenPreset.label`.
 
 - [ ] **Step 1: `.penStyle`.** Use an `IconMenu` whose button symbol is the current style's symbol, with help "Kiểu nét". It lists the 4 styles with a checkmark on the current one, and setting a style updates `editor.penStyle`.
 - [ ] **Step 2: `.favorites`.** Use an `IconMenu` with symbol `star` and help "Bút yêu thích". It contains:
@@ -157,12 +164,20 @@
   2. a divider, then "Lưu bút hiện tại", disabled when the list is full or the current pen is already saved;
   3. a "Xoá bút đã lưu" submenu with one item per preset, hidden when the list is empty.
   The menu must refresh when the presets change in another window (Review Focus 5).
-- [ ] **Step 3: Add the SNAP scene `pens`.** It uses a scratchpad library and a private defaults suite (`INKNOTE_DEFAULTS_SUITE` or an equivalent that SNAP sets). It never uses `.standard`.
+- [ ] **Step 3: Custom colour popover.** Create `Sources/InkNote/Theme/ColorPickerPopover.swift` and make `CustomColorButton` (in `MenuControls.swift`) open it as a SwiftUI `.popover` instead of `ColorPanelBridge`. Every call site keeps its `onPick` and needs no changes. The popover contains:
+  - an S/B square with a draggable knob;
+  - a hue strip;
+  - a preview swatch;
+  - a hex `TextField`;
+  - the recent colours row from `PenSettingsStore.shared.recentColors`.
+  Each pick calls `onPick` once and `noteRecentColor`. A pick is a drag release, a hex Return, or a click on a recent swatch. Use Theme colours and spacing to match the toolbar. Check text editing (Review Focus 5): with a text box selection active, a pick colours the selection. If the popover steals focus, make the picks restore and target the text view's selection, and describe how in the report. Remove `ColorPanelBridge` if nothing uses it any more.
+- [ ] **Step 3b: Add the SNAP scene `pens`.** It uses a scratchpad library and a private defaults suite (`INKNOTE_DEFAULTS_SUITE` or an equivalent that SNAP sets). It never uses `.standard`.
   1. Draw the same S-curve and a straight line in each of the 4 styles. Include one slow dashed stroke with many samples.
   2. Partially erase the dashed stroke.
   3. Capture `pens-page.png`.
   4. Save 2 presets. Log `SNAP pens styles=4 presets=2 dashed-pieces=2`.
   5. Draw the same strokes on a whiteboard at zoom 0.5 and at zoom 2, and capture `pens-board-05.png` and `pens-board-2.png`. Check that the pencil grain shows no tile seams.
   6. Capture the toolbar with the ⭐ menu open if that is practical. Otherwise capture the pen options bar as `pens-toolbar.png`.
+  7. Open the colour popover from the pen's rainbow button and capture `pens-colorpicker.png`.
 - [ ] **Step 4:** Run `swift build > $LOG 2>&1` (0 warnings). Run the SNAP scene and look at the PNGs. Re-run the Task 3 filtered tests.
-- [ ] **Step 5:** Commit `feat(pens): pen style picker, favourite pens menu, SNAP scene`.
+- [ ] **Step 5:** Commit `feat(pens): pen style picker, favourite pens menu, in-app colour popover, SNAP scene`.

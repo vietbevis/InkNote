@@ -1,6 +1,6 @@
 # Pen styles, favourite pens and remembered pen settings
 
-Approved by the user on 2026-11-28 with the words "ok làm theo phương án A đi". They chose a ⭐ menu for favourite pens and a "Kiểu nét" picker on the pen.
+Approved by the user on 2026-11-28 with the words "ok làm theo phương án A đi". They chose a ⭐ menu for favourite pens and a "Kiểu nét" picker on the pen. Later the same day they added an in-app colour popover to replace the macOS colour panel.
 
 ## Why
 
@@ -27,6 +27,12 @@ This is roadmap group 2, part 4, the last part of group 2. A custom colour picke
   - The list is app-wide and shared by all windows and tabs. It is saved between launches.
 - **Remembered pen settings.** The app remembers the pen colour, width and style, and the highlighter colour and width, across launches. They are app-wide, so the most recent change wins.
 - **Preview equals result.** The live stroke while drawing looks exactly like the committed stroke, for every style.
+- **In-app custom colour popover**, added by the user on 2026-11-28 because the macOS colour panel is awkward to use. The rainbow button opens an in-app popover in place of `NSColorPanel`, everywhere that button is used: pen, highlighter, text colour and text highlight. The popover holds:
+  - a saturation/brightness square and a hue strip;
+  - a large preview swatch;
+  - a hex field (`#RRGGBB`);
+  - a row of up to **8 recent custom colours**, app-wide and remembered between launches.
+  A colour is applied when the user releases a drag or presses Return in the hex field, not on every mouse move. A lasso recolour therefore makes one undo step per release. While a text box is being edited, applying a colour from the popover still applies to the text selection; the popover must not lose the text selection.
 - **Existing features carry the style:**
   - move, lasso scale, partial eraser split, ⌘C/⌘X/⌘V, ⌘D, recolour, undo/redo;
   - the whiteboard, thumbnails and PNG/PDF export.
@@ -37,7 +43,7 @@ This is roadmap group 2, part 4, the last part of group 2. A custom colour picke
 - Styles for the highlighter.
 - Per-notebook pen settings.
 - Syncing favourite pens through iCloud. Group 4 was dropped.
-- A new colour picker. The existing rainbow button stays as it is.
+- Opacity in the custom colour picker. Pen colours stay opaque, and the highlighter keeps its fixed blending.
 
 ## Constraints
 
