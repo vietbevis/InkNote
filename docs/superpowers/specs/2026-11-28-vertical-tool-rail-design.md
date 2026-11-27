@@ -8,7 +8,7 @@ The user wants choosing a pen to be one click. Today the top floating bar holds 
 
 ## Goals
 
-- **Tool rail on the left.** A vertical floating panel on the leading edge of the canvas (right of the page sidebar when it is shown), centred vertically, 24 pt from the edge, in both notebook and whiteboard. (First built on the right at 16 pt; on 2026-11-28 the user asked to move it to the left with more room: "chuyển toolbar bên phải sang bên trái nhé, cách lề 1 khoảng ra đừng để sát quá".) It holds, top to bottom:
+- **Tool rail on the left.** A vertical floating panel on the leading edge of the canvas (right of the page sidebar when it is shown), centred vertically, as far from the left edge as the options bar is from the top edge (`ToolbarLayout.topMargin`, 12 pt), in both notebook and whiteboard. (First built on the right at 16 pt; on 2026-11-28 the user asked to move it to the left with more room: "chuyển toolbar bên phải sang bên trái nhé, cách lề 1 khoảng ra đừng để sát quá", then "Cách lề bằng với toolbar top cách lề trên là được để đồng nhất".) It holds, top to bottom:
   1. Bút máy (fountain)
   2. Bút chì (pencil)
   3. Bút dạ quang (highlighter)

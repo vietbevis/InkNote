@@ -14,7 +14,7 @@
 
 - UI copy is Vietnamese. Rail titles: "Bút máy", "Bút chì", "Bút dạ quang", "Nét đứt", "Bút bi", "Hình", "Tẩy", "Chọn (lasso)", "Chữ", "Cuộn" (reuse `PenStyle.title` / `Tool.title`).
 - Rail order: fountain, pencil, highlighter, dashed, ballpoint, divider, shape, eraser, lasso, text, hand.
-- Rail: leading edge (moved from trailing by the user after Task 3), vertically centred, 24 pt from the edge, 32 pt `IconButton`s, `FloatingPanel` look. Notebook and whiteboard.
+- Rail: leading edge (moved from trailing by the user after Task 3), vertically centred, `ToolbarLayout.topMargin` from the edge (same as the top bar), 32 pt `IconButton`s, `FloatingPanel` look. Notebook and whiteboard.
 - Tooltip: custom, to the left of the button, appears after ~0.3 s, text = title, plus the shortcut key uppercased when the item has one (e.g. "Tẩy  E"). Pen-style buttons have no shortcut. Keep `accessibilityLabel`.
 - Shortcuts: P = `tool = .pen` (restores the last-used pen); H, S, E, L, T, G unchanged.
 - Default for a pen or shape with nothing saved: colour `.ink`, width 2, (shape) style `.ballpoint`.
