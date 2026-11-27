@@ -77,9 +77,14 @@ struct TabBarView: View {
         return ZStack(alignment: .topLeading) {
             WindowDragArea(onScroll: { scroll(by: $0, g) })
             TabBarBackground(selectedRect: selectedRect, viewport: g.leadingInset...(g.leadingInset + g.viewportWidth))
-                .tabAnimProbe(probeKey(nil), x: (selectedRect?.minX ?? 0) - g.leadingInset, tag: selected.map(probeKey))
+                .tabAnimProbe(probeKey(nil), x: (selectedRect?.minX ?? 0) - g.leadingInset, tag: selected.map(probeKey),
+                              forgetOnDisappear: false)
                 // Đổi tab chọn: nhảy (không trượt) sang tab mới, kể cả khi lượt đó có hoạt ảnh (modifier trong cùng thắng).
                 .animation(nil, value: selected)
+                // …và là view mới: hoạt ảnh đang chạy của chỗ khoét cũ (vd. đang trượt theo tab sau khi đóng một tab)
+                // không cộng tiếp vào vị trí mới, nên chỗ khoét không trượt lệch khỏi tab vừa chọn.
+                .id(selected)
+                .transition(.identity)
                 // Như tab đang chọn: không hoạt ảnh khi nó bám con trỏ.
                 .animation(selected != nil && selected == layout.dragged ? nil : slide, value: layout.dragTarget)
             strip(layout, selected: selected, slide: slide)
@@ -387,26 +392,32 @@ final class TabBarMotion: ObservableObject {
     func settle(animation: Animation?) {
         guard settleScheduled else { return }
         settleScheduled = false
-        generation += 1
-        let gen = generation
         let unfreeze = tabAdded
         tabAdded = false
+        // Thay đổi không đụng tới bề rộng (vd. chỉ đổi tab đang chọn) thì không mở lượt mới: `withAnimation` không đổi gì
+        // gọi `completion` ngay, và bóng đang co của lượt trước không được bỏ giữa chừng.
+        let liveCount = entries.filter { !$0.isGhost }.count
+        let changes = unfreeze || slots != liveCount
+            || entries.contains { $0.factor != ($0.isGhost ? 0 : 1) || ($0.isGhost && $0.shrinkingSince == nil) }
+        guard changes else { return }
+        generation += 1
+        let gen = generation
         withAnimation(animation, completionCriteria: .removed) {
             for i in entries.indices {
                 entries[i].factor = entries[i].isGhost ? 0 : 1
                 if entries[i].isGhost && entries[i].shrinkingSince == nil { entries[i].shrinkingSince = gen }
             }
-            let count = entries.filter { !$0.isGhost }.count
-            if slots != count { slots = count }
+            if slots != liveCount { slots = liveCount }
             if unfreeze { controller?.unfreezeTabWidth() }
         } completion: { [weak self] in
-            self?.dropGhosts(upTo: gen)
+            self?.dropGhosts(of: gen)
         }
-        if animation == nil { dropGhosts(upTo: gen) }
+        if animation == nil { dropGhosts(of: gen) }
     }
 
-    private func dropGhosts(upTo gen: Int) {
-        let remaining = entries.filter { !$0.isGhost || ($0.shrinkingSince ?? .max) > gen }
+    /// Bỏ đúng các bóng bắt đầu co ở lượt `gen` (hoạt ảnh của lượt đó vừa xong); bóng của lượt khác còn đang co.
+    private func dropGhosts(of gen: Int) {
+        let remaining = entries.filter { !$0.isGhost || $0.shrinkingSince != gen }
         if remaining.count != entries.count { entries = remaining }
     }
 }
@@ -444,10 +455,10 @@ private struct PointerExitTracker: NSViewRepresentable {
 
 extension View {
     /// Debug: ghi x nội suy mỗi khung hình (`TabAnimRecorder`, cảnh `tabanim`). Bản release không gắn gì.
-    func tabAnimProbe(_ key: String, x: CGFloat, tag: String? = nil) -> some View {
+    func tabAnimProbe(_ key: String, x: CGFloat, tag: String? = nil, forgetOnDisappear: Bool = true) -> some View {
         #if DEBUG
         modifier(TabAnimProbe(key: key, x: x, tag: tag))
-            .onDisappear { TabAnimRecorder.forget(key) }
+            .onDisappear { if forgetOnDisappear { TabAnimRecorder.forget(key) } }
         #else
         self
         #endif

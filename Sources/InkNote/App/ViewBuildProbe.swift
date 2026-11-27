@@ -85,6 +85,9 @@ enum TabAnimRecorder {
         last[key] = nil
     }
 
+    /// View của khoá đang trên thanh (đã ghi, chưa `forget`).
+    static func isLive(_ key: String) -> Bool { last[key] != nil }
+
     static func reset() {
         samples = [:]
         start = last

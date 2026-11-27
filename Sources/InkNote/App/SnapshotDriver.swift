@@ -770,6 +770,23 @@ enum SnapshotDriver {
             try? await Task.sleep(for: .milliseconds(400))
             post(screenMouse(.leftMouseUp, to))
         }
+
+        // Đóng tab 1 bằng ✕ rồi ~100 ms sau chọn tab 0 (giữa lúc bóng còn co): các tab bên phải vẫn trượt tới đích.
+        try? await Task.sleep(for: .milliseconds(300))
+        while c.strip.count < 4 { c.insertTab(TabModel(), at: c.strip.count, select: false) }
+        c.select(c.orderedTabs[2].id)
+        try? await Task.sleep(for: .milliseconds(800))
+        // `ghost`: tab vừa đóng vẫn đang co trên thanh 60 ms sau khi chọn (không bị bỏ giữa chừng).
+        var ghostAlive = false
+        await step("close-select", extra: { " ghost=\(ghostAlive)" }) { _ in
+            let closed = c.orderedTabs[1].id
+            c.closeTabFromPointer(closed)
+            try? await Task.sleep(for: .milliseconds(100))
+            c.select(c.orderedTabs[0].id)
+            try? await Task.sleep(for: .milliseconds(60))
+            ghostAlive = TabAnimRecorder.isLive("\(c.id.uuidString):\(closed.uuidString)")
+        }
+        c.tabBarPointerExited()
     }
 
     /// 6 ảnh dải thanh tab của `window`, chụp ở luồng nền (không chặn luồng chính, không làm rớt khung hình) cách nhau
