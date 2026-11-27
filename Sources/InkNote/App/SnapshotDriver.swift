@@ -2379,7 +2379,6 @@ enum SnapshotDriver {
         }
         ea.tool = .pen
         ea.penColor = .ink
-        let before = ea.page(p1)?.strokes.count ?? 0
         await gesture(noisyRect(CGRect(x: 60, y: 540, width: 110, height: 70)), map: pageMap, hold: 0.8)
         await wait(0.2)
         let rectStroke = ea.page(p1)?.strokes.last
@@ -2389,7 +2388,6 @@ enum SnapshotDriver {
         // Nét bút giữ yên thì nắn: đường nắn dày đặc hơn nhiều so với số điểm kéo.
         let snapped = [rectStroke, circleStroke].filter { ($0?.points.count ?? 0) > 120 }.count
         let strokes = ea.page(p1)?.strokes ?? []
-        _ = before
         let kinds = Set(strokes.map { $0.kind.rawValue }).sorted().joined(separator: ",")
         // Chọn chữ nhật đã nắn rồi phóng ×2 bằng ô góc dưới-phải.
         ea.tool = .lasso

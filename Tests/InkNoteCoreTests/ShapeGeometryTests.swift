@@ -163,4 +163,25 @@ final class ShapeGeometryTests: XCTestCase {
         // vẽ liền một nét 5 cánh: 0→2→4→1→3 → về 0
         XCTAssertNil(ShapeRecognizer.recognize(sample(star, step: 2, jitter: 1, stopShort: 6)))
     }
+
+    /// Nét hình đã chốt: không có điểm trùng liên tiếp hay đoạn dài hơn khoảng chia, nên ribbon vẽ không có "bậc"
+    /// do hình học (vết nhỏ trên cạnh dưới trong ảnh SNAP đến từ lớp vẽ của cửa sổ, không phải từ điểm).
+    func testDensifiedOutlinesHaveNoDuplicateOrLongSegments() {
+        for kind in ShapeKind.allCases {
+            let st = ShapeGeometry.stroke(kind, from: CGPoint(x: 10, y: 20), to: CGPoint(x: 130.3, y: 91.7),
+                                          constrained: false, color: .ink, width: 3)
+            for i in 1..<st.points.count {
+                let d = hypot(st.points[i].x - st.points[i - 1].x, st.points[i].y - st.points[i - 1].y)
+                XCTAssertGreaterThan(d, 1e-6, "\(kind) trùng điểm tại \(i)")
+                XCTAssertLessThanOrEqual(d, 1.5 + 1e-9, "\(kind) đoạn dài tại \(i)")
+            }
+        }
+        let r = ShapeGeometry.stroke(.rectangle, from: CGPoint(x: 10, y: 20), to: CGPoint(x: 130.3, y: 91.7),
+                                     constrained: false, color: .ink, width: 3)
+        XCTAssertEqual(r.points.first?.x, r.points.last?.x)
+        XCTAssertEqual(r.points.first?.y, r.points.last?.y)
+        // Cạnh dưới: mọi điểm có y đúng bằng y1 (không lệch dù chỉ 1e-9).
+        let bottom = r.points.filter { $0.y > 91 }
+        XCTAssertTrue(bottom.count > 50 && bottom.allSatisfy { $0.y == 91.7 })
+    }
 }
