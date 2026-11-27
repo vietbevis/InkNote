@@ -2526,6 +2526,9 @@ enum SnapshotDriver {
             sv.contentView.scroll(to: .zero)
             sv.reflectScrolledClipView(sv.contentView)
         }
+        // Vừa chiều rộng như người dùng bấm: trang phải căn giữa và không nằm dưới thanh công cụ dọc.
+        ea.commands.send(.fitWidth)
+        await wait(0.8)
         _ = seed(ea, pid: p1, origin: CGPoint(x: 40, y: 80), k: 1, rowGap: 110)
         // Nét đứt vẽ chậm: 600 mẫu cách nhau 0,5 pt; tẩy một phần ở giữa → 2 đoạn.
         let slowY: CGFloat = 560
@@ -2885,14 +2888,16 @@ enum SnapshotDriver {
             guard let v = content.hitTest(content.superview?.convert(p, from: nil) ?? p) else { return false }
             return !(v === canvas || v.isDescendant(of: canvas))
         }
-        /// Khung chrome liền khối quanh `p` (bước 1 pt, giới hạn trong canvas).
+        // Dò trong cả nội dung cửa sổ (không kẹp vào canvas): thanh tràn ra ngoài canvas sẽ đo được là tràn.
+        let bounds = content.convert(content.bounds, to: nil)
+        /// Khung chrome liền khối quanh `p` (bước 1 pt, trong nội dung cửa sổ).
         func extent(around p: NSPoint) -> CGRect? {
             guard isChrome(p) else { return nil }
             var x0 = p.x, x1 = p.x, y0 = p.y, y1 = p.y
-            while x0 > r.minX, isChrome(NSPoint(x: x0 - 1, y: p.y)) { x0 -= 1 }
-            while x1 < r.maxX, isChrome(NSPoint(x: x1 + 1, y: p.y)) { x1 += 1 }
-            while y0 > r.minY, isChrome(NSPoint(x: p.x, y: y0 - 1)) { y0 -= 1 }
-            while y1 < r.maxY, isChrome(NSPoint(x: p.x, y: y1 + 1)) { y1 += 1 }
+            while x0 > bounds.minX, isChrome(NSPoint(x: x0 - 1, y: p.y)) { x0 -= 1 }
+            while x1 < bounds.maxX, isChrome(NSPoint(x: x1 + 1, y: p.y)) { x1 += 1 }
+            while y0 > bounds.minY, isChrome(NSPoint(x: p.x, y: y0 - 1)) { y0 -= 1 }
+            while y1 < bounds.maxY, isChrome(NSPoint(x: p.x, y: y1 + 1)) { y1 += 1 }
             return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
         }
         let rail = extent(around: NSPoint(x: r.minX + ToolbarLayout.railMargin + ToolbarLayout.railWidth / 2, y: r.midY))
@@ -2901,10 +2906,13 @@ enum SnapshotDriver {
         capture("pens-rail-short.png", dir: dir)
         var fits = false
         if let rail {
-            fits = r.insetBy(dx: -0.5, dy: -0.5).contains(rail)
+            // Thanh (cao đo được, hoặc co lại thành cuộn) phải cách mép trên/dưới canvas ≥ 16 pt và nằm trọn bên trong.
+            let gapTop = rail.minY - r.minY, gapBottom = r.maxY - rail.maxY
+            fits = gapTop >= 15.5 && gapBottom >= 15.5 && rail.height + 32 <= r.height + 0.5
+                && rail.minX >= r.minX && rail.maxX <= r.maxX
                 && !(zoom.map { rail.intersects($0) } ?? false) && !(page.map { rail.intersects($0) } ?? false)
         }
-        NSLog("rail short: canvas=\(Int(r.width))x\(Int(r.height)) rail=\(String(describing: rail)) zoom=\(String(describing: zoom)) page=\(String(describing: page))")
+        NSLog("rail short: canvas=\(Int(r.width))x\(Int(r.height)) rail=\(String(describing: rail)) railH+32=\(Int((rail?.height ?? 0) + 32)) zoom=\(String(describing: zoom)) page=\(String(describing: page))")
         emit("SNAP pens rail items=\(RailItem.pens.count + RailItem.tools.count) short-fits=\(fits)")
         window.setContentSize(NSSize(width: 1280, height: 800))
         await wait(0.8)

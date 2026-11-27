@@ -452,7 +452,8 @@ final class CanvasCoordinator: NSObject {
 
     private func fitWidth() {
         guard let sv = scrollView, let container else { return }
-        let avail = sv.contentView.frame.width
+        // Chừa `railClearance` ở cả hai bên: trang vẫn căn giữa và không nằm dưới thanh công cụ dọc bên trái.
+        let avail = sv.contentView.frame.width - 2 * ToolbarLayout.railClearance
         guard avail > 50, container.frame.width > 0 else { return }
         sv.magnification = min(max(avail / container.frame.width, sv.minMagnification), 2.5)
         magnificationChanged()
