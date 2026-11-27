@@ -22,6 +22,9 @@ import SwiftUI
 ///   popover, lề đầu thanh (log `TABSEARCH …`, `PROBE search-button …`, ảnh `tabsearch-*.png`);
 /// - `trash`: "Đã xoá gần đây": xoá sổ đang mở bị từ chối, xoá ra khỏi "Tab đã đóng", mục + huy hiệu "còn N ngày", menu
 ///   chuột phải (cố gắng chụp), tìm kiếm, khôi phục, xoá vĩnh viễn, dọn sạch (log `TRASH …`, ảnh `trash*.png`);
+/// - `clipboard`: Sửa > Sao chép / Dán qua chuỗi responder khi chưa bấm vào canvas (clipboard riêng, không đụng
+///   clipboard chung): sao chép vùng chọn trang 1, dán trang 2 và bảng trắng, chữ thắng PDF (log `SNAP clipboard …`,
+///   ảnh `clipboard-page.png`, `clipboard-board.png`);
 /// - `lifecycle` (chỉ chạy khi chọn riêng): đóng cửa sổ / thoát app khi bận, khi lưu được, khi lưu lỗi (log `TABS`/`TERM`).
 @MainActor
 enum SnapshotDriver {
@@ -91,6 +94,7 @@ enum SnapshotDriver {
             if shouldRun("tabanim") { await tabanimScene(manager: manager, dir: dir) }
             if shouldRun("tabsearch") { await tabsearchScene(manager: manager, dir: dir) }
             if shouldRun("trash") { await trashScene(manager: manager, dir: dir) }
+            if shouldRun("clipboard") { await clipboardScene(manager: manager, dir: dir) }
             // `lifecycle` đóng mọi editor (`.terminateNow`): không nằm trong lượt chạy mặc định.
             if ProcessInfo.processInfo.environment[onlyVariable] == "lifecycle" { await lifecycleScene(manager: manager) }
             NSApp.terminate(nil)
@@ -2156,6 +2160,104 @@ enum SnapshotDriver {
     }
 
     /// Dòng log cho grep (`print` + `fflush`, không dùng NSLog vì tiền tố của nó).
+    /// Cảnh `clipboard`: dùng pasteboard đặt tên riêng của cảnh (không bao giờ ghi `NSPasteboard.general`).
+    private static func clipboardScene(manager: WindowManager, dir: URL) async {
+        guard let c = manager.windows.first else { emit("SNAP clipboard no window"); return }
+        let library = manager.library
+        c.window.setContentSize(NSSize(width: 1280, height: 800))
+        guard let a = try? library.createNotebook(title: "Clipboard — Sổ", style: .blank, size: .a4Portrait, paperColor: .white),
+              let b = try? library.createWhiteboard(title: "Clipboard — Bảng") else { emit("SNAP clipboard setup ok=false"); return }
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        func open(_ id: UUID) async -> TabModel? {
+            let tab = TabModel()
+            c.insertTabAfterSelected(tab)
+            manager.open(id, in: tab)
+            for _ in 0..<80 where tab.editor == nil { await wait(0.1) }
+            return tab
+        }
+        guard let tabA = await open(a), let tabB = await open(b), let ea = tabA.editor, let eb = tabB.editor else {
+            emit("SNAP clipboard setup ok=false"); return
+        }
+        let pb = NSPasteboard(name: .init("inknote-snap-\(UUID())"))
+        pb.clearContents()
+        ea.pasteboard = pb
+        eb.pasteboard = pb
+        defer { pb.releaseGlobally() }
+
+        // Trang 1 của sổ A: nét, hộp chữ, ảnh → chọn bằng lasso.
+        c.select(tabA.id)
+        await wait(1)
+        guard let p1 = ea.notebook.pages.first?.id else { return }
+        let pts = (0..<20).map { InkPoint(x: 150 + CGFloat($0) * 9, y: 220 + 30 * sin(CGFloat($0) / 3), pressure: 0.5) }
+        let stroke = Stroke(kind: .pen, color: .ink, width: 3, points: pts)
+        ea.addStroke(stroke, to: p1)
+        let text = PageElement(frame: CGRect(x: 150, y: 300, width: 260, height: 40),
+                               content: .text(TextContent(string: "Hộp chữ cần chép", fontSize: 20, color: .ink)))
+        ea.mutatePage(p1) { $0.elements.append(text) }
+        let img = NSImage(size: NSSize(width: 160, height: 100), flipped: false) { r in
+            NSColor.systemTeal.setFill(); r.fill()
+            NSColor.white.setFill(); NSBezierPath(ovalIn: r.insetBy(dx: 40, dy: 20)).fill()
+            return true
+        }
+        ea.addImage(img, to: p1, at: CGPoint(x: 280, y: 420))
+        let imgID = ea.page(p1)?.elements.first { if case .image = $0.content { return true } else { return false } }?.id
+        ea.tool = .lasso
+        ea.selection = InkSelection(pageID: p1, strokeIDs: [stroke.id], elementIDs: Set([text.id] + (imgID.map { [$0] } ?? [])))
+        let sourceIDs = Set([stroke.id, text.id] + (imgID.map { [$0] } ?? []))
+        await wait(0.8)
+
+        let fr = c.window.firstResponder
+        emit("SNAP clipboard focus responder=\(fr.map { String(describing: type(of: $0)) } ?? "nil")")
+        // Không bấm canvas trước: chứng minh chuỗi responder + tiêu điểm tự động.
+        let copied = NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
+        emit("SNAP clipboard copy handled=\(copied) hasInk=\(pb.data(forType: InkClipboard.type) != nil)")
+
+        // Dán ở trang 2.
+        ea.addPage(after: 0)
+        ea.currentPageIndex = 1
+        ea.selection = nil
+        await wait(0.8)
+        // Như người dùng cuộn tới trang 2: canvas của trang 2 nhận tiêu điểm (canvas trang 1 dán vào trang 1 của nó).
+        func pageCanvas(_ v: NSView?, _ id: UUID) -> PageCanvasView? {
+            guard let v else { return nil }
+            if let p = v as? PageCanvasView, p.pageID == id { return p }
+            for s in v.subviews { if let f = pageCanvas(s, id) { return f } }
+            return nil
+        }
+        let id2 = ea.notebook.pages[1].id
+        for _ in 0..<30 where pageCanvas(c.selectedContentView, id2) == nil { await wait(0.1) }
+        if let cv = pageCanvas(c.selectedContentView, id2) { c.window.makeFirstResponder(cv) }
+        let pasted = NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
+        await wait(0.6)
+        let p2 = ea.notebook.pages[1]
+        let newIDs = Set(p2.strokes.map(\.id) + p2.elements.map(\.id))
+        let count = p2.strokes.count + p2.elements.count
+        emit("SNAP clipboard page2 handled=\(pasted) count=\(count) ids-fresh=\(newIDs.isDisjoint(with: sourceIDs) && count == sourceIDs.count)")
+        capture("clipboard-page.png", dir: dir)
+
+        // Dán vào bảng trắng B.
+        c.select(tabB.id)
+        await wait(1)
+        let boardFR = c.window.firstResponder
+        let pastedB = NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
+        await wait(0.8)
+        let bp = eb.notebook.pages.first
+        emit("SNAP clipboard board handled=\(pastedB) responder=\(boardFR.map { String(describing: type(of: $0)) } ?? "nil") count=\((bp?.strokes.count ?? 0) + (bp?.elements.count ?? 0))")
+        capture("clipboard-board.png", dir: dir)
+
+        // Chữ + PDF cùng clipboard → chữ thắng.
+        pb.clearContents()
+        pb.setString("Chữ thuần kèm PDF", forType: .string)
+        pb.setData(Data(count: 8), forType: .pdf)
+        let before = eb.notebook.pages.first?.elements.count ?? 0
+        let pastedT = NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
+        await wait(0.5)
+        let els = eb.notebook.pages.first?.elements ?? []
+        var kind = "none"
+        if els.count == before + 1, let last = els.last { if case .text = last.content { kind = "text" } else { kind = "image" } }
+        emit("SNAP clipboard text handled=\(pastedT) kind=\(kind)")
+    }
+
     private static func emit(_ line: String) {
         print(line)
         fflush(stdout)

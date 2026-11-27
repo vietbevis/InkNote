@@ -17,7 +17,7 @@ final class InkWindow: NSWindow {
 
 /// Một cửa sổ: dải tab có thứ tự + tab đang chọn, nội dung SwiftUI trong `NSHostingView`.
 @MainActor
-final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
+final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate, NSMenuItemValidation {
     static let minContentSize = NSSize(width: 980, height: 640)
 
     let id = UUID()
@@ -398,6 +398,28 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
         window.title = title
         window.standardWindowButton(.closeButton)?.superview?.superview?.superview?.layoutSubtreeIfNeeded()
         TrafficLights.layout(in: window)
+    }
+
+    // MARK: - Cắt / sao chép / dán (Edit)
+
+    /// Cửa sổ đứng sau first responder trong chuỗi nil-target (NSWindow chuyển tiếp hành động và kiểm menu cho delegate),
+    /// nên ⌘X / ⌘C / ⌘V và menu Sửa chạy dù canvas chưa là first responder. Ô chữ đang soạn nằm trước trong chuỗi: giữ
+    /// cách xử lý riêng của nó.
+    private var clipboardEditor: NotebookEditor? {
+        guard let e = selectedTab?.editor, e.busyMessage == nil else { return nil }
+        return e
+    }
+
+    @objc func cut(_ sender: Any?) { clipboardEditor?.cutSelection() }
+    @objc func copy(_ sender: Any?) { clipboardEditor?.copySelection() }
+    @objc func paste(_ sender: Any?) { clipboardEditor?.pasteFromClipboard(onto: nil, at: nil) }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(cut(_:)), #selector(copy(_:)): return clipboardEditor?.canCopySelection ?? false
+        case #selector(paste(_:)): return clipboardEditor?.pasteboardHasPastable ?? false
+        default: return true
+        }
     }
 
     // MARK: - NSWindowDelegate

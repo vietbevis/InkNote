@@ -44,6 +44,7 @@ final class TabViewHost {
     /// View trong tab giữ tiêu điểm bàn phím lúc tab bị ẩn; hiện lại thì trả tiêu điểm cho nó.
     private weak var focusedView: NSView?
     private var busyWatch: AnyCancellable?
+    private var contentWatch: AnyCancellable?
 
     init(tab: TabModel, manager: WindowManager) {
         self.tab = tab
@@ -58,6 +59,10 @@ final class TabViewHost {
         // Tab bận không bị bỏ và không được hẹn kiểm tra: hết bận thì xét lại (tab nền có thể đã rảnh quá giới hạn).
         busyWatch = tab.$isBusy.removeDuplicates().dropFirst().filter { !$0 }
             .sink { [weak manager] _ in manager?.tabViews.scheduleEvaluation() }
+        // Sổ mở xong sau khi tab đã hiện (`.opening` → `.editor`): canvas xuất hiện muộn, cũng cần tiêu điểm.
+        contentWatch = tab.$content.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.focusCanvasIfUnfocused() } }
+        }
     }
 
     /// Đặt view vào lớp tab của `window` (chuyển từ cửa sổ khác nếu cần), lấp kín lớp đó.
@@ -73,8 +78,39 @@ final class TabViewHost {
         if !context.isSelected { context.isSelected = true }
         if let view = focusedView, view.isDescendant(of: hostingView), view.acceptsFirstResponder {
             hostingView.window?.makeFirstResponder(view)
+        } else {
+            focusCanvasIfUnfocused()
         }
         focusedView = nil
+    }
+
+    /// Tab sổ đang hiện mà first responder là cửa sổ (hoặc không có) → trao tiêu điểm cho canvas (trang hiện tại /
+    /// bảng trắng) để Sửa > Dán và ⌘V có đích. Không bao giờ lấy tiêu điểm của ô chữ / text view đang giữ nó.
+    /// Canvas chưa được SwiftUI dựng → thử lại ở lượt runloop kế tiếp.
+    func focusCanvasIfUnfocused(retries: Int = 8) {
+        guard context.isSelected, let window = hostingView.window, !hostingView.isHidden, tab?.editor != nil else { return }
+        if let r = window.firstResponder, r !== window { return }
+        if let canvas = canvasToFocus(), canvas.acceptsFirstResponder {
+            window.makeFirstResponder(canvas)
+        } else if retries > 0 {
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.focusCanvasIfUnfocused(retries: retries - 1) }
+            }
+        }
+    }
+
+    private func canvasToFocus() -> NSView? {
+        var board: NSView?
+        var pages: [PageCanvasView] = []
+        func walk(_ v: NSView) {
+            if v is WhiteboardView { board = v; return }
+            if let p = v as? PageCanvasView { pages.append(p) }
+            v.subviews.forEach(walk)
+        }
+        walk(hostingView)
+        if let board { return board }
+        let id = tab?.editor?.currentPage?.id
+        return pages.first { $0.pageID == id } ?? pages.first
     }
 
     /// Ẩn view: chốt chữ đang soạn, đưa tiêu điểm bàn phím ra khỏi tab (nhớ view đang giữ nó), rồi ẩn — tab nền không

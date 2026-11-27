@@ -55,7 +55,10 @@ struct WindowConfigurator: NSViewRepresentable {
             // `titlebarAppearsTransparent`, `titleVisibility`, `tabbingMode`: do `InkWindowController.init` đặt.
             TrafficLights.layout(in: window)
             // Không tự đặt con trỏ vào ô tìm kiếm khi mở cửa sổ.
-            DispatchQueue.main.async { [weak window] in window?.makeFirstResponder(nil) }
+            // Chỉ bỏ con trỏ nếu ô chữ đã nhận tiêu điểm; không giật tiêu điểm khỏi canvas.
+            DispatchQueue.main.async { [weak window] in
+                if window?.firstResponder is NSText { window?.makeFirstResponder(nil) }
+            }
             // AppKit tự đặt lại khung vùng chứa nút khi bố cục lại thanh tiêu đề → theo dõi và đặt lại.
             var watched: [NSView] = [.closeButton, .miniaturizeButton, .zoomButton].compactMap { window.standardWindowButton($0) }
             if let container = window.standardWindowButton(.closeButton)?.superview?.superview { watched.append(container) }

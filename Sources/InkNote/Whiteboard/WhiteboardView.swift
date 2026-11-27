@@ -27,7 +27,7 @@ struct WhiteboardCanvas: NSViewRepresentable {
 /// View cỡ khung nhìn cho bảng trắng. Toạ độ thế giới = toạ độ của trang duy nhất (không giới hạn);
 /// `camera` ánh xạ thế giới → view. `draw` chỉ chép tile đã render sẵn (cũ/thô hơn cũng được) rồi vẽ vector
 /// các vùng vừa đổi + nét đang vẽ — không bao giờ render tile trên main thread.
-final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
+final class WhiteboardView: NSView, NSTextViewDelegate, NSMenuItemValidation, PageCanvasHost {
     let pageID: UUID
     weak var editor: NotebookEditor?
     private(set) var camera = Camera()
@@ -764,6 +764,18 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
     /// ⌘V: dán vào giữa khung nhìn.
     @objc func paste(_ sender: Any?) {
         editor?.pasteFromClipboard(onto: pageID, at: camera.viewToWorld(viewCenter))
+    }
+
+    @objc func copy(_ sender: Any?) { editor?.copySelection() }
+    @objc func cut(_ sender: Any?) { editor?.cutSelection() }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard let editor, editor.busyMessage == nil else { return false }
+        switch item.action {
+        case #selector(cut(_:)), #selector(copy(_:)): return editor.canCopySelection
+        case #selector(paste(_:)): return editor.pasteboardHasPastable
+        default: return true
+        }
     }
 
     // MARK: - Text
