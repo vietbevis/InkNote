@@ -36,8 +36,8 @@ public final class CanvasInteraction {
     public private(set) var phase: Phase = .idle
     public private(set) var live: LiveStrokeBuilder?
     public private(set) var liveColor: RGBA = .ink
-    /// Kiểu bút của nét đang vẽ; Task sau gán từ editor.
-    public var liveStyle: PenStyle = .ballpoint
+    /// Kiểu bút của nét đang vẽ (lấy từ `editor.penStyle` lúc chạm bút; bút dạ quang luôn `.ballpoint`).
+    public var liveStyle: PenStyle { live?.style ?? .ballpoint }
     public private(set) var lassoPath: [CGPoint] = []
     public private(set) var moveOffset: CGSize = .zero
     public private(set) var resizeOverride: (id: UUID, frame: CGRect)?
@@ -93,7 +93,8 @@ public final class CanvasInteraction {
             let kind: StrokeKind = (explicitTool ?? editor.tool) == .highlighter ? .highlighter : .pen
             editor.clearSelection()
             liveColor = kind == .pen ? editor.penColor : editor.highlighterColor
-            let b = LiveStrokeBuilder(kind: kind, width: kind == .pen ? editor.penWidth : editor.highlighterWidth)
+            let b = LiveStrokeBuilder(kind: kind, width: kind == .pen ? editor.penWidth : editor.highlighterWidth,
+                                      style: kind == .pen ? editor.penStyle : .ballpoint)
             live = b
             phase = .ink
             snapped = false
@@ -136,7 +137,7 @@ public final class CanvasInteraction {
         case .shape(let start):
             guard let editor else { return nil }
             let old = live?.bounds ?? .null
-            let b = LiveStrokeBuilder(kind: .pen, width: editor.penWidth)
+            let b = LiveStrokeBuilder(kind: .pen, width: editor.penWidth, style: editor.penStyle)
             let pts = ShapeGeometry.densified(ShapeGeometry.outline(editor.shapeKind, from: start, to: p,
                                                                     constrained: shiftHeld, width: editor.penWidth))
             for q in pts { b.append(q) }
@@ -246,7 +247,8 @@ public final class CanvasInteraction {
         guard max(lb.width, lb.height) * viewScale >= 40 else { return nil }
         let smoothed = InkMath.smooth(live.points, radius: 0.8 / viewScale)
         guard let shape = ShapeRecognizer.recognize(smoothed) else { return nil }
-        let b = LiveStrokeBuilder(kind: .pen, width: live.width)
+        // Nắn hình giữ kiểu bút của nét đang vẽ (= `editor.penStyle` lúc chạm bút).
+        let b = LiveStrokeBuilder(kind: .pen, width: live.width, style: live.style)
         for q in ShapeGeometry.densified(shape.outline) { b.append(q) }
         let dirty = live.bounds.union(b.bounds)
         self.live = b
@@ -259,7 +261,7 @@ public final class CanvasInteraction {
         live = nil
         guard hypot(p.x - start.x, p.y - start.y) * viewScale >= 2 else { return old.isNull ? nil : old }
         let stroke = ShapeGeometry.stroke(editor.shapeKind, from: start, to: p, constrained: shiftHeld,
-                                          color: liveColor, width: editor.penWidth)
+                                          color: liveColor, width: editor.penWidth, style: editor.penStyle)
         editor.addStroke(stroke, to: pageID)
         let pad = editor.penWidth * 2 + 2
         return old.union(stroke.bounds.insetBy(dx: -pad, dy: -pad))
@@ -272,7 +274,7 @@ public final class CanvasInteraction {
             snapped = false
             live = nil
             let stroke = Stroke(kind: builder.kind, color: liveColor, width: builder.width, points: builder.points,
-                                style: builder.kind == .pen ? liveStyle : .ballpoint)
+                                style: builder.style)
             editor.addStroke(stroke, to: pageID)
             let pad = builder.width * 2 + 2
             return liveBounds.union(stroke.bounds.insetBy(dx: -pad, dy: -pad))
@@ -287,7 +289,7 @@ public final class CanvasInteraction {
         }
         live = nil
         let stroke = Stroke(kind: builder.kind, color: liveColor, width: builder.width, points: pts,
-                        style: builder.kind == .pen ? liveStyle : .ballpoint)
+                            style: builder.style)
         editor.addStroke(stroke, to: pageID)
         // Nét sau làm mượt/làm thẳng có thể lệch khỏi nét tạm: vẽ lại hợp của hai vùng.
         let pad = builder.width * 2 + 2

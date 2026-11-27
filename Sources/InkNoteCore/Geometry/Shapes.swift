@@ -114,9 +114,9 @@ public enum ShapeGeometry {
     }
 
     public static func stroke(_ kind: ShapeKind, from: CGPoint, to: CGPoint, constrained: Bool,
-                              color: RGBA, width: CGFloat) -> Stroke {
+                              color: RGBA, width: CGFloat, style: PenStyle = .ballpoint) -> Stroke {
         let pts = densified(outline(kind, from: from, to: to, constrained: constrained, width: width))
-        return Stroke(kind: .pen, color: color, width: width, points: pts)
+        return Stroke(kind: .pen, color: color, width: width, points: pts, style: style)
     }
 }
 

@@ -149,18 +149,41 @@ public enum PageRenderer {
     }
 
     /// Vẽ nhanh: nối thẳng các điểm gốc với độ dày danh nghĩa (dùng khi nét chỉ vài pixel trên màn hình).
+    /// Kiểu bút giữ dáng chung: nét đứt vẫn đứt, bút chì mờ theo độ đậm trung bình của hạt, bút máy mảnh hơn
+    /// theo hệ số ngòi trung bình; không hạt, không bucket.
     static func drawPolyline(_ s: Stroke, in ctx: CGContext) {
         guard let first = s.points.first else { return }
+        let style: PenStyle = s.kind == .highlighter ? .ballpoint : s.style
         ctx.saveGState()
         ctx.setLineCap(s.kind == .highlighter ? .square : .round)
         ctx.setLineJoin(.round)
-        ctx.setStrokeColor(s.color.withAlpha(1).cgColor)
-        ctx.setLineWidth(s.width)
-        ctx.move(to: first.cg)
-        if s.points.count == 1 { ctx.addLine(to: CGPoint(x: first.x + 0.01, y: first.y)) }
-        for p in s.points.dropFirst() { ctx.addLine(to: p.cg) }
+        let alpha = style == .pencil ? StrokeGeometry.pencilAlpha * PencilGrain.meanKeep : 1
+        ctx.setStrokeColor(s.color.withAlpha(alpha).cgColor)
+        let w = style == .fountain ? s.width * fountainMeanFactor : s.width
+        ctx.setLineWidth(w)
+        let path = CGMutablePath()
+        path.move(to: first.cg)
+        if s.points.count == 1 { path.addLine(to: CGPoint(x: first.x + 0.01, y: first.y)) }
+        for p in s.points.dropFirst() { path.addLine(to: p.cg) }
+        ctx.addPath(style == .dashed ? dashed(path, StrokeGeometry.dashLengths(width: w), width: w) : path)
         ctx.strokePath()
         ctx.restoreGState()
+    }
+
+    /// Trung bình của `0.3 + 0.7|sin|` trên mọi hướng.
+    static let fountainMeanFactor: CGFloat = 0.3 + 0.7 * 2 / .pi
+
+    /// Đầu tròn kéo dài mỗi gạch thêm `w/2` hai đầu: rút ngắn gạch, nới khoảng trống để phần nhìn thấy đúng `dash`.
+    static func dashPattern(_ dash: [CGFloat], width w: CGFloat) -> [CGFloat] {
+        [max(dash[0] - w, w * 0.01), dash[1] + w]
+    }
+
+    /// Cắt path thành các gạch trước khi vẽ (thay vì `setLineDash`): bộ dash lúc raster của CG đôi khi bỏ mất
+    /// khoảng trống trên polyline nhiều đoạn ngắn, còn `copy(dashingWithPhase:)` đo pha liên tục theo độ dài cung
+    /// → nét đang vẽ (điểm thô) và nét đã chốt (điểm nội suy) có gạch ở cùng chỗ.
+    static func dashed(_ path: CGPath, _ dash: [CGFloat], width w: CGFloat) -> CGPath {
+        guard dash.count == 2 else { return path }
+        return path.copy(dashingWithPhase: 0, lengths: dashPattern(dash, width: w))
     }
 
     public static func draw(_ g: StrokeGeometry, kind: StrokeKind, color: RGBA, in ctx: CGContext) {
@@ -175,12 +198,43 @@ public enum PageRenderer {
             ctx.setStrokeColor(color.withAlpha(1).cgColor)
             ctx.setLineCap(.square)
         }
-        for b in g.buckets {
-            ctx.setLineWidth(b.width)
-            ctx.addPath(b.path)
-            ctx.strokePath()
+        if g.alpha < 1 || g.grain {
+            drawLayered(g, in: ctx)
+        } else {
+            strokeBuckets(g, in: ctx)
         }
         ctx.restoreGState()
+    }
+
+    private static func strokeBuckets(_ g: StrokeGeometry, in ctx: CGContext) {
+        for b in g.buckets {
+            ctx.setLineWidth(b.width)
+            ctx.addPath(g.dash.map { dashed(b.path, $0, width: b.width) } ?? b.path)
+            ctx.strokePath()
+        }
+    }
+
+    /// Bút chì: cả nét vào một transparency layer (đoạn chồng nhau không đậm thêm), rồi phủ `alpha`.
+    /// Hạt: trong layer, cắt theo mặt nạ `PencilGrain` neo theo toạ độ trang của vùng cần vẽ.
+    private static func drawLayered(_ g: StrokeGeometry, in ctx: CGContext) {
+        let clipBox = ctx.boundingBoxOfClipPath
+        let area = g.bounds.isNull ? clipBox : g.bounds.intersection(clipBox)
+        guard !area.isNull, !area.isEmpty else { return }
+        let t = ctx.userSpaceToDeviceSpaceTransform
+        let deviceScale = abs(t.a * t.d - t.b * t.c).squareRoot()
+        let mask = g.grain && deviceScale >= PencilGrain.minDeviceScale ? PencilGrain.mask(covering: area) : nil
+        // Không vẽ hạt (thu nhỏ quá) → vẫn giữ độ đậm trung bình như khi có hạt.
+        ctx.setAlpha(g.grain && mask == nil ? g.alpha * PencilGrain.meanKeep : g.alpha)
+        ctx.beginTransparencyLayer(in: area, auxiliaryInfo: nil)
+        if let mask {
+            ctx.saveGState()
+            ctx.clip(to: mask.rect, mask: mask.image)
+            strokeBuckets(g, in: ctx)
+            ctx.restoreGState()
+        } else {
+            strokeBuckets(g, in: ctx)
+        }
+        ctx.endTransparencyLayer()
     }
 
     public static func drawImageFlipped(_ img: CGImage, in rect: CGRect, _ ctx: CGContext) {

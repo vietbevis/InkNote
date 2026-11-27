@@ -30,6 +30,8 @@ public final class NotebookEditor: ObservableObject {
     @Published public var penColor: RGBA = .ink
     @Published public var shapeKind: ShapeKind = .rectangle
     @Published public var penWidth: CGFloat = 2.0
+    /// Kiểu nét của bút và công cụ Hình (bút dạ quang không có kiểu).
+    @Published public var penStyle: PenStyle = .ballpoint
     @Published public var highlighterColor: RGBA = RGBA.highlighterPalette[0]
     @Published public var highlighterWidth: CGFloat = 14
     @Published public var straightHighlighter = true

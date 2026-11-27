@@ -68,7 +68,7 @@ final class CanvasInteractionTests: XCTestCase {
 
     func testLiveStyleAppliesToPenNotHighlighter() throws {
         let (ed, pid, ci) = try board()
-        ci.liveStyle = .dashed
+        ed.penStyle = .dashed
         ed.tool = .pen
         drag(ci, from: CGPoint(x: 100, y: 100), to: CGPoint(x: 200, y: 120))
         ed.tool = .highlighter

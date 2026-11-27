@@ -2,21 +2,30 @@ import CoreGraphics
 import Foundation
 
 /// Hình học của nét đang vẽ, cập nhật tăng dần O(1) mỗi điểm (không nội suy Catmull-Rom khi đang vẽ;
-/// làm mượt xảy ra một lần lúc kết thúc nét). Gom đoạn theo bucket độ dày giống `StrokeGeometry.make`.
+/// làm mượt xảy ra một lần lúc kết thúc nét). Dùng đúng quy tắc của `StrokeGeometry.make` cho từng kiểu bút:
+/// bucket độ dày (bi, chì, máy — bút máy đo hướng trên cùng dây cung), một path liền + dash (nét đứt),
+/// alpha + hạt neo theo trang (chì) → nét tạm trùng nét đã chốt.
 public final class LiveStrokeBuilder {
     public let kind: StrokeKind
     public let width: CGFloat
+    /// Kiểu bút; bút dạ quang luôn `.ballpoint`.
+    public let style: PenStyle
     public private(set) var points: [InkPoint] = []
 
     private var paths: [Int: CGMutablePath] = [:]
-    private var highlighterPath = CGMutablePath()
+    /// Path liền của bút dạ quang và nét đứt.
+    private var linePath = CGMutablePath()
+    private var fountainAnchor = 0
     private var minX = CGFloat.greatestFiniteMagnitude, minY = CGFloat.greatestFiniteMagnitude
     private var maxX = -CGFloat.greatestFiniteMagnitude, maxY = -CGFloat.greatestFiniteMagnitude
 
-    public init(kind: StrokeKind, width: CGFloat) {
+    public init(kind: StrokeKind, width: CGFloat, style: PenStyle = .ballpoint) {
         self.kind = kind
         self.width = width
+        self.style = kind == .highlighter ? .ballpoint : style
     }
+
+    private var isLine: Bool { kind == .highlighter || style == .dashed }
 
     /// Nửa độ dày lớn nhất có thể + lề khử răng cưa.
     private var pad: CGFloat { width * StrokeGeometry.pressureFactor(2) / 2 + 2 }
@@ -29,19 +38,22 @@ public final class LiveStrokeBuilder {
         minX = min(minX, p.x); maxX = max(maxX, p.x)
         minY = min(minY, p.y); maxY = max(maxY, p.y)
         if let a = prev {
-            switch kind {
-            case .highlighter:
-                highlighterPath.addLine(to: p.cg)
-            case .pen:
-                let w = width * (StrokeGeometry.pressureFactor(a.pressure) + StrokeGeometry.pressureFactor(p.pressure)) / 2
-                let key = max(1, Int((w * 8).rounded()))
+            if isLine {
+                linePath.addLine(to: p.cg)
+            } else {
+                var w = width * (StrokeGeometry.pressureFactor(a.pressure) + StrokeGeometry.pressureFactor(p.pressure)) / 2
+                if style == .fountain {
+                    w *= StrokeGeometry.fountainStep(points, to: points.count - 1, anchor: &fountainAnchor,
+                                                     span: StrokeGeometry.fountainSpan(width: width))
+                }
+                let key = StrokeGeometry.bucketKey(w)
                 let path: CGMutablePath
                 if let e = paths[key] { path = e } else { path = CGMutablePath(); paths[key] = path }
                 path.move(to: a.cg)
                 path.addLine(to: p.cg)
             }
-        } else if kind == .highlighter {
-            highlighterPath.move(to: p.cg)
+        } else if isLine {
+            linePath.move(to: p.cg)
         }
         let r = CGRect(x: min(prev?.x ?? p.x, p.x), y: min(prev?.y ?? p.y, p.y),
                        width: abs((prev?.x ?? p.x) - p.x), height: abs((prev?.y ?? p.y) - p.y))
@@ -57,21 +69,15 @@ public final class LiveStrokeBuilder {
     /// Hình học để vẽ ngay (rẻ: chỉ gói lại các path đã dựng).
     public var geometry: StrokeGeometry {
         guard let first = points.first else { return StrokeGeometry(buckets: []) }
-        if kind == .highlighter {
-            if points.count == 1 {
-                let dot = CGMutablePath()
-                dot.move(to: first.cg)
-                dot.addLine(to: CGPoint(x: first.x + 0.01, y: first.y))
-                return StrokeGeometry(buckets: [(width: width, path: dot)])
-            }
-            return StrokeGeometry(buckets: [(width: width, path: highlighterPath)])
+        if isLine {
+            let dash = style == .dashed ? StrokeGeometry.dashLengths(width: width) : nil
+            let path = points.count == 1 ? StrokeGeometry.dot(at: first) : linePath
+            return StrokeGeometry(buckets: [(width: width, path: path)], dash: dash)
         }
-        if points.count == 1 {
-            let path = CGMutablePath()
-            path.move(to: first.cg)
-            path.addLine(to: CGPoint(x: first.x + 0.01, y: first.y))
-            return StrokeGeometry(buckets: [(width: width * StrokeGeometry.pressureFactor(first.pressure), path: path)])
-        }
-        return StrokeGeometry(buckets: paths.map { (width: CGFloat($0.key) / 8, path: $0.value as CGPath) })
+        let buckets: [(width: CGFloat, path: CGPath)] = points.count == 1
+            ? [(width: width * StrokeGeometry.pressureFactor(first.pressure), path: StrokeGeometry.dot(at: first))]
+            : StrokeGeometry.sortedBuckets(paths)
+        guard style == .pencil else { return StrokeGeometry(buckets: buckets) }
+        return StrokeGeometry(buckets: buckets, alpha: StrokeGeometry.pencilAlpha, grain: true, bounds: bounds)
     }
 }
