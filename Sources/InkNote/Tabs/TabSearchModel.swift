@@ -33,31 +33,33 @@ final class TabSearchModel: ObservableObject {
     var debugChipFrame: CGRect = .zero
     #endif
 
-    /// Controller sở hữu model (nên không giữ mạnh). Mọi theo dõi bị bỏ khi đóng (cửa sổ đóng → `isOpen = false`).
-    private unowned let controller: InkWindowController
+    /// Controller sở hữu model (nên giữ yếu). Mọi theo dõi bị bỏ khi đóng (cửa sổ đóng → `isOpen = false`); một lượt
+    /// ghi muộn (vd. `query` từ ô chữ của popover lúc đang đóng) sau khi controller đã mất thì không làm gì.
+    private weak var controller: InkWindowController?
     private var watch: Set<AnyCancellable> = []
     /// `$strip` của mọi cửa sổ (nối lại khi danh sách cửa sổ đổi, trong `scheduleRefresh`).
     private var stripWatch: Set<AnyCancellable> = []
     private var watchedWindows: [ObjectIdentifier] = []
     private var refreshScheduled = false
 
-    /// Holds `controller` unowned (the controller owns the model).
+    /// Holds `controller` weakly (the controller owns the model).
     init(controller: InkWindowController) {
         self.controller = controller
     }
 
-    private var manager: WindowManager { controller.manager }
+    private var manager: WindowManager? { controller?.manager }
 
     /// Số hàng chọn được bằng phím: tab đang mở + tab đã đóng (khi mục đó mở).
     private var rowCount: Int { openRows.count + (closedExpanded ? closedRows.count : 0) }
 
     /// Ignored (stays closed) while `manager.drag.isActive`.
     func toggle() {
-        guard !manager.drag.isActive else { return }
+        guard let manager, !manager.drag.isActive else { return }
         isOpen.toggle()
     }
 
     func refresh() {
+        guard let manager else { return }
         openRows = TabSearch.open(manager.openTabItems(now: Date()), query: query)
         closedRows = TabSearch.closed(manager.recentlyClosed.items, query: query)
     }
@@ -85,12 +87,12 @@ final class TabSearchModel: ObservableObject {
     /// isOpen = false, then manager.reveal(tabID: id).
     func activate(openTab id: UUID) {
         isOpen = false
-        manager.reveal(tabID: id)
+        manager?.reveal(tabID: id)
     }
 
     /// Đóng tab (ở bất kỳ cửa sổ nào) rồi làm mới; popover vẫn mở.
     func close(openTab id: UUID) {
-        manager.controller(containing: id)?.closeTabFromCommand(id)
+        manager?.controller(containing: id)?.closeTabFromCommand(id)
         guard isOpen else { return }   // tab cuối của chính cửa sổ này: cửa sổ đã đóng
         refresh()
         clampHighlight()
@@ -99,7 +101,8 @@ final class TabSearchModel: ObservableObject {
     /// isOpen = false, then manager.reopenClosed(item, in: controller).
     func reopen(_ item: ClosedTab) {
         isOpen = false
-        manager.reopenClosed(item, in: controller)
+        guard let controller else { return }
+        controller.manager.reopenClosed(item, in: controller)
     }
 
     // MARK: - Riêng
@@ -108,7 +111,7 @@ final class TabSearchModel: ObservableObject {
         query = ""
         refresh()
         highlightFirstRow()
-        let manager = self.manager
+        guard let manager else { return }
         manager.recentlyClosed.$items
             .sink { [weak self] _ in self?.scheduleRefresh() }
             .store(in: &watch)
@@ -121,6 +124,7 @@ final class TabSearchModel: ObservableObject {
 
     private func watchStrips() {
         stripWatch = []
+        guard let manager else { watchedWindows = []; return }
         watchedWindows = manager.windows.map(ObjectIdentifier.init)
         for c in manager.windows {
             c.$strip.sink { [weak self] _ in self?.scheduleRefresh() }.store(in: &stripWatch)
@@ -141,8 +145,8 @@ final class TabSearchModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.refreshScheduled = false
-                guard self.isOpen else { return }
-                if self.manager.windows.map(ObjectIdentifier.init) != self.watchedWindows { self.watchStrips() }
+                guard self.isOpen, let manager = self.manager else { return }
+                if manager.windows.map(ObjectIdentifier.init) != self.watchedWindows { self.watchStrips() }
                 self.refresh()
                 self.clampHighlight()
             }
