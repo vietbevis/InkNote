@@ -127,6 +127,38 @@ final class CanvasInteractionTests: XCTestCase {
         XCTAssertTrue(ed.page(pid)!.strokes.contains { $0.id == other.id })
     }
 
+    func testLiveScaleBoxEqualsCommittedBox() throws {
+        for factor: CGFloat in [1.5, 0.5] {
+            let (ed, pid, ci) = try board()
+            let pen = Stroke(kind: .pen, color: .ink, width: 4,
+                             points: (0..<10).map { InkPoint(x: -300 + CGFloat($0) * 9, y: -250 + 5 * CGFloat($0 % 3), pressure: 0.5) })
+            let hl = Stroke(kind: .highlighter, color: .ink, width: 16,
+                            points: (0..<6).map { InkPoint(x: -290 + CGFloat($0) * 14, y: -200, pressure: 0.5) })
+            ed.addStroke(pen, to: pid)
+            ed.addStroke(hl, to: pid)
+            let img = PageElement(frame: CGRect(x: -280, y: -150, width: 160, height: 100), content: .image(asset: "x.png"))
+            let text = PageElement(frame: CGRect(x: -300, y: -30, width: 200, height: 60),
+                                   content: .text(TextContent(string: "Hộp chữ dài để thử", fontSize: 18, color: .ink)))
+            ed.mutatePage(pid) { $0.elements.append(img); $0.elements.append(text) }
+            ed.tool = .lasso
+            ed.select(on: pid, strokes: [pen.id, hl.id], elements: [img.id, text.id])
+            let vb = try XCTUnwrap(ed.selectionVisualBounds())
+            let b = try XCTUnwrap(ci.selectionDisplayBounds())
+            let h = try XCTUnwrap(ci.scaleHandleRects(for: b)?[.bottomRight])
+            _ = ci.down(at: CGPoint(x: h.midX, y: h.midY), pressure: 1, modifiers: [], clickCount: 1)
+            let target = CGPoint(x: vb.minX + vb.width * factor, y: vb.minY + vb.height * factor)
+            _ = ci.dragged(to: target, pressure: 1)
+            let live = try XCTUnwrap(ci.selectionDisplayBounds())
+            XCTAssertEqual(try XCTUnwrap(ci.selectionScale).factor, factor, accuracy: 1e-6)
+            _ = ci.up(at: target, modifiers: [])
+            let done = try XCTUnwrap(ci.selectionDisplayBounds())
+            XCTAssertEqual(live.minX, done.minX, accuracy: 0.01, "factor \(factor)")
+            XCTAssertEqual(live.minY, done.minY, accuracy: 0.01, "factor \(factor)")
+            XCTAssertEqual(live.width, done.width, accuracy: 0.01, "factor \(factor)")
+            XCTAssertEqual(live.height, done.height, accuracy: 0.01, "factor \(factor)")
+        }
+    }
+
     func testSingleImageScalesProportionallyFromCornerHandle() throws {
         let (ed, pid, ci) = try board()
         let el = PageElement(frame: CGRect(x: -400, y: -300, width: 200, height: 100), content: .image(asset: "x.png"))

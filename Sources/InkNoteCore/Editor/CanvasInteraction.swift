@@ -312,9 +312,21 @@ public final class CanvasInteraction {
     public func selectionDisplayBounds() -> CGRect? {
         guard let editor, let sel = editor.selection, sel.pageID == pageID, var b = editor.selectionVisualBounds() else { return nil }
         if case .move = phase { b = b.offsetBy(dx: moveOffset.width, dy: moveOffset.height) }
-        if case .scale = phase, let s = selectionScale {
-            // Lề 4 pt giữ nguyên trên màn hình: phóng khung chưa lề rồi mới nới.
-            return b.applying(s.transform).insetBy(dx: -4, dy: -4)
+        if case .scale = phase, let s = selectionScale, let page = editor.page(pageID) {
+            // Đúng khung mà các phần tử sẽ có sau khi thả: nét = hộp thô phóng rồi cộng lề theo bề dày mới,
+            // phần tử = visualBounds của bản đã phóng (nên khung không nhảy khi thả chuột).
+            var r = CGRect.null
+            for st in page.strokes where sel.strokeIDs.contains(st.id) {
+                let oldPad = st.width / 2 + 2
+                let raw = st.bounds.insetBy(dx: oldPad, dy: oldPad).applying(s.transform)
+                let newPad = max(0.5, st.width * s.factor) / 2 + 2
+                r = r.union(raw.insetBy(dx: -newPad, dy: -newPad))
+            }
+            for el in page.elements where sel.elementIDs.contains(el.id) {
+                r = r.union(el.scaled(by: s.factor, about: s.anchor).visualBounds)
+            }
+            if r.isNull { r = b.applying(s.transform) }
+            return r.insetBy(dx: -4, dy: -4)
         }
         // Đúng một hộp chữ: viền chọn = khung có lề trong (như viền đứt khi soạn), không nới thêm.
         var single: PageElement?
