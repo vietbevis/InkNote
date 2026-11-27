@@ -1,17 +1,33 @@
 import AppKit
 import SwiftUI
 
+/// Đường chéo nét đứt (ảnh template, cùng nét với `DashedGlyph` của thanh dọc) cho nhãn menu: Path không vẽ được trong nhãn Menu AppKit.
+private let dashedMenuImage: NSImage = {
+    let img = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+        let p = NSBezierPath()
+        p.move(to: NSPoint(x: 3, y: 3)); p.line(to: NSPoint(x: 15, y: 15))
+        p.lineWidth = 2.2; p.lineCapStyle = .round
+        p.setLineDash([2.5, 4], count: 2, phase: 0)
+        NSColor.black.setStroke(); p.stroke()
+        return true
+    }
+    img.isTemplate = true
+    return img
+}()
+
 /// Menu thả xuống dạng nút biểu tượng tròn 32 pt (nền khi hover).
 struct IconMenu<Content: View>: View {
     let symbol: String
     let help: String
+    /// Vẽ nét đứt thay cho `symbol` (SF Symbol không có đường chéo đứt).
+    var dashed = false
     @ViewBuilder var content: Content
     @State private var hovering = false
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         Menu { content } label: {
-            Image(systemName: symbol)
+            if dashed { Image(nsImage: dashedMenuImage) } else { Image(systemName: symbol) }
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)

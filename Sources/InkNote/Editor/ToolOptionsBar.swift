@@ -33,7 +33,7 @@ struct ToolOptionsBar: View {
             if tool == .text { TextColorControls(editor: editor, style: editor.textStyle) } else { colors(for: tool) }
         case .widths: widths(for: tool)
         case .penStyle:
-            IconMenu(symbol: editor.penStyle.symbol, help: "Kiểu nét") {
+            IconMenu(symbol: editor.penStyle.symbol, help: "Kiểu nét", dashed: editor.penStyle == .dashed) {
                 ForEach(PenStyle.allCases, id: \.self) { s in
                     Toggle(isOn: Binding(get: { editor.penStyle == s }, set: { _ in editor.penStyle = s })) {
                         Image(nsImage: PenStyleSampleImages.image(for: s))
@@ -80,7 +80,7 @@ struct ToolOptionsBar: View {
                     ColorSwatch(color: Color(nsColor: c.nsColor), help: "Đổi màu vùng chọn") { editor.recolorSelection(c) }
                 }
             }
-        // Chỉ biểu tượng (tên ở tooltip/trợ năng): giữ bộ lasso + hộp chữ — bộ rộng nhất — vừa một hàng ở 1280 pt.
+        // Chỉ biểu tượng (tên ở tooltip/trợ năng): giữ bộ lasso + hộp chữ — bộ rộng nhất — vừa một hàng.
         case .duplicate:
             IconButton(symbol: "plus.square.on.square", size: 28, help: "Nhân bản vùng chọn (⌘D)") { editor.duplicateSelection() }
                 .padding(.leading, 4)
