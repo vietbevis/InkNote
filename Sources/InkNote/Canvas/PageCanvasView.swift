@@ -500,9 +500,9 @@ final class PageCanvasView: NSView, NSTextViewDelegate, NSMenuItemValidation, Pa
         return super.resignFirstResponder()
     }
 
-    /// ⌘V khi trang đang focus: dán ảnh / file / chữ.
+    /// ⌘V khi trang đang focus: dán ảnh / file / chữ vào trang đang xem (canvas giữ tiêu điểm có thể là của trang khác).
     @objc func paste(_ sender: Any?) {
-        editor?.pasteFromClipboard(onto: pageID)
+        editor?.pasteFromClipboard(onto: editor?.currentPage?.id ?? pageID)
     }
 
     @objc func copy(_ sender: Any?) { editor?.copySelection() }

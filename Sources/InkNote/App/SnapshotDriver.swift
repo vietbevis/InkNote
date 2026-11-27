@@ -2214,19 +2214,10 @@ enum SnapshotDriver {
 
         // Dán ở trang 2.
         ea.addPage(after: 0)
-        ea.currentPageIndex = 1
+        ea.goToPage(1)
         ea.selection = nil
         await wait(0.8)
-        // Như người dùng cuộn tới trang 2: canvas của trang 2 nhận tiêu điểm (canvas trang 1 dán vào trang 1 của nó).
-        func pageCanvas(_ v: NSView?, _ id: UUID) -> PageCanvasView? {
-            guard let v else { return nil }
-            if let p = v as? PageCanvasView, p.pageID == id { return p }
-            for s in v.subviews { if let f = pageCanvas(s, id) { return f } }
-            return nil
-        }
-        let id2 = ea.notebook.pages[1].id
-        for _ in 0..<30 where pageCanvas(c.selectedContentView, id2) == nil { await wait(0.1) }
-        if let cv = pageCanvas(c.selectedContentView, id2) { c.window.makeFirstResponder(cv) }
+        // Canvas trang 1 vẫn giữ tiêu điểm; dán phải vào trang đang xem (trang 2).
         let pasted = NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
         await wait(0.6)
         let p2 = ea.notebook.pages[1]
