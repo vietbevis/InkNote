@@ -140,14 +140,36 @@ final class PenSettingsTests: XCTestCase {
         XCTAssertFalse(PenSettingsStore.shared.defaults === UserDefaults.standard)
         XCTAssertFalse(makeStore().defaults === UserDefaults.standard)
         // Editor dựng bằng store mặc định (như hầu hết test khác) cũng không được ghi vào .standard.
-        let before = UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix("pen") || $0.hasPrefix("highlighter") }
+        let before = UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix("inknote.pen.") }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("pensettings-\(UUID().uuidString)")
         tmp.append(root)
         let lib = LibraryStore(root: root, moveToTrash: false)
         let ed = try NotebookEditor(id: try lib.createNotebook(title: "t", style: .lined, size: .a4Portrait, paperColor: .white), library: lib)
         ed.penWidth = 7.77
-        let after = UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix("pen") || $0.hasPrefix("highlighter") }
+        let after = UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix("inknote.pen.") }
         XCTAssertEqual(Set(before), Set(after))
+    }
+
+    func testStaleEditorDoesNotClobberNewerFields() throws {
+        let s = makeStore()
+        let a = try makeEditor(s)
+        let b = try makeEditor(s)   // tạo trước khi A đổi màu
+        a.penColor = RGBA(0.9, 0.1, 0.1)
+        b.penWidth = 5
+        XCTAssertEqual(s.pen?.color, RGBA(0.9, 0.1, 0.1))
+        XCTAssertEqual(s.pen?.width, 5)
+        a.highlighterColor = RGBA(0.2, 0.2, 0.9, 0.4)
+        b.highlighterWidth = 22
+        XCTAssertEqual(s.highlighter?.color, RGBA(0.2, 0.2, 0.9, 0.4))
+        XCTAssertEqual(s.highlighter?.width, 22)
+    }
+
+    func testIsolationSelectionFromEnvironment() {
+        XCTAssertFalse(PenSettingsStore.shouldIsolate(environment: [:], xctestLoaded: false))
+        XCTAssertFalse(PenSettingsStore.shouldIsolate(environment: ["INKNOTE_SNAPSHOT_DIR": ""], xctestLoaded: false))
+        XCTAssertTrue(PenSettingsStore.shouldIsolate(environment: ["INKNOTE_SNAPSHOT_DIR": "/x"], xctestLoaded: false))
+        XCTAssertTrue(PenSettingsStore.shouldIsolate(environment: ["XCTestConfigurationFilePath": "/y"], xctestLoaded: false))
+        XCTAssertTrue(PenSettingsStore.shouldIsolate(environment: [:], xctestLoaded: true))
     }
 
     func testRecentColorsCapDedupOrder() {

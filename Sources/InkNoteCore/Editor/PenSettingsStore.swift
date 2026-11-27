@@ -29,10 +29,18 @@ public final class PenSettingsStore: @unchecked Sendable {
 
     /// Ứng dụng: `.standard`. Khi chạy dưới XCTest dùng một suite tạm riêng, để test cũ dựng `NotebookEditor`
     /// bằng giá trị mặc định cũng không bao giờ đụng `.standard` của người dùng.
+    /// Có nên dùng suite tạm thay vì `.standard`: chạy dưới XCTest hoặc bộ chụp ảnh SNAP (`INKNOTE_SNAPSHOT_DIR`).
+    public static func shouldIsolate(environment: [String: String], xctestLoaded: Bool) -> Bool {
+        xctestLoaded || environment["XCTestConfigurationFilePath"] != nil
+            || !(environment["INKNOTE_SNAPSHOT_DIR"] ?? "").isEmpty
+    }
+
+    /// Ứng dụng: `.standard`. Dưới XCTest hoặc SNAP dùng một suite tạm riêng, để test cũ dựng `NotebookEditor`
+    /// bằng giá trị mặc định (và bộ chụp ảnh) không bao giờ đọc/ghi `.standard` của người dùng.
     public static let shared: PenSettingsStore = {
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-            || NSClassFromString("XCTestCase") != nil {
-            let name = "inknote.xctest.\(ProcessInfo.processInfo.processIdentifier)"
+        if shouldIsolate(environment: ProcessInfo.processInfo.environment,
+                         xctestLoaded: NSClassFromString("XCTestCase") != nil) {
+            let name = "inknote.isolated.\(ProcessInfo.processInfo.processIdentifier)"
             let d = UserDefaults(suiteName: name)!
             d.removePersistentDomain(forName: name)
             return PenSettingsStore(defaults: d)
@@ -65,6 +73,21 @@ public final class PenSettingsStore: @unchecked Sendable {
     public var pen: (color: RGBA, width: CGFloat, style: PenStyle)? {
         get { read(PenRecord.self, Key.pen).map { ($0.color, CGFloat($0.width), $0.style) } }
         set { write(newValue.map { PenRecord(color: $0.color, width: Double($0.width), style: $0.style) }, Key.pen) }
+    }
+
+    /// Ghi riêng từng trường (gộp vào bản đã lưu) để editor khác không bị đè giá trị mới hơn.
+    /// `current`: giá trị của editor, dùng làm nền khi chưa có gì được lưu.
+    public func updatePen(color: RGBA? = nil, width: CGFloat? = nil, style: PenStyle? = nil,
+                          current: (color: RGBA, width: CGFloat, style: PenStyle)) {
+        lock.lock(); defer { lock.unlock() }
+        let base = pen ?? current
+        pen = (color ?? base.color, width ?? base.width, style ?? base.style)
+    }
+
+    public func updateHighlighter(color: RGBA? = nil, width: CGFloat? = nil, current: (color: RGBA, width: CGFloat)) {
+        lock.lock(); defer { lock.unlock() }
+        let base = highlighter ?? current
+        highlighter = (color ?? base.color, width ?? base.width)
     }
 
     public var highlighter: (color: RGBA, width: CGFloat)? {

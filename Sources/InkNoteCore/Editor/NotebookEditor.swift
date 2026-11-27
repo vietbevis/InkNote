@@ -27,13 +27,13 @@ public final class NotebookEditor: ObservableObject {
     @Published public var tool: Tool = .pen {
         didSet { if oldValue != tool { toolDidChange(from: oldValue) } }
     }
-    @Published public var penColor: RGBA = .ink { didSet { if oldValue != penColor { savePenSettings() } } }
+    @Published public var penColor: RGBA = .ink { didSet { if oldValue != penColor { penSettings.updatePen(color: penColor, current: (penColor, penWidth, penStyle)) } } }
     @Published public var shapeKind: ShapeKind = .rectangle
-    @Published public var penWidth: CGFloat = 2.0 { didSet { if oldValue != penWidth { savePenSettings() } } }
+    @Published public var penWidth: CGFloat = 2.0 { didSet { if oldValue != penWidth { penSettings.updatePen(width: penWidth, current: (penColor, penWidth, penStyle)) } } }
     /// Kiểu nét của bút và công cụ Hình (bút dạ quang không có kiểu).
-    @Published public var penStyle: PenStyle = .ballpoint { didSet { if oldValue != penStyle { savePenSettings() } } }
-    @Published public var highlighterColor: RGBA = RGBA.highlighterPalette[0] { didSet { if oldValue != highlighterColor { saveHighlighterSettings() } } }
-    @Published public var highlighterWidth: CGFloat = 14 { didSet { if oldValue != highlighterWidth { saveHighlighterSettings() } } }
+    @Published public var penStyle: PenStyle = .ballpoint { didSet { if oldValue != penStyle { penSettings.updatePen(style: penStyle, current: (penColor, penWidth, penStyle)) } } }
+    @Published public var highlighterColor: RGBA = RGBA.highlighterPalette[0] { didSet { if oldValue != highlighterColor { penSettings.updateHighlighter(color: highlighterColor, current: (highlighterColor, highlighterWidth)) } } }
+    @Published public var highlighterWidth: CGFloat = 14 { didSet { if oldValue != highlighterWidth { penSettings.updateHighlighter(width: highlighterWidth, current: (highlighterColor, highlighterWidth)) } } }
     /// Nơi nhớ bút/dạ quang và bút yêu thích (mặc định dùng chung toàn app; test truyền store riêng).
     public let penSettings: PenSettingsStore
     @Published public var straightHighlighter = true
@@ -157,10 +157,10 @@ public final class NotebookEditor: ObservableObject {
     }
 
     /// Mở sổ: đọc + giải mã trên luồng nền, chỉ dựng editor trên main.
-    public static func open(id: UUID, library: LibraryStore) async throws -> NotebookEditor {
+    public static func open(id: UUID, library: LibraryStore, penSettings: PenSettingsStore = .shared) async throws -> NotebookEditor {
         let folder = library.folder(for: id)
         let loaded = try await Task.detached(priority: .userInitiated) { try loadFromDisk(folder: folder) }.value
-        return NotebookEditor(id: id, folder: folder, loaded: loaded)
+        return NotebookEditor(id: id, folder: folder, loaded: loaded, penSettings: penSettings)
     }
 
     init(id: UUID, folder: URL, loaded: LoadedNotebook, penSettings: PenSettingsStore = .shared) {
@@ -174,9 +174,6 @@ public final class NotebookEditor: ObservableObject {
         self.assets = AssetStore(notebookFolder: folder)
         self.ioQueue = Self.ioQueue(for: folder)
     }
-
-    private func savePenSettings() { penSettings.pen = (penColor, penWidth, penStyle) }
-    private func saveHighlighterSettings() { penSettings.highlighter = (highlighterColor, highlighterWidth) }
 
     /// Chọn một bút yêu thích: đặt màu, dày, kiểu và chuyển sang công cụ bút.
     public func applyPreset(_ p: PenPreset) {
