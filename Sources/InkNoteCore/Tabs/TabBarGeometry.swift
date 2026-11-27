@@ -89,6 +89,13 @@ public struct TabBarGeometry: Equatable, Sendable {
         cursorY < barMinY - detachDistance || cursorY > barMaxY + detachDistance
     }
 
+    /// Sideways counterpart of `isOutsideBar`: the bar spans the window's x-range `barMinX...barMaxX`. A floating tab
+    /// joins a bar only inside that range, so a tab that just joined is not detached by the next move.
+    /// Screen coordinates.
+    public static func isOutsideBarSideways(cursorX: CGFloat, barMinX: CGFloat, barMaxX: CGFloat) -> Bool {
+        cursorX < barMinX - detachDistance || cursorX > barMaxX + detachDistance
+    }
+
     /// A floating tab joins a bar as soon as its own band (the floating window's top `height`; the window top is
     /// `grabY` above the cursor) overlaps the bar, so the floating window's traffic lights never draw over the bar's
     /// tabs. Never where `isOutsideBar` holds, so a tab that just joined is not detached by the next move.

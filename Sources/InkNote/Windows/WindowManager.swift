@@ -217,26 +217,29 @@ final class WindowManager: ObservableObject {
     }
 
     /// Thanh tab mà tab đang chạy theo con trỏ (cửa sổ `excluding`, tab nằm dưới `p` — toạ độ màn hình —, đỉnh cửa
-    /// sổ cao hơn `p` một đoạn `grabY`) vào: cửa sổ InkNote trên cùng (bỏ qua cửa sổ chạy theo, cửa sổ ẩn, trong suốt,
-    /// thu nhỏ, toàn màn hình, đang có sheet) có bề ngang chứa `p` mà dải tab của tab chạy theo chồng lên thanh của nó
+    /// sổ cao hơn `p` một đoạn `grab.y`, mép trái tab lệch trái con trỏ `grab.x`) vào: cửa sổ InkNote trên cùng (bỏ
+    /// qua cửa sổ chạy theo, cửa sổ ẩn, trong suốt, thu nhỏ, toàn màn hình, đang có sheet) có bề ngang chứa `p` mà
+    /// dải tab của tab chạy theo chồng lên thanh của nó
     /// (`TabBarGeometry.floatingTabJoinsBar`: vào ngay khi hai dải chạm nhau, nên đèn giao thông của cửa sổ chạy theo
     /// không đè lên các tab). `p` nằm trên nội dung một cửa sổ ở trước → không có. Chỉ số chèn tính trên thanh có thêm
-    /// 1 chỗ.
-    func barHit(at p: CGPoint, grabY: CGFloat, excluding: InkWindowController?) -> TabDragMachine.BarHit? {
+    /// 1 chỗ, theo tâm tab.
+    func barHit(at p: CGPoint, grab: CGPoint, excluding: InkWindowController?) -> TabDragMachine.BarHit? {
         for number in NSWindow.windowNumbers(options: []) ?? [] {
             guard let w = NSApp.window(withWindowNumber: number.intValue) as? InkWindow, let c = w.controller,
                   c !== excluding, windows.contains(where: { $0 === c }),
                   w.isVisible, w.alphaValue > 0, !w.isMiniaturized, !c.isFullScreen,
                   w.attachedSheet == nil else { continue }
             let joins = (w.frame.minX...w.frame.maxX).contains(p.x)
-                && TabBarGeometry.floatingTabJoinsBar(cursorY: p.y, grabY: grabY,
+                && TabBarGeometry.floatingTabJoinsBar(cursorY: p.y, grabY: grab.y,
                                                       barMinY: w.frame.maxY - TabBarGeometry.height, barMaxY: w.frame.maxY)
             guard joins else {
                 if w.frame.contains(p) { return nil }   // trên nội dung cửa sổ này
                 continue
             }
             let g = c.tabBarGeometry(barWidth: c.tabBarWidth, slots: c.strip.count + 1)
-            let index = g.insertionIndex(centerX: p.x - w.frame.minX - g.leadingInset,
+            // Chỗ theo tâm tab (như các bước sau khi vào, `TabDragController.move`), không theo con trỏ: nắm lệch tâm
+            // thì bước kế không đổi chỗ ngay (các tab khác không trượt hai lần).
+            let index = g.insertionIndex(centerX: p.x - w.frame.minX - g.leadingInset - grab.x + g.tabWidth / 2,
                                          scrollOffset: g.clampedOffset(c.scrollOffset))
             return TabDragMachine.BarHit(window: c.id, index: index)
         }

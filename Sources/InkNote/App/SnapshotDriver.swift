@@ -767,7 +767,12 @@ enum SnapshotDriver {
         await dragPath(p, q, steps: 8)
         try? await Task.sleep(for: .milliseconds(300))
         let detachB = b.tabs[moving.id] == nil && floating()?.tabs[moving.id] != nil && floating()?.window.alphaValue == 1
-        emit("DRAG chain detachB=\(detachB) bRestoredSelection=\(b.strip.selected == selectedB)")
+        // Cửa sổ chạy theo phải nằm trên cửa sổ vừa rời (B lên trước khi tab vào), không thì tab biến mất sau B.
+        let order = (NSWindow.windowNumbers(options: []) ?? []).map(\.intValue)
+        let frontAfterDetach = floating().flatMap { f in order.firstIndex(of: f.window.windowNumber) }
+            .map { i in order.firstIndex(of: b.window.windowNumber).map { i < $0 } ?? false } ?? false
+        emit("DRAG chain detachB=\(detachB) bRestoredSelection=\(b.strip.selected == selectedB) "
+             + "frontAfterDetach=\(frontAfterDetach)")
         let a0 = tabCenter(a, 0, slots: a.strip.count + 1)
         await dragPath(q, NSPoint(x: a0.x, y: q.y), steps: 12)
         await dragPath(NSPoint(x: a0.x, y: q.y), a0, steps: 6)
@@ -797,11 +802,36 @@ enum SnapshotDriver {
         emit("DRAG chain-cancel restored=\(restored) index=\(a.strip.index(of: moving.id).map(String.init) ?? "nil") "
              + "window=\(holder === a ? "A" : holder === b ? "B" : "other")")
 
-        // Kéo vào đầu thanh B (chỗ 0) khi B ít tab, rồi khi B tràn (thêm tab ở cuối, không chọn: B vẫn hiện đầu dải).
-        await dragAttachStart(moving, from: a, into: b, dir: dir)
+        // Rời thanh B sang ngang (sang trái, ở độ cao thanh B, quá mép trái B hơn `detachDistance`) → tách; đi lên
+        // rồi sang trái vào thanh A (vào ở cuối, trượt về chỗ cũ) trong cùng một lượt kéo; thả → tab ở A.
+        p = await tearOutIntoB(original)
+        let inB = b.tabs[moving.id] != nil
+        let side = NSPoint(x: b.window.frame.minX - TabBarGeometry.detachDistance - 6, y: p.y)
+        await dragPath(p, side, steps: 12)
+        try? await Task.sleep(for: .milliseconds(300))
+        let sidewaysDetach = inB && b.tabs[moving.id] == nil && floating()?.tabs[moving.id] != nil
+        let a1 = tabCenter(a, original, slots: a.strip.count + 1)
+        await dragPath(side, NSPoint(x: side.x, y: a1.y), steps: 12)
+        await dragPath(NSPoint(x: side.x, y: a1.y), a1, steps: 16)
+        try? await Task.sleep(for: .milliseconds(300))
+        let attachA = a.tabs[moving.id] != nil && a.dragVisual?.tab == moving.id
+        post(screenMouse(.leftMouseUp, a1))
+        try? await Task.sleep(for: .milliseconds(600))
+        emit("DRAG chain sideways detachB=\(sidewaysDetach) attachA=\(attachA) "
+             + "endIndex=\(a.strip.index(of: moving.id).map(String.init) ?? "nil") windows=\(manager.windows.count)")
+        if let holder = manager.controller(containing: moving.id), holder !== a, let t = holder.takeTab(moving.id) {
+            a.insertTab(t, at: original)   // phòng khi tab kẹt ở B: các cảnh sau vẫn kéo từ A
+        }
+        a.moveTab(moving.id, to: original)
+        try? await Task.sleep(for: .milliseconds(400))
+
+        // Kéo vào đầu thanh B (chỗ 0) khi B ít tab (nắm ở 15% và ở 85% bề rộng tab), rồi khi B tràn (thêm tab ở cuối,
+        // không chọn: B vẫn hiện đầu dải).
+        await dragAttachStart(moving, from: a, into: b, grab: 0.15, dir: dir)
+        await dragAttachStart(moving, from: a, into: b, grab: 0.85, dir: dir)
         for _ in 0..<7 { b.insertTab(TabModel(), at: b.strip.count, select: false) }
         try? await Task.sleep(for: .milliseconds(500))
-        await dragAttachStart(moving, from: a, into: b, dir: dir)
+        await dragAttachStart(moving, from: a, into: b, grab: 0.15, dir: dir)
 
         b.window.performClose(nil)
         a.window.setFrame(frameA, display: true)
@@ -811,21 +841,25 @@ enum SnapshotDriver {
         try? await Task.sleep(for: .milliseconds(600))
     }
 
-    /// Kéo `tab` của A (nắm gần mép trái tab) ra, rê ngang tới dưới đầu thanh B rồi đi lên tới tab đầu của B: tab vào
-    /// B ở chỗ 0. Ghi hoạt ảnh thanh B từ lúc bắt đầu đi lên (`TabAnimRecorder`) và chụp thanh B từ lúc tab vào
-    /// (`drag-attach-start-<few|overflow>.png`). Log `DRAG chain attachStart index=… maxJump=… firstTabMinX>=…
-    /// floatingVisible=…`, kèm `lightsOverTabs` (số bước cửa sổ chạy theo còn hiện mà vùng đèn giao thông của nó đè
-    /// lên dải tab của B). Esc → tab về A.
+    /// Kéo `tab` của A (nắm ở `grab` × bề rộng tab tính từ mép trái) ra, rê ngang tới dưới đầu thanh B rồi đi lên tới
+    /// tab đầu của B: tab vào B ở chỗ 0. Con trỏ đặt sao cho tâm tab nằm ở 0,85 bề rộng tab của B (chỗ 0); nắm ở 85%
+    /// thì con trỏ đã sang chỗ 1 (chỗ tính theo con trỏ sẽ là 1, theo tâm tab là 0). Ghi hoạt ảnh thanh B từ lúc bắt
+    /// đầu đi lên (`TabAnimRecorder`) và chụp thanh B từ lúc tab vào (`drag-attach-start-<few|overflow>[-grab85].png`).
+    /// Log `DRAG chain attachStart index=… maxJump=… firstTabMinX>=… floatingVisible=…`, kèm `lightsOverTabs` (số bước
+    /// cửa sổ chạy theo còn hiện mà vùng đèn giao thông của nó đè lên dải tab của B), `reorderAfterAttach` (chỗ thả
+    /// đổi ở các bước sau khi vào, dù tâm tab không đổi x) và `ok` (chỗ 0, không đổi chỗ, maxJump<=60, không đè).
+    /// Esc → tab về A.
     private static func dragAttachStart(_ tab: TabModel, from a: InkWindowController, into b: InkWindowController,
-                                        dir: URL) async {
+                                        grab: CGFloat, dir: URL) async {
         guard let index = a.strip.index(of: tab.id) else { emit("DRAG chain attachStart no tab"); return }
-        let label = b.tabBarGeometry.overflows ? "overflow" : "few"
+        let label = (b.tabBarGeometry.overflows ? "overflow" : "few") + (grab > 0.5 ? "-grab85" : "")
         let ga = a.tabBarGeometry
         let center = tabCenter(a, index)
-        let start = NSPoint(x: center.x - ga.tabWidth / 2 + 12, y: center.y)
+        let start = NSPoint(x: center.x - ga.tabWidth / 2 + grab * ga.tabWidth, y: center.y)
         let out = NSPoint(x: start.x, y: start.y - 120)
         let gb = b.tabBarGeometry(barWidth: b.tabBarWidth, slots: b.strip.count + 1)
-        let bar = NSPoint(x: b.window.frame.minX + gb.leadingInset + 30, y: tabCenter(b, 0).y)
+        let bar = NSPoint(x: b.window.frame.minX + gb.leadingInset + grab * ga.tabWidth + 0.35 * gb.tabWidth,
+                          y: tabCenter(b, 0).y)
         let below = NSPoint(x: bar.x, y: bar.y - 120)
         press(a, start)
         await pause()
@@ -835,6 +869,7 @@ enum SnapshotDriver {
         var capture: Task<[CGImage], Never>?
         var lightsOverTabs = 0
         var floatingVisible = true
+        var attachedAt: Int?
         let stripRect = NSRect(x: b.window.frame.minX + gb.leadingInset, y: b.window.frame.maxY - TabBarGeometry.height,
                                width: gb.viewportWidth, height: TabBarGeometry.height)
         for i in 1...12 {
@@ -852,17 +887,23 @@ enum SnapshotDriver {
             }
             if capture == nil, b.tabs[tab.id] != nil {
                 floatingVisible = visible
+                attachedAt = b.dragVisual?.targetIndex
                 capture = barFrames(of: b.window)
             }
         }
+        post(screenMouse(.leftMouseDragged, bar))   // thêm một bước tại chỗ: vẫn không được đổi chỗ
         try? await Task.sleep(for: .milliseconds(500))
         let s = TabAnimRecorder.summary(window: b.id)
-        let attachedAt = b.strip.index(of: tab.id)
+        let finalIndex = b.dragVisual?.targetIndex
+        let reorder = attachedAt != finalIndex
         let firstTabMinX = gb.leadingInset + (s.minX ?? 0)
         let inset = Int(gb.leadingInset)
+        let ok = attachedAt == 0 && !reorder && s.maxJump <= 60 && firstTabMinX >= gb.leadingInset - 0.5
+            && capture != nil && !floatingVisible && lightsOverTabs == 0
         emit("DRAG chain attachStart index=\(attachedAt.map(String.init) ?? "nil") maxJump=\(String(format: "%.1f", s.maxJump)) "
              + (firstTabMinX >= gb.leadingInset - 0.5 ? "firstTabMinX>=\(inset)" : "firstTabMinX<\(inset)(\(Int(firstTabMinX)))")
-             + " floatingVisible=\(capture == nil ? "nil" : "\(floatingVisible)") lightsOverTabs=\(lightsOverTabs) bar=\(label)")
+             + " floatingVisible=\(capture == nil ? "nil" : "\(floatingVisible)") lightsOverTabs=\(lightsOverTabs) "
+             + "reorderAfterAttach=\(reorder)(\(finalIndex.map(String.init) ?? "nil")) bar=\(label) ok=\(ok)")
         if let frames = await capture?.value { saveStacked(frames, name: "drag-attach-start-\(label).png", dir: dir) }
         post(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0,

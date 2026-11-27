@@ -115,7 +115,7 @@ final class TabDragController {
     private func move(to p: CGPoint, tab: UUID, source: InkWindowController) {
         if case .floating = machine?.phase {
             guard let floating else { return }
-            let hit = source.manager.barHit(at: p, grabY: grab.y, excluding: floating)
+            let hit = source.manager.barHit(at: p, grab: grab, excluding: floating)
             apply(machine?.move(to: p, barIndex: 0, outsideBar: true, hit: hit) ?? [], cursor: p)
             if case .floating = machine?.phase { placeFloating(at: p) }
             return
@@ -127,8 +127,10 @@ final class TabDragController {
         let left = p.x - frame.minX - g.leadingInset - grab.x
         let offset = g.clampedOffset(bar.scrollOffset)
         let index = g.insertionIndex(centerX: left + g.tabWidth / 2, scrollOffset: offset)
+        // Rời thanh theo chiều dọc hoặc sang ngang (quá mép cửa sổ): tách, rồi có thể vào thanh khác cùng lượt kéo.
         let outside = TabBarGeometry.isOutsideBar(cursorY: p.y, barMinY: frame.maxY - TabBarGeometry.height,
                                                   barMaxY: frame.maxY)
+            || TabBarGeometry.isOutsideBarSideways(cursorX: p.x, barMinX: frame.minX, barMaxX: frame.maxX)
         apply(machine?.move(to: p, barIndex: index, outsideBar: outside, hit: nil) ?? [], cursor: p)
         if case .floating = machine?.phase {   // vừa tách
             placeFloating(at: p)
@@ -245,6 +247,8 @@ final class TabDragController {
             floating.insertTab(moved, at: 0)
             floating.window.alphaValue = 1
             placeFloating(at: cursor)
+            // `attach` đưa `w` lên trước: đưa cửa sổ chạy theo lên lại, không thì tab nằm sau `w` khi con trỏ còn trên `w`.
+            floating.window.orderFront(nil)
         } else {
             // Cửa sổ chạy theo đã đóng giữa chừng: mở cửa sổ mới như khi tách.
             let size = w.window.frame.size

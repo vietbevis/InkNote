@@ -162,4 +162,13 @@ final class TabBarGeometryTests: XCTestCase {
         XCTAssertFalse(TabBarGeometry.floatingTabJoinsBar(cursorY: 935, grabY: 32, barMinY: 964, barMaxY: 1000))
         XCTAssertTrue(TabBarGeometry.floatingTabJoinsBar(cursorY: 941, grabY: 32, barMinY: 964, barMaxY: 1000))
     }
+
+    func testTabLeavesBarSidewaysPastDetachDistance() {
+        // Bar spans x 500...1500 (the window frame); the tab detaches only more than `detachDistance` past either side.
+        XCTAssertFalse(TabBarGeometry.isOutsideBarSideways(cursorX: 1000, barMinX: 500, barMaxX: 1500))
+        XCTAssertFalse(TabBarGeometry.isOutsideBarSideways(cursorX: 480, barMinX: 500, barMaxX: 1500))
+        XCTAssertFalse(TabBarGeometry.isOutsideBarSideways(cursorX: 1520, barMinX: 500, barMaxX: 1500))
+        XCTAssertTrue(TabBarGeometry.isOutsideBarSideways(cursorX: 475, barMinX: 500, barMaxX: 1500))
+        XCTAssertTrue(TabBarGeometry.isOutsideBarSideways(cursorX: 1525, barMinX: 500, barMaxX: 1500))
+    }
 }
