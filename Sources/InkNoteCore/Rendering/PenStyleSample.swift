@@ -1,0 +1,43 @@
+import Foundation
+import CoreGraphics
+
+/// Nét minh hoạ cho từng kiểu bút (menu "Kiểu nét"): một đường cong S nhỏ, vẽ bằng chính `PageRenderer`
+/// nên giống hệt nét thật của kiểu đó. Đen đặc trên nền trong suốt (ảnh template, hệ thống tự nhuộm màu).
+public enum PenStyleSample {
+    /// Kích thước ảnh theo point.
+    public static let size = CGSize(width: 76, height: 20)
+    /// Độ dày đại diện: đủ lớn để thấy gạch (3w nét, 2w trống) và hạt bút chì.
+    public static let width: CGFloat = 2.8
+
+    /// Id cố định riêng từng kiểu (bộ nhớ đệm hình học của renderer khoá theo id nét).
+    private static func id(for style: PenStyle) -> UUID {
+        let i = PenStyle.allCases.firstIndex(of: style) ?? 0
+        return UUID(uuidString: "5A3F1E00-0000-4000-8000-00000000000\(i)")!
+    }
+
+    public static func stroke(for style: PenStyle) -> Stroke {
+        let n = 96
+        let x0: CGFloat = 4, span = size.width - 8, mid = size.height / 2, amp: CGFloat = 5.5
+        let pts = (0...n).map { i -> InkPoint in
+            let t = CGFloat(i) / CGFloat(n)
+            return InkPoint(x: x0 + span * t, y: mid - amp * sin(2 * .pi * t), pressure: 1)
+        }
+        return Stroke(id: id(for: style), kind: .pen,
+                      color: RGBA(0, 0, 0, 1), width: width, points: pts, style: style)
+    }
+
+    /// Ảnh RGBA (premultiplied) trong suốt, `scale` pixel trên point; nil nếu không tạo được bitmap.
+    public static func image(for style: PenStyle, scale: CGFloat) -> CGImage? {
+        let w = Int((size.width * scale).rounded()), h = Int((size.height * scale).rounded())
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.translateBy(x: 0, y: CGFloat(h))
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.scaleBy(x: scale, y: scale)
+        var o = RenderOptions()
+        o.scale = scale
+        PageRenderer.drawStrokes([stroke(for: style)], kind: .pen, in: ctx, options: o)
+        return ctx.makeImage()
+    }
+}

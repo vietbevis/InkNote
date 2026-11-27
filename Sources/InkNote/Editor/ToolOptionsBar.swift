@@ -35,9 +35,11 @@ struct ToolOptionsBar: View {
         case .penStyle:
             IconMenu(symbol: editor.penStyle.symbol, help: "Kiểu nét") {
                 ForEach(PenStyle.allCases, id: \.self) { s in
-                    Button { editor.penStyle = s } label: {
-                        Label(s.title, systemImage: s == editor.penStyle ? "checkmark" : s.symbol)
+                    Toggle(isOn: Binding(get: { editor.penStyle == s }, set: { _ in editor.penStyle = s })) {
+                        Image(nsImage: PenStyleSampleImages.image(for: s))
                     }
+                    .accessibilityLabel(s.title)
+                    .help(s.title)
                 }
             }
         case .favorites:

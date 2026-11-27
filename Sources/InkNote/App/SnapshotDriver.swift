@@ -2440,6 +2440,40 @@ enum SnapshotDriver {
         emit("SNAP shapes board strokes=\(eb.page(bp)?.strokes.count ?? 0)")
     }
 
+    /// `pens-style-samples.png`: bốn ảnh minh hoạ kiểu nét xếp dọc trên nền sáng (trái) và tối (phải), nhuộm bằng
+    /// màu chữ như menu làm với ảnh template.
+    private static func writeStyleSamples(dir: URL) {
+        let styles = PenStyle.allCases
+        let sz = PenStyleSample.size, pad: CGFloat = 12, gap: CGFloat = 10, scale: CGFloat = 3
+        let panelW = sz.width + pad * 2, panelH = (sz.height + gap) * CGFloat(styles.count) - gap + pad * 2
+        let w = Int(panelW * 2 * scale), h = Int(panelH * scale)
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        ctx.scaleBy(x: scale, y: scale)
+        let panels: [(NSColor, NSColor)] = [(NSColor(white: 0.97, alpha: 1), NSColor(white: 0.1, alpha: 1)),
+                                            (NSColor(white: 0.16, alpha: 1), NSColor(white: 0.95, alpha: 1))]
+        for (k, (bg, fg)) in panels.enumerated() {
+            let x0 = CGFloat(k) * panelW
+            ctx.setFillColor(bg.cgColor)
+            ctx.fill(CGRect(x: x0, y: 0, width: panelW, height: panelH))
+            for (i, st) in styles.enumerated() {
+                guard let cg = PenStyleSampleImages.image(for: st).cgImage(forProposedRect: nil, context: nil, hints: nil)
+                else { continue }
+                let r = CGRect(x: x0 + pad, y: panelH - pad - sz.height - CGFloat(i) * (sz.height + gap), width: sz.width, height: sz.height)
+                ctx.saveGState()
+                ctx.clip(to: r, mask: cg)
+                ctx.setFillColor(fg.cgColor)
+                ctx.fill(r)
+                ctx.restoreGState()
+            }
+        }
+        guard let out = ctx.makeImage(),
+              let png = NSBitmapImageRep(cgImage: out).representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: dir.appendingPathComponent("pens-style-samples.png"))
+        emit("SNAP pens style-samples ok=\(styles.count)")
+    }
+
     /// Cảnh `pens`: 4 kiểu nét (đường cong S + đường thẳng), nét đứt chậm bị tẩy một phần, bút yêu thích, bảng trắng ở
     /// độ phóng 0.5 và 2 (hạt bút chì không đứt ở ranh giới tile), thanh tuỳ chọn và popover chọn màu.
     /// Cài đặt bút dùng suite riêng của SNAP (`PenSettingsStore.shared` tự cô lập khi có `INKNOTE_SNAPSHOT_DIR`).
@@ -2578,6 +2612,10 @@ enum SnapshotDriver {
             for w in NSApp.windows where w !== window && String(describing: type(of: w)).contains("Popover") { w.close() }
         }
         emit("SNAP pens styles=\(PenStyle.allCases.count) presets=\(presets) dashed-pieces=\(dashedPieces) saved=\(s1),\(s2),dup=\(again) popover=\(popover)")
+
+        // Ảnh minh hoạ của menu "Kiểu nét" (NSMenu đang mở không chụp được): 4 ảnh template xếp dọc như trong menu,
+        // nhuộm theo nền sáng / tối.
+        writeStyleSamples(dir: dir)
 
         // Bảng trắng: cùng nét ở độ phóng 0.5 và 2.
         c.select(tabB.id)
