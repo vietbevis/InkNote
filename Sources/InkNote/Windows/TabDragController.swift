@@ -11,9 +11,12 @@ struct TabDragVisual: Equatable {
 }
 
 /// Theo dõi chuột khi kéo một tab: bấm vào tab → `begin` ghi điểm nắm trong tab và gắn monitor sự kiện cục bộ; mỗi
-/// sự kiện đưa qua `TabDragMachine` rồi thực hiện các hiệu ứng nó trả: đổi thứ tự trong thanh của cửa sổ nguồn, tách
-/// tab ra một cửa sổ chạy theo con trỏ (cửa sổ 1 tab: chính cửa sổ đó chạy theo), gộp vào thanh tab của cửa sổ khác,
-/// Esc huỷ. Tab chuyển cửa sổ bằng `takeTab`/`insertTab`: editor và bảng sổ đang mở không bị đụng tới.
+/// sự kiện đưa qua `TabDragMachine` rồi thực hiện các hiệu ứng nó trả, liền một lượt bấm như Chrome: đổi thứ tự trong
+/// thanh của cửa sổ nguồn, tách tab ra một cửa sổ chạy theo con trỏ (cửa sổ 1 tab: chính cửa sổ đó chạy theo), rê vào
+/// thanh tab của cửa sổ nào (kể cả cửa sổ nguồn) thì tab vào hẳn cửa sổ đó (được chọn, cửa sổ chạy theo ẩn) và đổi
+/// thứ tự tiếp ở đó, rê ra thì tab về cửa sổ chạy theo (cửa sổ vừa rời chọn lại tab cũ); thả → tab ở yên chỗ đang
+/// nằm, Esc → tab về chỗ cũ trong cửa sổ nguồn. Tab chuyển cửa sổ bằng `takeTab`/`insertTab`: view của tab (cả
+/// editor và bảng sổ đang mở) đi theo, không dựng lại.
 @MainActor
 final class TabDragController {
     private var machine: TabDragMachine?
@@ -26,12 +29,14 @@ final class TabDragController {
     private var startIndex = 0
     private var startCount = 0
     private var startSelected: UUID?
-    /// Cửa sổ chạy theo con trỏ sau khi tách (cửa sổ mới, hoặc chính `source` khi nó chỉ có 1 tab).
+    /// Cửa sổ chạy theo con trỏ sau khi tách (cửa sổ mới, hoặc chính `source` khi nó chỉ có 1 tab). Lúc tab nằm trong
+    /// thanh của cửa sổ khác (`attached`), nó ẩn (trong suốt) và không có tab.
     private var floating: InkWindowController?
     /// Khung ban đầu của cửa sổ 1 tab đang chạy theo (Esc → về đây).
     private var originalFrame: NSRect = .zero
-    /// Cửa sổ đang mở khoảng trống chờ tab thả vào.
-    private weak var target: InkWindowController?
+    /// Cửa sổ đang giữ tab sau khi tab rê vào thanh của nó, và tab nó chọn trước đó (rê ra → chọn lại).
+    private var attached: InkWindowController?
+    private var attachedPreviousSelection: UUID?
     private var monitor: Any?
     /// App mất active giữa lúc kéo (chuyển app, ⌘Tab…) → huỷ như Esc.
     private var resignObserver: NSObjectProtocol?
@@ -39,6 +44,8 @@ final class TabDragController {
     var isActive: Bool { machine != nil }
     /// Monitor sự kiện còn gắn (chỉ khi đang kéo).
     var isMonitoring: Bool { monitor != nil }
+
+    private var animation: Animation? { Theme.animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) }
 
     func begin(tab: TabModel, in source: InkWindowController, event: NSEvent) {
         if isActive { cancel() }
@@ -53,7 +60,7 @@ final class TabDragController {
         startSelected = source.strip.selected
         self.source = source
         let singleTab = source.strip.count == 1
-        machine = TabDragMachine(tab: tab.id, sourceWindow: source.id, singleTab: singleTab,
+        machine = TabDragMachine(tab: tab.id, sourceWindow: source.id, originIndex: index, singleTab: singleTab,
                                  canLeaveWindow: !tab.isBusy && !(singleTab && source.isFullScreen), start: p)
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown]) { [weak self] event in
             let swallow = MainActor.assumeIsolated { self?.handle(event) ?? false }
@@ -93,54 +100,61 @@ final class TabDragController {
         }
     }
 
-    /// Trước khi tách: dải tab nguồn còn như lúc bấm. Sau khi tách: cửa sổ chạy theo còn mở và còn giữ tab.
+    /// Trước khi tách: dải tab nguồn còn như lúc bấm. Tab đang nằm trong thanh cửa sổ khác: cửa sổ đó còn mở và còn
+    /// giữ tab. Đang chạy theo: cửa sổ chạy theo còn mở và còn giữ tab.
     private func isIntact(tab: UUID, source: InkWindowController) -> Bool {
+        if case .attached = machine?.phase {
+            guard let attached else { return false }
+            return isOpen(attached) && attached.tabs[tab] != nil
+        }
         if let floating { return isOpen(floating) && floating.tabs[tab] != nil }
         return source.strip.index(of: tab) == startIndex && source.strip.count == startCount
             && source.strip.selected == startSelected
     }
 
     private func move(to p: CGPoint, tab: UUID, source: InkWindowController) {
-        switch machine?.phase {
-        case .floating, .overBar:
+        if case .floating = machine?.phase {
             guard let floating else { return }
-            var current: UUID?
-            if case .overBar(let window, _) = machine?.phase { current = window }
-            let hit = source.manager.barHit(at: p, excluding: floating, current: current)
-            apply(machine?.move(to: p, sourceIndex: 0, outsideSourceBar: true, hit: hit) ?? [], cursor: p)
+            let hit = source.manager.barHit(at: p, grabY: grab.y, excluding: floating)
+            apply(machine?.move(to: p, barIndex: 0, outsideBar: true, hit: hit) ?? [], cursor: p)
+            if case .floating = machine?.phase { placeFloating(at: p) }
+            return
+        }
+        // Tab nằm trong một thanh: thanh nguồn (chưa tách) hoặc thanh nó vừa vào.
+        let bar = attached ?? source
+        let g = bar.tabBarGeometry
+        let frame = bar.window.frame
+        let left = p.x - frame.minX - g.leadingInset - grab.x
+        let offset = g.clampedOffset(bar.scrollOffset)
+        let index = g.insertionIndex(centerX: left + g.tabWidth / 2, scrollOffset: offset)
+        let outside = TabBarGeometry.isOutsideBar(cursorY: p.y, barMinY: frame.maxY - TabBarGeometry.height,
+                                                  barMaxY: frame.maxY)
+        apply(machine?.move(to: p, barIndex: index, outsideBar: outside, hit: nil) ?? [], cursor: p)
+        if case .floating = machine?.phase {   // vừa tách
             placeFloating(at: p)
-        default:
-            let g = source.tabBarGeometry
-            let frame = source.window.frame
-            let left = p.x - frame.minX - g.leadingInset - grab.x
-            let offset = g.clampedOffset(source.scrollOffset)
-            let index = g.insertionIndex(centerX: left + g.tabWidth / 2, scrollOffset: offset)
-            let outside = TabBarGeometry.isOutsideBar(cursorY: p.y, barMinY: frame.maxY - TabBarGeometry.height,
-                                                      barMaxY: frame.maxY)
-            apply(machine?.move(to: p, sourceIndex: index, outsideSourceBar: outside, hit: nil) ?? [], cursor: p)
-            if floating != nil { placeFloating(at: p) }   // vừa tách
-            // Tab bám theo con trỏ (không hoạt ảnh), giữ trong khung nhìn, không che ＋ (tối đa chỗ của tab cuối).
-            if case .reordering = machine?.phase, var visual = source.dragVisual {
-                let maxLeft = max(0, min(g.viewportWidth - g.tabWidth, g.slotX(source.strip.count - 1) - offset))
-                visual.leftX = min(max(left, 0), maxLeft)
-                if source.dragVisual != visual { source.dragVisual = visual }
-            }
+            return
+        }
+        // Tab bám theo con trỏ (không hoạt ảnh), giữ trong khung nhìn, không che ＋ (tối đa chỗ của tab cuối).
+        if var visual = bar.dragVisual {
+            let maxLeft = max(0, min(g.viewportWidth - g.tabWidth, g.slotX(bar.strip.count - 1) - offset))
+            visual.leftX = min(max(left, 0), maxLeft)
+            if bar.dragVisual != visual { bar.dragVisual = visual }
         }
     }
 
     private func apply(_ effects: [TabDragMachine.Effect], cursor: CGPoint? = nil) {
         guard let tab = machine?.tab, let source else { return }
-        let animation = Theme.animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         for effect in effects {
             switch effect {
             case .reorder(let index):
+                let bar = attached ?? source
                 // Lần đầu (bắt đầu kéo): bỏ giữ bề rộng tab; tab đang ở đúng chỗ của nó, `move` đặt `leftX` theo con
                 // trỏ ngay sau đó.
-                if source.dragVisual == nil { source.unfreezeTabWidth() }
-                var visual = source.dragVisual ?? TabDragVisual(tab: tab, leftX: Self.viewportX(of: tab, in: source),
-                                                                targetIndex: index)
+                if bar.dragVisual == nil { bar.unfreezeTabWidth() }
+                var visual = bar.dragVisual ?? TabDragVisual(tab: tab, leftX: Self.viewportX(of: tab, in: bar),
+                                                             targetIndex: index)
                 visual.targetIndex = index
-                source.dragVisual = visual
+                bar.dragVisual = visual
             case .commitReorder(let index):
                 withAnimation(animation) {
                     source.moveTab(tab, to: index)
@@ -148,57 +162,101 @@ final class TabDragController {
                 }
             case .detach:
                 if let cursor { detach(tab, from: source, cursor: cursor) }
-            case .enterBar(let window, let index):
-                guard let w = source.manager.windows.first(where: { $0.id == window }) else { continue }
-                floating?.window.alphaValue = 0
-                target = w
-                withAnimation(animation) { w.gapIndex = index }
-            case .moveGap(let index):
-                withAnimation(animation) { target?.gapIndex = index }
-            case .leaveBar(let window):
-                if let w = source.manager.windows.first(where: { $0.id == window }) {
-                    withAnimation(animation) { w.gapIndex = nil }
-                }
-                target = nil
-                floating?.window.alphaValue = 1
+            case .attach(let window, let index):
+                if let cursor { attach(tab, to: window, at: index, cursor: cursor) }
+            case .detachFrom:
+                if let cursor { detachFromAttached(tab, cursor: cursor) }
             case .commitFloating:
                 if let floating { land(floating) }
-            case .commitMerge(let window, let index):
-                merge(tab, into: window, at: index)
-            case .cancel:
-                if floating == nil {
-                    withAnimation(animation) { source.dragVisual = nil }
-                } else {
-                    restore(tab, to: source)
-                }
+            case .commitAttached(_, let index):
+                commitAttached(tab, at: index)
+            case .restore(_, let originIndex):
+                restore(tab, at: originIndex)
             }
         }
     }
 
-    /// Tách: cửa sổ ≥ 2 tab → chụp nội dung, gỡ tab (cửa sổ nguồn chọn tab bên cạnh), mở cửa sổ mới cùng kích thước
-    /// (nguồn toàn màn hình → cửa sổ thường cỡ chuẩn, kẹp trong màn hình) hiện ảnh chụp, đặt tab dưới con trỏ đúng độ
-    /// lệch lúc bấm, không thành cửa sổ chính (menu vẫn nhắm cửa sổ nguồn tới khi thả). Cửa sổ 1 tab → chính nó chạy
-    /// theo.
+    /// Tách khỏi thanh nguồn: cửa sổ ≥ 2 tab → chụp nội dung, gỡ tab (cửa sổ nguồn chọn tab bên cạnh, các tab khác
+    /// khép chỗ trống), mở cửa sổ mới cùng kích thước (nguồn toàn màn hình → cửa sổ thường cỡ chuẩn, kẹp trong màn
+    /// hình) hiện ảnh chụp, đặt tab dưới con trỏ đúng độ lệch lúc bấm, không thành cửa sổ chính (menu vẫn nhắm cửa sổ
+    /// nguồn tới khi thả). Cửa sổ 1 tab → chính nó chạy theo.
     private func detach(_ tab: UUID, from source: InkWindowController, cursor: CGPoint) {
-        source.dragVisual = nil
         source.unfreezeTabWidth()
         let snapshot = source.contentSnapshot()
         if source.strip.count == 1 {
+            source.dragVisual = nil
             originalFrame = source.window.frame
             source.floatingSnapshot = snapshot
             floating = source
             return
         }
-        guard let moved = source.takeTab(tab) else { return }
+        guard let moved = takeDragged(tab, from: source) else { return }
         let visible = (source.window.screen ?? NSScreen.main)?.visibleFrame.size ?? source.window.frame.size
         let size = TabBarGeometry.floatingWindowSize(source: source.window.frame.size,
                                                      sourceIsFullScreen: source.isFullScreen,
                                                      standard: WindowManager.standardWindowSize, visible: visible)
+        floating = source.manager.newWindow(tabs: [moved], frame: NSRect(origin: floatingOrigin(cursor, size: size), size: size),
+                                            activate: false, floatingSnapshot: snapshot)
+    }
+
+    /// Gỡ tab đang kéo khỏi thanh `bar`: trước tiên đặt nó vào chỗ thả trên dải (chỗ trống nó để lại nằm đúng chỗ tab
+    /// đang hiện), gỡ khi `dragVisual` còn đó (`TabBarMotion` ẩn bóng của nó ngay: tab đã nằm dưới con trỏ, chỉ chỗ
+    /// trống khép lại), rồi bỏ `dragVisual`.
+    private func takeDragged(_ tab: UUID, from bar: InkWindowController) -> TabModel? {
+        if let target = bar.dragVisual?.targetIndex { bar.moveTab(tab, to: target) }
+        let moved = bar.takeTab(tab)
+        bar.dragVisual = nil
+        return moved
+    }
+
+    /// Rê vào thanh của cửa sổ `window`: tab rời cửa sổ chạy theo (ẩn đi) vào hẳn cửa sổ đó ở chỗ `index`, được chọn
+    /// (hiện nội dung của nó, view chuyển sang, không dựng lại), bám theo con trỏ; các tab khác trượt nhường chỗ.
+    private func attach(_ tab: UUID, to window: UUID, at index: Int, cursor: CGPoint) {
+        guard let floating, let w = floating.manager.windows.first(where: { $0.id == window }), w !== floating,
+              let moved = floating.takeTab(tab) else { return }
+        attached = w
+        attachedPreviousSelection = w.strip.selected
+        w.unfreezeTabWidth()
+        let g = w.tabBarGeometry(barWidth: w.tabBarWidth, slots: w.strip.count + 1)
+        let left = cursor.x - w.window.frame.minX - g.leadingInset - grab.x
+        let maxLeft = max(0, min(g.viewportWidth - g.tabWidth, g.slotX(w.strip.count) - g.clampedOffset(w.scrollOffset)))
+        withAnimation(animation) {
+            // `dragVisual` trước `insertTab`: `TabBarMotion` thấy tab vào là tab đang kéo, hiện đủ rộng ngay.
+            w.dragVisual = TabDragVisual(tab: tab, leftX: min(max(left, 0), maxLeft), targetIndex: index)
+            w.insertTab(moved, at: index, select: false)
+        }
+        // Chọn ngoài hoạt ảnh: đổi tab chọn luôn tức thì (tab vừa bỏ chọn không trượt nút ✕ qua tên).
+        w.select(tab)
+        floating.window.alphaValue = 0
+        w.window.orderFront(nil)
+    }
+
+    /// Rê ra khỏi thanh của cửa sổ đang giữ tab: tab về cửa sổ chạy theo (hiện lại dưới con trỏ, ảnh chụp nội dung
+    /// của tab), cửa sổ vừa rời chọn lại tab nó chọn trước khi tab vào, các tab khác khép chỗ trống.
+    private func detachFromAttached(_ tab: UUID, cursor: CGPoint) {
+        guard let w = attached else { return }
+        let snapshot = w.contentSnapshot()
+        if let previous = attachedPreviousSelection, w.tabs[previous] != nil { w.select(previous) }
+        attached = nil
+        attachedPreviousSelection = nil
+        guard let moved = takeDragged(tab, from: w) else { return }
+        if let floating, isOpen(floating) {
+            floating.floatingSnapshot = snapshot
+            floating.insertTab(moved, at: 0)
+            floating.window.alphaValue = 1
+            placeFloating(at: cursor)
+        } else {
+            // Cửa sổ chạy theo đã đóng giữa chừng: mở cửa sổ mới như khi tách.
+            let size = w.window.frame.size
+            floating = w.manager.newWindow(tabs: [moved], frame: NSRect(origin: floatingOrigin(cursor, size: size), size: size),
+                                           activate: false, floatingSnapshot: snapshot)
+        }
+    }
+
+    /// Gốc khung cửa sổ chạy theo cỡ `size` để tab của nó (chỗ 0) nằm dưới con trỏ đúng độ lệch lúc bấm.
+    private func floatingOrigin(_ cursor: CGPoint, size: CGSize) -> CGPoint {
         let inset = TabBarGeometry.leadingInset(isFullScreen: false, trafficLightInset: Theme.Chrome.trafficLightInset)
-        let origin = TabBarGeometry.floatingWindowOrigin(cursor: cursor, grabInTab: grab, tabMinXInWindow: inset,
-                                                         windowSize: size)
-        floating = source.manager.newWindow(tabs: [moved], frame: NSRect(origin: origin, size: size), activate: false,
-                                            floatingSnapshot: snapshot)
+        return TabBarGeometry.floatingWindowOrigin(cursor: cursor, grabInTab: grab, tabMinXInWindow: inset, windowSize: size)
     }
 
     /// Cửa sổ chạy theo: tab của nó (chỗ 0) nằm dưới con trỏ đúng độ lệch lúc bấm.
@@ -219,36 +277,64 @@ final class TabDragController {
         floating.window.makeKeyAndOrderFront(nil)
     }
 
-    /// Thả trên thanh tab đích: tab chèn vào khoảng trống (được chọn), cửa sổ đích lên trước, cửa sổ chạy theo (đã hết
-    /// tab) đóng lặng lẽ.
-    private func merge(_ tab: UUID, into window: UUID, at index: Int) {
-        guard let floating, let source else { return }
-        guard let w = source.manager.windows.first(where: { $0.id == window }), w !== floating,
-              let moved = floating.takeTab(tab) else {
-            land(floating)
-            return
+    /// Thả khi tab đang nằm trong thanh một cửa sổ: tab trượt vào chỗ thả, cửa sổ đó lên trước, cửa sổ chạy theo (đã
+    /// hết tab) đóng lặng lẽ.
+    private func commitAttached(_ tab: UUID, at index: Int) {
+        guard let w = attached else { return }
+        withAnimation(animation) {
+            w.moveTab(tab, to: index)
+            w.dragVisual = nil
         }
-        w.insertTab(moved, at: index)
-        w.gapIndex = nil
         w.window.makeKeyAndOrderFront(nil)
-        // ⌘T trong lúc kéo cửa sổ 1 tab có thể đã thêm tab vào cửa sổ chạy theo: còn tab thì hiện lại như khi thả.
+        closeFloating()
+    }
+
+    /// Cửa sổ chạy theo không còn giữ tab kéo: hết tab → đóng lặng lẽ; còn tab (⌘T trong lúc kéo cửa sổ 1 tab) → hiện
+    /// lại như khi thả.
+    private func closeFloating() {
+        guard let floating, isOpen(floating) else { return }
         if floating.strip.count > 0 { land(floating) } else { floating.closeWithoutSaving() }
     }
 
-    /// Esc sau khi tách: cửa sổ 1 tab về khung cũ; còn lại tab về chỗ cũ trong cửa sổ nguồn, cửa sổ chạy theo đóng
-    /// lặng lẽ (cửa sổ nguồn đã đóng giữa chừng → cửa sổ chạy theo ở lại như khi thả).
-    private func restore(_ tab: UUID, to source: InkWindowController) {
-        guard let floating else { return }
-        if floating === source {
-            guard isOpen(floating) else { return }
-            floating.window.setFrame(originalFrame, display: true)
-            floating.window.alphaValue = 1
-            floating.floatingSnapshot = nil
-        } else if isOpen(source), let moved = floating.takeTab(tab) {
-            source.insertTab(moved, at: startIndex)
-            floating.closeWithoutSaving()
+    /// Esc: tab về chỗ `index` trong cửa sổ nguồn và cửa sổ nguồn chọn lại tab nó chọn lúc bấm. Chưa tách → tab trượt
+    /// về chỗ cũ. Cửa sổ 1 tab → về khung cũ. Tab đang nằm trong thanh cửa sổ khác → cửa sổ đó chọn lại tab cũ. Cửa sổ
+    /// chạy theo đóng lặng lẽ. Cửa sổ nguồn đã đóng giữa chừng → tab ở yên chỗ đang nằm (cửa sổ chạy theo ở lại như khi
+    /// thả).
+    private func restore(_ tab: UUID, at index: Int) {
+        guard let source else { return }
+        guard let floating else {
+            withAnimation(animation) { source.dragVisual = nil }
+            return
+        }
+        guard isOpen(source) else {
+            if attached != nil { commitAttached(tab, at: attached?.dragVisual?.targetIndex ?? 0) } else { land(floating) }
+            return
+        }
+        if let w = attached, w === source {
+            withAnimation(animation) {
+                source.moveTab(tab, to: index)
+                source.dragVisual = nil
+            }
+            if let startSelected { source.select(startSelected) }
+            closeFloating()
+            return
+        }
+        let moved: TabModel?
+        if let w = attached {
+            if let previous = attachedPreviousSelection, w.tabs[previous] != nil { w.select(previous) }
+            moved = takeDragged(tab, from: w)
         } else {
-            land(floating)
+            moved = floating === source ? nil : floating.takeTab(tab)
+        }
+        if floating === source {
+            if let moved { source.insertTab(moved, at: 0) }
+            source.window.setFrame(originalFrame, display: true)
+            source.window.alphaValue = 1
+            source.floatingSnapshot = nil
+        } else {
+            if let moved { source.insertTab(moved, at: index) }
+            if let startSelected { source.select(startSelected) }
+            closeFloating()
         }
     }
 
@@ -263,12 +349,12 @@ final class TabDragController {
         monitor = nil
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         resignObserver = nil
-        if let source, source.dragVisual != nil { source.dragVisual = nil }
-        if let target, target.gapIndex != nil { target.gapIndex = nil }
+        for bar in [source, attached] { if let bar, bar.dragVisual != nil { bar.dragVisual = nil } }
         machine = nil
         source = nil
         floating = nil
-        target = nil
+        attached = nil
+        attachedPreviousSelection = nil
     }
 
     private func isOpen(_ c: InkWindowController) -> Bool {

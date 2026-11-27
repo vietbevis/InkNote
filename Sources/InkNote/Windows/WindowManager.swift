@@ -216,20 +216,25 @@ final class WindowManager: ObservableObject {
         newWindow(tabs: [moved], cascadeFrom: source)
     }
 
-    /// Thanh tab dưới điểm `p` (toạ độ màn hình) khi kéo tab: cửa sổ InkNote trên cùng có khung chứa `p` (bỏ qua
-    /// `excluding` — cửa sổ chạy theo —, cửa sổ ẩn, trong suốt, thu nhỏ, toàn màn hình, đang có sheet) và `p` nằm trong dải 36 pt trên
-    /// cùng của nó; cửa sổ đang mở chỗ trống (`current`) có dải nới thêm `detachDistance` mỗi chiều dọc (trễ, để không
-    /// chập chờn ở mép). Chỉ số chèn tính trên thanh có thêm 1 chỗ.
-    func barHit(at p: CGPoint, excluding: InkWindowController?, current: UUID?) -> TabDragMachine.BarHit? {
+    /// Thanh tab mà tab đang chạy theo con trỏ (cửa sổ `excluding`, tab nằm dưới `p` — toạ độ màn hình —, đỉnh cửa
+    /// sổ cao hơn `p` một đoạn `grabY`) vào: cửa sổ InkNote trên cùng (bỏ qua cửa sổ chạy theo, cửa sổ ẩn, trong suốt,
+    /// thu nhỏ, toàn màn hình, đang có sheet) có bề ngang chứa `p` mà dải tab của tab chạy theo chồng lên thanh của nó
+    /// (`TabBarGeometry.floatingTabJoinsBar`: vào ngay khi hai dải chạm nhau, nên đèn giao thông của cửa sổ chạy theo
+    /// không đè lên các tab). `p` nằm trên nội dung một cửa sổ ở trước → không có. Chỉ số chèn tính trên thanh có thêm
+    /// 1 chỗ.
+    func barHit(at p: CGPoint, grabY: CGFloat, excluding: InkWindowController?) -> TabDragMachine.BarHit? {
         for number in NSWindow.windowNumbers(options: []) ?? [] {
             guard let w = NSApp.window(withWindowNumber: number.intValue) as? InkWindow, let c = w.controller,
                   c !== excluding, windows.contains(where: { $0 === c }),
                   w.isVisible, w.alphaValue > 0, !w.isMiniaturized, !c.isFullScreen,
                   w.attachedSheet == nil else { continue }
-            let slack = c.id == current ? TabBarGeometry.detachDistance : 0
-            let frame = w.frame.insetBy(dx: 0, dy: -slack)
-            guard frame.contains(p) else { continue }
-            guard p.y >= w.frame.maxY - TabBarGeometry.height - slack else { return nil }   // trên nội dung cửa sổ
+            let joins = (w.frame.minX...w.frame.maxX).contains(p.x)
+                && TabBarGeometry.floatingTabJoinsBar(cursorY: p.y, grabY: grabY,
+                                                      barMinY: w.frame.maxY - TabBarGeometry.height, barMaxY: w.frame.maxY)
+            guard joins else {
+                if w.frame.contains(p) { return nil }   // trên nội dung cửa sổ này
+                continue
+            }
             let g = c.tabBarGeometry(barWidth: c.tabBarWidth, slots: c.strip.count + 1)
             let index = g.insertionIndex(centerX: p.x - w.frame.minX - g.leadingInset,
                                          scrollOffset: g.clampedOffset(c.scrollOffset))

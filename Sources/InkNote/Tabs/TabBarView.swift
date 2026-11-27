@@ -10,8 +10,8 @@ import SwiftUI
 /// (`TabBarMotion`, `TabBarGeometry.xPositions`), nên chúng chạy cùng một hoạt ảnh (`Theme.animation`): tab mới mọc
 /// từ bề rộng 0, tab đóng co về 0 rồi mới mất, bề rộng giữ nguyên sau khi đóng bằng ✕ tới khi con trỏ rời thanh
 /// (`InkWindowController.frozenTabWidth`). Khi kéo đổi thứ tự (`controller.dragVisual`), tab kéo bám theo con trỏ,
-/// các tab khác trượt sang nhường chỗ. Khi tab từ cửa sổ khác rê tới (`controller.gapIndex`), thanh có thêm 1 chỗ
-/// trống ở chỗ chèn.
+/// các tab khác trượt sang nhường chỗ; tab từ cửa sổ khác rê vào thanh cũng thế (nó vào hẳn dải tab, các tab khác
+/// trượt mở chỗ cho nó), rê ra thì chỗ của nó khép lại.
 struct TabBarView: View {
     @ObservedObject var controller: InkWindowController
     @StateObject private var motion: TabBarMotion
@@ -45,9 +45,9 @@ struct TabBarView: View {
         .frame(height: TabBarGeometry.height)
     }
 
-    /// Hình học đang hiện: số chỗ theo `motion` (đổi cùng hoạt ảnh, không theo dải tab ngay lập tức), thêm chỗ trống.
+    /// Hình học đang hiện: số chỗ theo `motion` (đổi cùng hoạt ảnh, không theo dải tab ngay lập tức).
     private func geometry(width: CGFloat) -> TabBarGeometry {
-        controller.tabBarGeometry(barWidth: width, slots: motion.slots + (controller.gapIndex == nil ? 0 : 1))
+        controller.tabBarGeometry(barWidth: width, slots: motion.slots)
     }
 
     private func reveal(_ g: TabBarGeometry) {
@@ -66,8 +66,7 @@ struct TabBarView: View {
 
     private func bar(_ g: TabBarGeometry) -> some View {
         let offset = g.clampedOffset(controller.scrollOffset)
-        let layout = StripLayout(geometry: g, offset: offset, entries: motion.entries, drag: controller.dragVisual,
-                                 gap: controller.gapIndex)
+        let layout = StripLayout(geometry: g, offset: offset, entries: motion.entries, drag: controller.dragVisual)
         let selected = controller.strip.selected
         let selectedRect = selected.flatMap(layout.item).map {
             CGRect(x: g.leadingInset + layout.x(of: $0), y: TabBarGeometry.tabTopInset, width: $0.width,
@@ -121,17 +120,16 @@ struct TabBarView: View {
 
     /// Các tab, vạch ngăn và ＋, theo toạ độ của khung nhìn (x = 0 ở đầu dải tab).
     private func strip(_ layout: StripLayout, selected: UUID?, slide: Animation?) -> some View {
-        // Chỗ đang hiện tab chọn / tab rê / tab kéo, và chỗ trống: vạch ngăn bên phải chỗ `k` ẩn khi chỗ `k` hoặc chỗ
-        // kế tiếp (bỏ qua tab đang co) nằm trong đây.
+        // Chỗ đang hiện tab chọn / tab rê / tab kéo: vạch ngăn bên phải chỗ `k` ẩn khi chỗ `k` hoặc chỗ kế tiếp (bỏ
+        // qua tab đang co) nằm trong đây.
         func emphasized(_ item: StripLayout.Item) -> Bool {
-            guard let entry = item.entry else { return true }
+            let entry = item.entry
             return !entry.isGhost && (entry.id == selected || entry.id == hovered || entry.id == layout.dragged)
         }
         let items = layout.items
-        let tabs = items.filter { $0.entry != nil }
         return ZStack(alignment: .topLeading) {
-            ForEach(tabs, id: \.id) { item in
-                let entry = item.entry!
+            ForEach(items, id: \.id) { item in
+                let entry = item.entry
                 let x = layout.x(of: item)
                 // Tab kéo bám con trỏ, không hoạt ảnh; tab khác trượt nhường chỗ khi chỗ thả đổi.
                 tabView(entry, selected: entry.id == selected && !entry.isGhost, width: item.width, layout.geometry)
@@ -140,6 +138,8 @@ struct TabBarView: View {
                     .animation(entry.id == layout.dragged ? nil : slide, value: layout.dragTarget)
                     // Tab chọn (cũng là tab đang kéo) vẽ sau cùng: nó xoá phần tab khác nằm dưới nó.
                     .zIndex(entry.id == selected ? 2 : 0)
+                    // Tab rê vào thanh (thêm trong `withAnimation`) hiện ngay dưới con trỏ, không mờ dần vào.
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
             }
             ForEach(separators(items, emphasized: emphasized), id: \.id) { sep in
                 Rectangle()
@@ -165,7 +165,7 @@ struct TabBarView: View {
     private func separators(_ items: [StripLayout.Item],
                             emphasized: (StripLayout.Item) -> Bool) -> [Separator] {
         items.indices.map { k in
-            let next = items[(k + 1)...].first { $0.entry?.isGhost != true }
+            let next = items[(k + 1)...].first { !$0.entry.isGhost }
             let hidden = emphasized(items[k]) || next.map(emphasized) == true
             return Separator(id: items[k].id, x: items[k].x + items[k].width, opacity: hidden ? 0 : items[k].factor)
         }
@@ -177,14 +177,15 @@ struct TabBarView: View {
         let opacity: CGFloat
     }
 
-    /// Tab đang co sau khi đóng / chuyển đi (`isGhost`): vẫn vẽ (mờ dần theo hệ số), không nhận chuột.
+    /// Tab đang co sau khi đóng / chuyển đi (`isGhost`): vẫn vẽ (mờ dần theo hệ số; tab bị kéo ra khỏi thanh thì ẩn
+    /// ngay, vì nó đang nằm dưới con trỏ), không nhận chuột.
     @ViewBuilder
     private func tabView(_ entry: TabBarMotion.Entry, selected: Bool, width: CGFloat, _ g: TabBarGeometry) -> some View {
         let tab = entry.tab
         if entry.isGhost {
             TabItemView(tab: tab, selected: false, width: width, fullWidth: g.tabWidth, onClose: {},
                         mouse: Self.inertMouse)
-                .opacity(entry.factor)
+                .opacity(entry.isTornOut ? 0 : entry.factor)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         } else {
@@ -244,20 +245,17 @@ struct TabBarView: View {
     }
 }
 
-/// Chỗ hiện của từng tab theo thứ tự trên dải, kể cả tab đang co (`isGhost`) và chỗ trống (`entry == nil`). Mỗi mục
-/// rộng `factor × tabWidth`; x tính bằng `TabBarGeometry.xPositions` (toạ độ dải, chưa trừ độ cuộn). Đang kéo: tab kéo
-/// nằm ở chỗ thả (`drag.targetIndex`, tính trên các tab thật) nhưng hiện ở `drag.leftX` (bám con trỏ). Có chỗ trống
-/// (`gap`, tab từ cửa sổ khác rê tới): chèn trước tab thật thứ `gap`.
+/// Chỗ hiện của từng tab theo thứ tự trên dải, kể cả tab đang co (`isGhost`). Mỗi mục rộng `factor × tabWidth`; x
+/// tính bằng `TabBarGeometry.xPositions` (toạ độ dải, chưa trừ độ cuộn). Đang kéo: tab kéo nằm ở chỗ thả
+/// (`drag.targetIndex`, tính trên các tab thật) nhưng hiện ở `drag.leftX` (bám con trỏ).
 private struct StripLayout {
     struct Item {
-        let entry: TabBarMotion.Entry?
+        let entry: TabBarMotion.Entry
         let x: CGFloat
         let width: CGFloat
         let factor: CGFloat
-        var id: UUID { entry?.id ?? StripLayout.gapID }
+        var id: UUID { entry.id }
     }
-
-    static let gapID = UUID()
 
     let geometry: TabBarGeometry
     let offset: CGFloat
@@ -267,11 +265,11 @@ private struct StripLayout {
     let dragTarget: Int?
     private let dragLeftX: CGFloat?
 
-    init(geometry: TabBarGeometry, offset: CGFloat, entries: [TabBarMotion.Entry], drag: TabDragVisual?, gap: Int?) {
+    init(geometry: TabBarGeometry, offset: CGFloat, entries: [TabBarMotion.Entry], drag: TabDragVisual?) {
         self.geometry = geometry
         self.offset = offset
-        var list: [TabBarMotion.Entry?] = entries
-        if let drag, let d = list.firstIndex(where: { $0?.id == drag.tab && $0?.isGhost == false }) {
+        var list = entries
+        if let drag, let d = list.firstIndex(where: { $0.id == drag.tab && !$0.isGhost }) {
             let entry = list.remove(at: d)
             list.insert(entry, at: Self.position(ofTab: drag.targetIndex, in: list))
             dragged = drag.tab
@@ -282,28 +280,27 @@ private struct StripLayout {
             dragTarget = nil
             dragLeftX = nil
         }
-        if let gap { list.insert(nil, at: Self.position(ofTab: gap, in: list)) }
-        let factors = list.map { $0?.factor ?? 1 }
+        let factors = list.map(\.factor)
         let xs = geometry.xPositions(widthFactors: factors)
         items = list.indices.map { Item(entry: list[$0], x: xs[$0], width: factors[$0] * geometry.tabWidth, factor: factors[$0]) }
         contentWidth = geometry.contentWidth(widthFactors: factors)
     }
 
     /// Chỗ trong `list` của tab thật thứ `k` (tab đang co không tính); hết tab thật → cuối danh sách.
-    private static func position(ofTab k: Int, in list: [TabBarMotion.Entry?]) -> Int {
+    private static func position(ofTab k: Int, in list: [TabBarMotion.Entry]) -> Int {
         var seen = 0
-        for (i, entry) in list.enumerated() where entry?.isGhost != true {
+        for (i, entry) in list.enumerated() where !entry.isGhost {
             if seen == k { return i }
             seen += 1
         }
         return list.count
     }
 
-    func item(_ id: UUID) -> Item? { items.first { $0.entry?.id == id && $0.entry?.isGhost == false } }
+    func item(_ id: UUID) -> Item? { items.first { $0.entry.id == id && !$0.entry.isGhost } }
 
     /// x của mục theo toạ độ khung nhìn (đã trừ độ cuộn); tab đang kéo: theo con trỏ.
     func x(of item: Item) -> CGFloat {
-        if let dragLeftX, item.entry?.id == dragged { return dragLeftX }
+        if let dragLeftX, item.entry.id == dragged { return dragLeftX }
         return item.x - offset
     }
 }
@@ -312,8 +309,10 @@ private struct StripLayout {
 /// `controller.$strip` (phát trước khi dải đổi, nên tab vừa gỡ vẫn còn trong `controller.tabs`), cập nhật ngay trong
 /// cùng lượt vẽ mà không xê dịch gì: tab mới có hệ số 0, tab vừa gỡ thành "bóng" (`isGhost`) giữ hệ số 1, `slots`
 /// (số chỗ để tính bề rộng tab) giữ nguyên. Sau khi lượt cập nhật view đó xong (`settle`), trong một `withAnimation`: tab mới lên 1,
-/// bóng về 0, `slots` theo số tab thật, bỏ giữ bề rộng nếu có tab mới; hoạt ảnh xong thì bỏ bóng. Ngoại lệ: tab chèn
-/// đúng vào chỗ trống đang mở (gộp từ cửa sổ khác) hiện đủ rộng ngay, vì chỗ trống đã nhường sẵn chỗ cho nó.
+/// bóng về 0, `slots` theo số tab thật, bỏ giữ bề rộng nếu có tab mới; hoạt ảnh xong thì bỏ bóng. Ngoại lệ là tab đang
+/// kéo (`controller.dragVisual`): rê vào thanh thì hiện đủ rộng ngay dưới con trỏ (thêm chỗ ngay, `TabDragController`
+/// chèn nó trong `withAnimation` nên các tab khác trượt mở chỗ), kéo ra khỏi thanh thì bóng của nó ẩn ngay
+/// (`isTornOut`: tab đã nằm dưới con trỏ, chỉ chỗ của nó khép lại).
 @MainActor
 final class TabBarMotion: ObservableObject {
     struct Entry {
@@ -321,6 +320,8 @@ final class TabBarMotion: ObservableObject {
         /// Hệ số bề rộng đích (0 hoặc 1); view nội suy từ giá trị cũ tới đây.
         var factor: CGFloat
         var isGhost: Bool
+        /// Bóng của tab bị kéo ra khỏi thanh: không vẽ, chỉ chiếm chỗ đang co.
+        var isTornOut = false
         /// Lượt `settle` bắt đầu co bóng này (bỏ bóng khi hoạt ảnh của lượt đó xong).
         var shrinkingSince: Int?
         var id: UUID { tab.id }
@@ -353,23 +354,25 @@ final class TabBarMotion: ObservableObject {
         for var entry in entries {
             if live.contains(entry.id) {
                 entry.isGhost = false
+                entry.isTornOut = false
                 entry.shrinkingSince = nil
                 kept[entry.id] = entry
                 anchor = entry.id
             } else {
+                if !entry.isGhost { entry.isTornOut = entry.id == controller.dragVisual?.tab }
                 entry.isGhost = true
                 ghosts[anchor, default: []].append(entry)
             }
         }
         var result = ghosts[nil] ?? []
-        for (i, id) in ids.enumerated() {
+        for id in ids {
             var entry = kept[id]
             if entry == nil, let tab = controller.tabs[id] {
                 entry = Entry(tab: tab, factor: 0, isGhost: false)
                 tabAdded = true
             }
             guard var entry else { continue }
-            if i == controller.gapIndex && entry.factor == 0 {
+            if entry.factor == 0 && id == controller.dragVisual?.tab {
                 entry.factor = 1
                 slots += 1
             }

@@ -4,14 +4,15 @@ import CoreGraphics
 
 final class TabDragMachineTests: XCTestCase {
     private let src = UUID(), w2 = UUID(), w3 = UUID()
+    private let origin = 1
 
     private func make(singleTab: Bool = false, canLeave: Bool = true) -> TabDragMachine {
-        TabDragMachine(tab: UUID(), sourceWindow: src, singleTab: singleTab,
+        TabDragMachine(tab: UUID(), sourceWindow: src, originIndex: origin, singleTab: singleTab,
                        canLeaveWindow: canLeave, start: CGPoint(x: 100, y: 20))
     }
 
     private func move(_ m: inout TabDragMachine, x: CGFloat, index: Int) -> [TabDragMachine.Effect] {
-        m.move(to: CGPoint(x: x, y: 20), sourceIndex: index, outsideSourceBar: false, hit: nil)
+        m.move(to: CGPoint(x: x, y: 20), barIndex: index, outsideBar: false, hit: nil)
     }
 
     func testSmallMoveStaysPressed() {
@@ -47,10 +48,10 @@ final class TabDragMachineTests: XCTestCase {
         XCTAssertEqual(m.phase, .idle)
     }
 
-    func testCancelReorderingCancels() {
+    func testCancelReorderingRestoresOrigin() {
         var m = make()
         _ = move(&m, x: 105, index: 0)
-        XCTAssertEqual(m.cancel(), [.cancel])
+        XCTAssertEqual(m.cancel(), [.restore(originWindow: src, originIndex: origin)])
         XCTAssertEqual(m.phase, .idle)
     }
 
@@ -69,14 +70,20 @@ final class TabDragMachineTests: XCTestCase {
         return m
     }
 
-    private func over(_ w: UUID, _ i: Int) -> TabDragMachine {
+    private func attached(_ w: UUID, _ i: Int) -> TabDragMachine {
         var m = floating()
-        _ = m.move(to: .zero, sourceIndex: 0, outsideSourceBar: true, hit: .init(window: w, index: i))
+        _ = hitMove(&m, .init(window: w, index: i))
         return m
     }
 
     private func hitMove(_ m: inout TabDragMachine, _ hit: TabDragMachine.BarHit?) -> [TabDragMachine.Effect] {
-        m.move(to: .zero, sourceIndex: 0, outsideSourceBar: true, hit: hit)
+        m.move(to: .zero, barIndex: 0, outsideBar: true, hit: hit)
+    }
+
+    /// Move inside the bar the tab is attached to.
+    private func barMove(_ m: inout TabDragMachine, index: Int, outside: Bool = false,
+                         hit: TabDragMachine.BarHit? = nil) -> [TabDragMachine.Effect] {
+        m.move(to: .zero, barIndex: index, outsideBar: outside, hit: hit)
     }
 
     func testSingleTabPressDoesNotReorder() {
@@ -94,14 +101,14 @@ final class TabDragMachineTests: XCTestCase {
     func testLeavingBarDetaches() {
         var m = make()
         _ = move(&m, x: 105, index: 0)
-        XCTAssertEqual(m.move(to: CGPoint(x: 105, y: 100), sourceIndex: 0, outsideSourceBar: true, hit: nil), [.detach])
+        XCTAssertEqual(m.move(to: CGPoint(x: 105, y: 100), barIndex: 0, outsideBar: true, hit: nil), [.detach])
         XCTAssertEqual(m.phase, .floating)
     }
 
     func testBusyTabOutsideBarKeepsReordering() {
         var m = make(canLeave: false)
         _ = move(&m, x: 105, index: 0)
-        let e = m.move(to: CGPoint(x: 105, y: 100), sourceIndex: 1, outsideSourceBar: true, hit: nil)
+        let e = m.move(to: CGPoint(x: 105, y: 100), barIndex: 1, outsideBar: true, hit: nil)
         XCTAssertFalse(e.contains(.detach))
         XCTAssertEqual(m.phase, .reordering(index: 1))
     }
@@ -118,10 +125,10 @@ final class TabDragMachineTests: XCTestCase {
         XCTAssertEqual(m.phase, .pressed(start: CGPoint(x: 100, y: 20)))
     }
 
-    func testEnteringForeignBarOpensGap() {
+    func testFloatingOverBarAttaches() {
         var m = floating()
-        XCTAssertEqual(hitMove(&m, .init(window: w2, index: 1)), [.enterBar(window: w2, index: 1)])
-        XCTAssertEqual(m.phase, .overBar(window: w2, index: 1))
+        XCTAssertEqual(hitMove(&m, .init(window: w2, index: 1)), [.attach(window: w2, index: 1)])
+        XCTAssertEqual(m.phase, .attached(window: w2, index: 1))
     }
 
     func testFloatingWithoutHitStaysFloating() {
@@ -130,29 +137,42 @@ final class TabDragMachineTests: XCTestCase {
         XCTAssertEqual(m.phase, .floating)
     }
 
-    func testMovingWithinForeignBarMovesGap() {
-        var m = over(w2, 1)
-        XCTAssertEqual(hitMove(&m, .init(window: w2, index: 3)), [.moveGap(index: 3)])
-        XCTAssertEqual(hitMove(&m, .init(window: w2, index: 3)), [])
-        XCTAssertEqual(m.phase, .overBar(window: w2, index: 3))
+    func testAttachedMoveReorders() {
+        var m = attached(w2, 1)
+        XCTAssertEqual(barMove(&m, index: 3), [.reorder(index: 3)])
+        XCTAssertEqual(barMove(&m, index: 3), [])
+        XCTAssertEqual(m.phase, .attached(window: w2, index: 3))
     }
 
-    func testSwitchingBarsLeavesThenEnters() {
-        var m = over(w2, 1)
-        XCTAssertEqual(hitMove(&m, .init(window: w3, index: 0)),
-                       [.leaveBar(window: w2), .enterBar(window: w3, index: 0)])
-        XCTAssertEqual(m.phase, .overBar(window: w3, index: 0))
+    func testAttachedIgnoresOtherBarsUntilItLeaves() {
+        var m = attached(w2, 1)
+        XCTAssertEqual(barMove(&m, index: 1, hit: .init(window: w3, index: 0)), [])
+        XCTAssertEqual(m.phase, .attached(window: w2, index: 1))
     }
 
-    func testLeavingForeignBarShowsFloatingAgain() {
-        var m = over(w2, 1)
-        XCTAssertEqual(hitMove(&m, nil), [.leaveBar(window: w2)])
+    func testAttachedLeaveBarDetaches() {
+        var m = attached(w2, 1)
+        XCTAssertEqual(barMove(&m, index: 1, outside: true), [.detachFrom(window: w2)])
         XCTAssertEqual(m.phase, .floating)
+        XCTAssertEqual(hitMove(&m, .init(window: w3, index: 0)), [.attach(window: w3, index: 0)])
+        XCTAssertEqual(m.phase, .attached(window: w3, index: 0))
     }
 
-    func testReleaseOverBarMerges() {
-        var m = over(w2, 1)
-        XCTAssertEqual(m.release(), [.commitMerge(window: w2, index: 1)])
+    func testReattachToSourceBar() {
+        var m = make()
+        _ = move(&m, x: 105, index: 1)
+        _ = m.move(to: CGPoint(x: 105, y: 100), barIndex: 1, outsideBar: true, hit: nil)
+        XCTAssertEqual(hitMove(&m, .init(window: w2, index: 0)), [.attach(window: w2, index: 0)])
+        XCTAssertEqual(barMove(&m, index: 0, outside: true), [.detachFrom(window: w2)])
+        XCTAssertEqual(hitMove(&m, .init(window: src, index: 2)), [.attach(window: src, index: 2)])
+        XCTAssertEqual(barMove(&m, index: 0), [.reorder(index: 0)])
+        XCTAssertEqual(m.phase, .attached(window: src, index: 0))
+    }
+
+    func testReleaseWhileAttachedCommitsInPlace() {
+        var m = attached(w2, 1)
+        _ = barMove(&m, index: 3)
+        XCTAssertEqual(m.release(), [.commitAttached(window: w2, index: 3)])
         XCTAssertEqual(m.phase, .idle)
     }
 
@@ -162,19 +182,16 @@ final class TabDragMachineTests: XCTestCase {
         XCTAssertEqual(m.phase, .idle)
     }
 
-    func testEscapeOverForeignBarLeavesThenCancels() {
-        var m = over(w2, 1)
-        XCTAssertEqual(m.cancel(), [.leaveBar(window: w2), .cancel])
+    func testCancelWhileAttachedRestoresOrigin() {
+        var m = attached(w2, 1)
+        _ = barMove(&m, index: 3)
+        XCTAssertEqual(m.cancel(), [.restore(originWindow: src, originIndex: origin)])
         XCTAssertEqual(m.phase, .idle)
     }
 
-    func testEscapeWhileFloatingCancels() {
+    func testEscapeWhileFloatingRestoresOrigin() {
         var m = floating()
-        XCTAssertEqual(m.cancel(), [.cancel])
-    }
-
-    func testFloatingTabCanMergeBackIntoSource() {
-        var m = floating()
-        XCTAssertEqual(hitMove(&m, .init(window: src, index: 2)), [.enterBar(window: src, index: 2)])
+        XCTAssertEqual(m.cancel(), [.restore(originWindow: src, originIndex: origin)])
+        XCTAssertEqual(m.phase, .idle)
     }
 }

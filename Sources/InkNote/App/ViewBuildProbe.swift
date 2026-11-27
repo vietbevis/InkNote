@@ -64,6 +64,8 @@ enum TabAnimRecorder {
         var cutoutSwitch: CGFloat = 0
         /// Số tab có x cuối khác x trước bước.
         var moved = 0
+        /// x nhỏ nhất của các tab (toạ độ khung nhìn dải tab) trong bước; không có mẫu → `nil`.
+        var minX: CGFloat?
     }
 
     static var isRecording = false
@@ -100,6 +102,7 @@ enum TabAnimRecorder {
         var s = Summary()
         for (key, list) in samples where key.hasPrefix(prefix) {
             s.frames = max(s.frames, list.count)
+            if key != cutoutKey, let low = list.map(\.value).min() { s.minX = min(s.minX ?? low, low) }
             var prev = start[key]
             for sample in list {
                 if let p = prev {

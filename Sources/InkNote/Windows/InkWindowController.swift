@@ -42,12 +42,11 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     @Published private(set) var isFullScreen = false
     /// Độ lệch cuộn của thanh tab.
     @Published var scrollOffset: CGFloat = 0
-    /// Tab đang kéo trong thanh tab của cửa sổ này (`TabDragController` đặt; `nil` khi không kéo).
+    /// Tab đang kéo trong thanh tab của cửa sổ này: tab của cửa sổ, hoặc tab từ cửa sổ khác vừa rê vào thanh
+    /// (`TabDragController` đặt; `nil` khi không kéo).
     @Published var dragVisual: TabDragVisual?
     /// Bề rộng tab giữ nguyên sau khi đóng tab bằng ✕ / chuột giữa (`closeTabFromPointer`); `nil` = bề rộng thường.
     @Published private(set) var frozenTabWidth: CGFloat?
-    /// Chỗ trống trên thanh tab chờ tab kéo từ cửa sổ khác thả vào (`TabDragController` đặt; thanh có thêm 1 chỗ).
-    @Published var gapIndex: Int?
     /// Cửa sổ đang chạy theo con trỏ khi kéo tab: hiện ảnh chụp nội dung thay cho nội dung thật (`nil` = nội dung thật,
     /// view của tab đang chọn hiện lại, không dựng lại).
     /// `didSet` chỉ ẩn/hiện view có sẵn: view của tab đang chọn đã được gắn vào `tabLayer` từ `init` (hoặc lúc tab được
@@ -278,13 +277,13 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
 
     // MARK: - Hình học thanh tab
 
-    /// Hình học thanh tab ở bề rộng `barWidth` (thanh trải hết chiều ngang cửa sổ). `slots` mặc định: số tab, thêm 1
-    /// khi đang mở chỗ trống (`gapIndex`). Có `frozenTabWidth` (vừa thanh) thì tab rộng đúng chừng đó.
+    /// Hình học thanh tab ở bề rộng `barWidth` (thanh trải hết chiều ngang cửa sổ). `slots` mặc định: số tab. Có
+    /// `frozenTabWidth` (vừa thanh) thì tab rộng đúng chừng đó.
     func tabBarGeometry(barWidth: CGFloat, slots: Int? = nil) -> TabBarGeometry {
         TabBarGeometry(barWidth: barWidth,
                        leadingInset: TabBarGeometry.leadingInset(isFullScreen: isFullScreen,
                                                                  trafficLightInset: Theme.Chrome.trafficLightInset),
-                       slots: slots ?? strip.count + (gapIndex == nil ? 0 : 1),
+                       slots: slots ?? strip.count,
                        frozenTabWidth: frozenTabWidth)
     }
 

@@ -1,12 +1,16 @@
 import CoreGraphics
 import Foundation
 
-/// Pure state machine for dragging a tab: press, reorder within the source
-/// bar, and (added later) float out and merge into another window's bar.
+/// Pure state machine for dragging a tab in one press: reorder within the source bar, tear out into a floating
+/// window, attach to any window's bar (the source bar included) and keep reordering there, detach again, and so on
+/// until release (the tab stays where it is) or cancel (the tab goes back to where it started).
 public struct TabDragMachine: Equatable, Sendable {
     public enum Phase: Equatable, Sendable {
         case idle, pressed(start: CGPoint), reordering(index: Int)
-        case floating, overBar(window: UUID, index: Int)
+        /// Torn out: the tab rides in a floating window under the pointer.
+        case floating
+        /// The tab is in `window`'s bar for real, at `index`.
+        case attached(window: UUID, index: Int)
     }
 
     public struct BarHit: Equatable, Sendable {
@@ -19,24 +23,37 @@ public struct TabDragMachine: Equatable, Sendable {
     }
 
     public enum Effect: Equatable, Sendable {
-        case reorder(index: Int), detach, enterBar(window: UUID, index: Int), moveGap(index: Int), leaveBar(window: UUID)
-        case commitReorder(index: Int), commitFloating, commitMerge(window: UUID, index: Int), cancel
+        /// Reorder within the bar holding the tab (the source bar, or the attached bar).
+        case reorder(index: Int)
+        /// Tear out of the source bar into a floating window.
+        case detach
+        /// Move the tab out of the floating window into `window`'s bar at `index`, selected.
+        case attach(window: UUID, index: Int)
+        /// Move the tab out of `window`'s bar back into the floating window.
+        case detachFrom(window: UUID)
+        case commitReorder(index: Int), commitFloating, commitAttached(window: UUID, index: Int)
+        /// Put the tab back in `originWindow` at `originIndex`.
+        case restore(originWindow: UUID, originIndex: Int)
     }
 
-    public let tab: UUID, sourceWindow: UUID, singleTab: Bool, canLeaveWindow: Bool
+    public let tab: UUID, sourceWindow: UUID, originIndex: Int, singleTab: Bool, canLeaveWindow: Bool
     public private(set) var phase: Phase
 
-    public init(tab: UUID, sourceWindow: UUID, singleTab: Bool, canLeaveWindow: Bool, start: CGPoint) {
+    public init(tab: UUID, sourceWindow: UUID, originIndex: Int, singleTab: Bool, canLeaveWindow: Bool,
+                start: CGPoint) {
         self.tab = tab
         self.sourceWindow = sourceWindow
+        self.originIndex = originIndex
         self.singleTab = singleTab
         self.canLeaveWindow = canLeaveWindow
         phase = .pressed(start: start)
     }
 
-    /// `sourceIndex`: insertion index in the source bar. `outsideSourceBar`: TabBarGeometry.isOutsideBar for the source bar.
-    /// `hit`: the bar under the cursor of the topmost other InkNote window (never the floating window, never full screen).
-    public mutating func move(to point: CGPoint, sourceIndex: Int, outsideSourceBar: Bool, hit: BarHit?) -> [Effect] {
+    /// `barIndex`: insertion index in the bar holding the tab (the source bar before tear-out, the attached bar while
+    /// `.attached`). `outsideBar`: TabBarGeometry.isOutsideBar for that bar.
+    /// `hit`: the bar under the cursor of the topmost InkNote window (never the floating window, never full screen);
+    /// used only while `.floating`.
+    public mutating func move(to point: CGPoint, barIndex: Int, outsideBar: Bool, hit: BarHit?) -> [Effect] {
         switch phase {
         case .idle:
             return []
@@ -47,72 +64,50 @@ public struct TabDragMachine: Equatable, Sendable {
                 phase = .floating
                 return [.detach]
             }
-            return reorder(to: sourceIndex, from: nil, outsideSourceBar: outsideSourceBar)
+            return reorder(to: barIndex, from: nil, outsideBar: outsideBar)
         case .reordering(let index):
-            return reorder(to: sourceIndex, from: index, outsideSourceBar: outsideSourceBar)
+            return reorder(to: barIndex, from: index, outsideBar: outsideBar)
         case .floating:
             guard let hit else { return [] }
-            phase = .overBar(window: hit.window, index: hit.index)
-            return [.enterBar(window: hit.window, index: hit.index)]
-        case .overBar(let window, let index):
-            guard let hit else {
+            phase = .attached(window: hit.window, index: hit.index)
+            return [.attach(window: hit.window, index: hit.index)]
+        case .attached(let window, let index):
+            if outsideBar {
                 phase = .floating
-                return [.leaveBar(window: window)]
+                return [.detachFrom(window: window)]
             }
-            if hit.window == window {
-                phase = .overBar(window: window, index: hit.index)
-                return hit.index != index ? [.moveGap(index: hit.index)] : []
-            }
-            phase = .overBar(window: hit.window, index: hit.index)
-            return [.leaveBar(window: window), .enterBar(window: hit.window, index: hit.index)]
+            guard barIndex != index else { return [] }
+            phase = .attached(window: window, index: barIndex)
+            return [.reorder(index: barIndex)]
         }
     }
 
-    private mutating func reorder(to sourceIndex: Int, from current: Int?, outsideSourceBar: Bool) -> [Effect] {
-        if outsideSourceBar && canLeaveWindow {
+    private mutating func reorder(to barIndex: Int, from current: Int?, outsideBar: Bool) -> [Effect] {
+        if outsideBar && canLeaveWindow {
             phase = .floating
             return [.detach]
         }
-        guard sourceIndex != current else { return [] }
-        phase = .reordering(index: sourceIndex)
-        return [.reorder(index: sourceIndex)]
+        guard barIndex != current else { return [] }
+        phase = .reordering(index: barIndex)
+        return [.reorder(index: barIndex)]
     }
 
     public mutating func release() -> [Effect] {
+        defer { phase = .idle }
         switch phase {
-        case .reordering(let index):
-            phase = .idle
-            return [.commitReorder(index: index)]
-        case .floating:
-            phase = .idle
-            return [.commitFloating]
-        case .overBar(let window, let index):
-            phase = .idle
-            return [.commitMerge(window: window, index: index)]
-        case .pressed:
-            phase = .idle
-            return []
-        case .idle:
-            return []
+        case .reordering(let index): return [.commitReorder(index: index)]
+        case .floating: return [.commitFloating]
+        case .attached(let window, let index): return [.commitAttached(window: window, index: index)]
+        case .pressed, .idle: return []
         }
     }
 
+    /// Any phase that moved the tab → back to where it started. A press that never moved has nothing to undo.
     public mutating func cancel() -> [Effect] {
+        defer { phase = .idle }
         switch phase {
-        case .reordering:
-            phase = .idle
-            return [.cancel]
-        case .floating:
-            phase = .idle
-            return [.cancel]
-        case .overBar(let window, _):
-            phase = .idle
-            return [.leaveBar(window: window), .cancel]
-        case .pressed:
-            phase = .idle
-            return []
-        case .idle:
-            return []
+        case .reordering, .floating, .attached: return [.restore(originWindow: sourceWindow, originIndex: originIndex)]
+        case .pressed, .idle: return []
         }
     }
 }

@@ -89,6 +89,16 @@ public struct TabBarGeometry: Equatable, Sendable {
         cursorY < barMinY - detachDistance || cursorY > barMaxY + detachDistance
     }
 
+    /// A floating tab joins a bar as soon as its own band (the floating window's top `height`; the window top is
+    /// `grabY` above the cursor) overlaps the bar, so the floating window's traffic lights never draw over the bar's
+    /// tabs. Never where `isOutsideBar` holds, so a tab that just joined is not detached by the next move.
+    /// Screen coordinates, y up.
+    public static func floatingTabJoinsBar(cursorY: CGFloat, grabY: CGFloat, barMinY: CGFloat, barMaxY: CGFloat) -> Bool {
+        let top = cursorY + grabY
+        return top > barMinY && top - height < barMaxY
+            && !isOutsideBar(cursorY: cursorY, barMinY: barMinY, barMaxY: barMaxY)
+    }
+
     /// `grabInTab.y` is measured down from the window top.
     public static func floatingWindowOrigin(cursor: CGPoint, grabInTab: CGPoint, tabMinXInWindow: CGFloat,
                                             windowSize: CGSize) -> CGPoint {

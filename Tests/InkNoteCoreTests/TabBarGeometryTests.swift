@@ -142,4 +142,24 @@ final class TabBarGeometryTests: XCTestCase {
         let w = geo.tabWidth
         XCTAssertEqual(geo.xPositions(widthFactors: [1, 0, 1]), [0, w, w])
     }
+
+    /// Bar 964...1000 (screen y up). The floating tab's band is the 36 pt under the floating window's top, `grabY`
+    /// above the cursor.
+    func testFloatingTabJoinsBarWhenItsBandOverlaps() {
+        func joins(_ y: CGFloat, grab: CGFloat = 18) -> Bool {
+            TabBarGeometry.floatingTabJoinsBar(cursorY: y, grabY: grab, barMinY: 964, barMaxY: 1000)
+        }
+        XCTAssertTrue(joins(980))    // cursor inside the bar
+        XCTAssertTrue(joins(950))    // cursor below the bar, floating band 932...968 already overlaps it
+        XCTAssertFalse(joins(940))   // band 922...958 still below
+        XCTAssertTrue(joins(1010))   // from above: band 992...1028 overlaps
+        XCTAssertFalse(joins(1020))  // band 1002...1038 still above
+    }
+
+    func testFloatingTabDoesNotJoinWhereItWouldDetachAgain() {
+        // Grabbed low in the tab: the band overlaps at 935, but there the cursor is past `detachDistance` below the bar.
+        XCTAssertTrue(TabBarGeometry.isOutsideBar(cursorY: 935, barMinY: 964, barMaxY: 1000))
+        XCTAssertFalse(TabBarGeometry.floatingTabJoinsBar(cursorY: 935, grabY: 32, barMinY: 964, barMaxY: 1000))
+        XCTAssertTrue(TabBarGeometry.floatingTabJoinsBar(cursorY: 941, grabY: 32, barMinY: 964, barMaxY: 1000))
+    }
 }
