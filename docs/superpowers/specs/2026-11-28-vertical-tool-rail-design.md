@@ -56,10 +56,9 @@ Pen settings:
 - `NotebookEditor.penColor` / `penWidth` / `penStyle` stay the values the canvas draws with (`CanvasInteraction` reads them), loaded from the active pen's record when the pen or tool changes. Their `didSet` writes go to the active pen's record (or the shape record when the shape tool is active), keeping the existing per-field merge so two windows do not overwrite each other.
 - `PenSettingsStore` gains one record per pen style plus one for shape, and the last-used pen style.
 - `ToolbarRows`, `ToolbarLayout.rows`, the width measuring in `ToolbarMetrics` / `OptionsMeasurer` and the hysteresis exist only for the one-row / two-row switch and go away; `ToolbarLayout.topInset` becomes one value. `ToolbarLayoutTests` and `ToolOptionsModelTests` change to match.
-- The SNAP scenes that click toolbar buttons at fixed coordinates (e.g. the rainbow colour button in `pens`) must be re-checked, since the options capsule moves when the tools leave it. Add a SNAP image of the rail with a tooltip showing.
+- The SNAP scenes that click toolbar buttons at fixed coordinates (e.g. the rainbow colour button in `pens`) must be re-checked, since the options capsule moves when the tools leave it. Add SNAP images of the rail (full window and a short window); there is no custom tooltip. At fit-width the notebook reserves `ToolbarLayout.railClearance` on both sides so the page stays centred and clear of the rail.
 
 ## Left to the builder
 
 - Icons for each pen (SF Symbols, distinct at 32 pt; today's `PenStyle.symbol` is a starting point).
-- The rail's padding, the divider's look, and the tooltip's look (match `FloatingPanel` and `Theme`); whether the tooltip is an overlay or a small child window so the canvas does not clip it.
-- Keeping the rail clear of the notebook's vertical scroller if they overlap.
+- The rail's padding and the divider's look (match `FloatingPanel` and `Theme`). No tooltip (see Goals). The rail is on the left, so it does not meet the notebook's vertical scroller.

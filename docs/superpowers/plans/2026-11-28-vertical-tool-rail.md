@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Move tool selection to a vertical rail on the right with one button per pen (each pen remembering its own colour and width), and leave only the options capsule, centred, on top.
+**Goal:** Move tool selection to a vertical rail on the left (`ToolbarLayout.topMargin` from the edge) with one button per pen (each pen remembering its own colour and width), and leave only the options capsule, centred, on top.
 
-**Architecture:** Core (`InkNoteCore`) gains per-pen / shape records in `PenSettingsStore`, a `RailItem` model, and slot-aware loading/saving in `NotebookEditor`. The app target replaces the tools capsule with a `ToolRail` view (custom quick tooltip) on the canvas's trailing edge; the top bar becomes the options capsule alone, so the one-row / two-row machinery is deleted.
+**Architecture:** Core (`InkNoteCore`) gains per-pen / shape records in `PenSettingsStore`, a `RailItem` model, and slot-aware loading/saving in `NotebookEditor`. The app target replaces the tools capsule with a `ToolRail` view (no custom tooltip) on the canvas's leading edge; the top bar becomes the options capsule alone, so the one-row / two-row machinery is deleted.
 
 **Tech Stack:** Swift 6, SwiftUI + AppKit, XCTest, `swift build` / `swift test`, SNAP scenes (`INKNOTE_SNAPSHOT_DIR`).
 
@@ -15,7 +15,7 @@
 - UI copy is Vietnamese. Rail titles: "Bút máy", "Bút chì", "Bút dạ quang", "Nét đứt", "Bút bi", "Hình", "Tẩy", "Chọn (lasso)", "Chữ", "Cuộn" (reuse `PenStyle.title` / `Tool.title`).
 - Rail order: fountain, pencil, highlighter, dashed, ballpoint, divider, shape, eraser, lasso, text, hand.
 - Rail: leading edge (moved from trailing by the user after Task 3), vertically centred, `ToolbarLayout.topMargin` from the edge (same as the top bar), 32 pt `IconButton`s, `FloatingPanel` look. Notebook and whiteboard.
-- Tooltip: custom, to the left of the button, appears after ~0.3 s, text = title, plus the shortcut key uppercased when the item has one (e.g. "Tẩy  E"). Pen-style buttons have no shortcut. Keep `accessibilityLabel`.
+- Tooltip: superseded — no custom tooltip; rail buttons keep `IconButton`'s system help text and `accessibilityLabel`.
 - Shortcuts: P = `tool = .pen` (restores the last-used pen); H, S, E, L, T, G unchanged.
 - Default for a pen or shape with nothing saved: colour `.ink`, width 2, (shape) style `.ballpoint`.
 - Tests and SNAP never touch `UserDefaults.standard` (existing isolation in `PenSettingsStore.shared` stays).
@@ -87,12 +87,12 @@
 - [ ] **Step 4:** `swift test` (full suite; log to a file, read the summary) → all pass, including `CanvasInteractionTests`, `ShapeInteractionTests`, `PenStyleRenderingTests`.
 - [ ] **Step 5:** Commit `feat(pens): one rail item per pen, each pen remembers its colour and width`.
 
-### Task 3: Rail on the right, options alone on top
+### Task 3: Rail on the left, options alone on top
 
 **Files:**
 - Create: `Sources/InkNote/Editor/ToolRail.swift`
 - Modify: `Sources/InkNote/Editor/ToolPalette.swift` (remove `ToolButtonsCapsule`, rows/metrics/measuring; palette = options capsule only, centred)
-- Modify: `Sources/InkNote/Views/EditorView.swift` (drop `ToolbarMetrics`/`toolbarRows`/`GeometryReader` rows; add `.overlay(alignment: .trailing) { ToolRail(editor:) .padding(.trailing, 16) }`)
+- Modify: `Sources/InkNote/Views/EditorView.swift` (drop `ToolbarMetrics`/`toolbarRows`/`GeometryReader` rows; add `.overlay(alignment: .leading) { ToolRail(editor:) .padding(.leading, ToolbarLayout.railMargin) }` (originally trailing / 16 pt; superseded))
 - Modify: `Sources/InkNoteCore/Editor/ToolOptionsModel.swift` (delete `ToolbarRows`, `rows`, `requiredWidth`, `hysteresis`, `sideMargin` if unused; `ToolbarLayout.topInset` becomes `public static let topInset: CGFloat = topMargin + capsuleHeight + breathing`)
 - Modify: `Sources/InkNote/Canvas/NotebookCanvas.swift:158`, `Sources/InkNote/Whiteboard/WhiteboardView.swift:46` (default `ToolbarLayout.topInset`)
 - Modify: `Sources/InkNote/Editor/ToolOptionsBar.swift` (no `.penStyle` for pen is automatic via sections; keep the `.penStyle` case for shape)
@@ -106,8 +106,8 @@
 - [ ] **Step 1:** Rewrite `ToolbarLayoutTests` to `testTopInsetIsOneCapsule`: `XCTAssertEqual(ToolbarLayout.topInset, 12 + ToolbarLayout.capsuleHeight + 10)` (= 64). Run `swift test --filter ToolbarLayoutTests` → FAIL to compile.
 - [ ] **Step 2:** Implement the layout deletion, `ToolRail`, and the `EditorView` / `ToolPalette` changes. For now the rail buttons use `IconButton`'s `help: item.tooltip`. If the canvas is shorter than the rail plus 2×16 pt, wrap the stack in a vertical `ScrollView` (`ViewThatFits(in: .vertical)`), like the options capsule's horizontal fallback.
 - [ ] **Step 3:** `swift build` and `swift test` (logs to files) → pass.
-- [ ] **Step 4:** Run SNAP `pens` scene (`INKNOTE_SNAPSHOT_DIR=… INKNOTE_LIBRARY_ROOT=… INKNOTE_SNAPSHOT_ONLY=pens .build/debug/InkNote`), open `pens-toolbar.png`: rail on the right, vertically centred; options capsule centred on top. The fallback click on the rainbow button (`NSPoint(x: 686, …)`, three places in `pensScene`) must be re-measured from the screenshot so the log shows `popover=true`.
-- [ ] **Step 5:** Commit `feat(editor): vertical tool rail on the right, options centred on top`.
+- [ ] **Step 4:** Run SNAP `pens` scene (`INKNOTE_SNAPSHOT_DIR=… INKNOTE_LIBRARY_ROOT=… INKNOTE_SNAPSHOT_ONLY=pens .build/debug/InkNote`), open `pens-toolbar.png`: rail on the left, vertically centred; options capsule centred on top. The fallback click on the rainbow button (`NSPoint(x: 686, …)`, three places in `pensScene`) must be re-measured from the screenshot so the log shows `popover=true`.
+- [ ] **Step 5:** Commit `feat(editor): vertical tool rail on the left, options centred on top`.
 
 ### Task 4: SNAP proof of the rail (custom tooltip dropped)
 
