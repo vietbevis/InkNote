@@ -24,7 +24,6 @@ struct NotebookCard: View {
     let version: Int
     let actions: CardActions
 
-    @State private var thumb: NSImage?
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -63,12 +62,6 @@ struct NotebookCard: View {
         .accessibilityAction(named: "Nhân bản", actions.duplicate)
         .accessibilityAction(named: "Đổi tên") { if !actions.isOpenElsewhere { actions.rename() } }
         .accessibilityAction(named: "Xoá") { if !actions.isOpenElsewhere { actions.delete() } }
-        .task(id: "\(meta.id)-\(version)") {
-            // Đọc thumb.png ngoài main thread, không đọc đĩa trong body.
-            let url = thumbnailURL
-            let img = await Task.detached(priority: .utility) { NSImage(contentsOf: url) }.value
-            if !Task.isCancelled { thumb = img }
-        }
     }
 
     private var subtitle: String {
@@ -77,28 +70,50 @@ struct NotebookCard: View {
     }
 
     private var cover: some View {
+        CardCover(meta: meta, thumbnailURL: thumbnailURL, version: version, lifted: hovering)
+            .overlay(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if actions.isOpenElsewhere { OpenBadge() }
+                    if isBoard { BoardBadge() }
+                }
+                .padding(10)
+            }
+            .overlay(alignment: .topTrailing) {
+                CardMoreButton(actions: actions)
+                    .padding(8)
+                    .opacity(hovering ? 1 : 0)
+            }
+    }
+}
+
+/// Bìa thẻ: khung cố định, ảnh trang đầu (đọc ngoài main thread) hoặc bảng trên nền chấm. Dùng chung cho thẻ sổ và thẻ thùng rác.
+struct CardCover: View {
+    let meta: NotebookMeta
+    let thumbnailURL: URL
+    let version: Int
+    let lifted: Bool
+
+    @State private var thumb: NSImage?
+
+    private var isBoard: Bool { meta.kind == .whiteboard }
+
+    var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
         // Khung cố định (tỉ lệ 0.78) cho mọi thẻ để các hàng thẳng nhau; nội dung nằm trong overlay nên không làm khung phình ra.
-        return Color.clear
+        Color.clear
             .aspectRatio(0.78, contentMode: .fit)
             .overlay {
                 if isBoard { boardCover } else { notebookCover }
             }
             .clipShape(shape)
-        .hairlineBorder(shape)
-        .themeShadow(hovering ? .lifted : .soft)
-        .overlay(alignment: .topLeading) {
-            VStack(alignment: .leading, spacing: 6) {
-                if actions.isOpenElsewhere { OpenBadge() }
-                if isBoard { BoardBadge() }
+            .hairlineBorder(shape)
+            .themeShadow(lifted ? .lifted : .soft)
+            .task(id: "\(meta.id)-\(version)") {
+                // Đọc thumb.png ngoài main thread, không đọc đĩa trong body.
+                let url = thumbnailURL
+                let img = await Task.detached(priority: .utility) { NSImage(contentsOf: url) }.value
+                if !Task.isCancelled { thumb = img }
             }
-            .padding(10)
-        }
-        .overlay(alignment: .topTrailing) {
-            CardMoreButton(actions: actions)
-                .padding(8)
-                .opacity(hovering ? 1 : 0)
-        }
     }
 
     private var notebookCover: some View {
@@ -211,7 +226,7 @@ struct CardMenuItems: View {
         Button("Đổi tên…", action: actions.rename).disabled(actions.isLibraryBusy || actions.isOpenElsewhere)
         Button("Nhân bản", action: actions.duplicate).disabled(actions.isLibraryBusy)
         Divider()
-        Button("Xoá…", role: .destructive, action: actions.delete).disabled(actions.isLibraryBusy || actions.isOpenElsewhere)
+        Button("Xoá", role: .destructive, action: actions.delete).disabled(actions.isLibraryBusy || actions.isOpenElsewhere)
     }
 }
 

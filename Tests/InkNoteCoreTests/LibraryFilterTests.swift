@@ -65,6 +65,25 @@ final class LibraryFilterTests: XCTestCase {
         XCTAssertEqual(c[.notebooks], 3)
         XCTAssertEqual(c[.whiteboards], 2)
         XCTAssertEqual(c[.recent], 3)
+        XCTAssertEqual(c[.trash], 0)
+        let withTrash = LibraryFilter.counts(sample, trashCount: 2, now: now)
+        XCTAssertEqual(withTrash[.trash], 2)
+        XCTAssertEqual(withTrash[.all], 5)
+    }
+
+    func testTrashSectionListsNoLiveNotebooks() {
+        XCTAssertTrue(LibraryFilter.filter(sample, section: .trash, query: "", sort: .modified, now: now).isEmpty)
+    }
+
+    func testFilterTrashSearchesAndOrdersByDeletion() {
+        func item(_ t: String, _ d: Double) -> TrashedNotebook {
+            TrashedNotebook(meta: meta(t, daysAgo: 20), deletedAt: now.addingTimeInterval(-d * day))
+        }
+        let items = [item("Hoá học", 2), item("Đại số tuyến tính", 3), item("Giải tích 2", 1)]
+        XCTAssertEqual(LibraryFilter.filterTrash(items, query: "").map(\.meta.title),
+                       ["Giải tích 2", "Hoá học", "Đại số tuyến tính"])
+        XCTAssertEqual(LibraryFilter.filterTrash(items, query: "dai so").map(\.meta.title), ["Đại số tuyến tính"])
+        XCTAssertTrue(LibraryFilter.filterTrash(items, query: "xyz").isEmpty)
     }
 
     func testSortByTitleTieBreaksOnModifiedThenId() {
@@ -89,6 +108,7 @@ final class LibraryFilterTests: XCTestCase {
             }
         }
         XCTAssertEqual(index.counts(now: now), LibraryFilter.counts(sample, now: now))
+        XCTAssertEqual(index.counts(trashCount: 4, now: now), LibraryFilter.counts(sample, trashCount: 4, now: now))
         XCTAssertEqual(index.normalizedTitle(of: sample[1].id), "dai so tuyen tinh")
     }
 

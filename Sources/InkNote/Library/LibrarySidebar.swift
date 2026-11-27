@@ -23,9 +23,11 @@ struct LibrarySidebar: View {
                 .padding(.bottom, 6)
 
             VStack(spacing: 2) {
-                ForEach(LibrarySection.allCases) { s in
+                ForEach(LibrarySection.browsing) { s in
                     SidebarRow(section: s, count: counts[s] ?? 0, selected: s == section) { section = s }
                 }
+                Divider().padding(.vertical, 6)
+                SidebarRow(section: .trash, count: counts[.trash] ?? 0, selected: section == .trash) { section = .trash }
             }
             .padding(.horizontal, 10)
 

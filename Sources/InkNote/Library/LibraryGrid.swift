@@ -2,22 +2,16 @@ import InkNoteCore
 import SwiftUI
 
 /// Lưới thẻ thích ứng (190–240 pt).
-struct LibraryGrid: View {
-    let items: [NotebookMeta]
-    let library: LibraryStore
-    let actions: (NotebookMeta) -> CardActions
+struct LibraryGrid<Item: Identifiable, Card: View>: View {
+    let items: [Item]
+    @ViewBuilder let card: (Item) -> Card
 
     private let columns = [GridItem(.adaptive(minimum: 190, maximum: 240), spacing: 28, alignment: .top)]
 
     var body: some View {
         ScrollView {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 32) {
-                ForEach(items) { nb in
-                    NotebookCard(meta: nb,
-                                 thumbnailURL: library.thumbnailURL(for: nb.id),
-                                 version: library.thumbnailVersion,
-                                 actions: actions(nb))
-                }
+                ForEach(items) { item in card(item) }
             }
             .padding(.horizontal, 32)
             .padding(.top, 6)
@@ -65,6 +59,7 @@ struct LibraryEmptyState: View {
         case .notebooks: return "Chưa có sổ tay"
         case .whiteboards: return "Chưa có bảng trắng"
         case .recent: return "Không có gì gần đây"
+        case .trash: return "Không có sổ nào vừa xoá"
         }
     }
 
@@ -75,6 +70,7 @@ struct LibraryEmptyState: View {
         case .notebooks: return "Sổ tay có trang giấy kẻ dòng, ô vuông hoặc chấm. Bạn cũng có thể nhập PDF / Word thành sổ."
         case .whiteboards: return "Bảng trắng là không gian vẽ vô hạn để phác thảo ý tưởng, sơ đồ và ghi chú tự do."
         case .recent: return "Sổ tay và bảng trắng bạn sửa trong 7 ngày qua sẽ hiện ở đây."
+        case .trash: return "Sổ tay và bảng trắng bạn xoá sẽ nằm ở đây 30 ngày, sau đó tự chuyển vào Thùng rác của macOS."
         }
     }
 
@@ -92,7 +88,7 @@ struct LibraryEmptyState: View {
                 PillButton(title: "Sổ tay mới", symbol: "plus", kind: .accent, action: onNewNotebook)
             case .whiteboards:
                 PillButton(title: "Bảng trắng mới", symbol: "plus", kind: .accent, action: onNewWhiteboard)
-            case .recent:
+            case .recent, .trash:
                 EmptyView()
             }
         }

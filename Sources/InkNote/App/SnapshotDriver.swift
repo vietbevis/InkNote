@@ -20,6 +20,8 @@ import SwiftUI
 ///   thanh (log `TABANIM …`, ảnh `tabanim-<bước>.png`: 6 khung của thanh cách nhau ~50 ms);
 /// - `tabsearch`: Tìm tab (⌄ / ⇧⌘A): lọc, phím, mở tab ở cửa sổ khác, ✕, đã đóng gần đây, mở lại, bấm tab đóng
 ///   popover, lề đầu thanh (log `TABSEARCH …`, `PROBE search-button …`, ảnh `tabsearch-*.png`);
+/// - `trash`: "Đã xoá gần đây": xoá sổ đang mở bị từ chối, xoá ra khỏi "Tab đã đóng", mục + huy hiệu "còn N ngày", menu
+///   chuột phải (cố gắng chụp), tìm kiếm, khôi phục, xoá vĩnh viễn, dọn sạch (log `TRASH …`, ảnh `trash*.png`);
 /// - `lifecycle` (chỉ chạy khi chọn riêng): đóng cửa sổ / thoát app khi bận, khi lưu được, khi lưu lỗi (log `TABS`/`TERM`).
 @MainActor
 enum SnapshotDriver {
@@ -83,6 +85,7 @@ enum SnapshotDriver {
             if shouldRun("keep") { await keepScene(manager: manager, dir: dir) }
             if shouldRun("tabanim") { await tabanimScene(manager: manager, dir: dir) }
             if shouldRun("tabsearch") { await tabsearchScene(manager: manager, dir: dir) }
+            if shouldRun("trash") { await trashScene(manager: manager, dir: dir) }
             // `lifecycle` đóng mọi editor (`.terminateNow`): không nằm trong lượt chạy mặc định.
             if ProcessInfo.processInfo.environment[onlyVariable] == "lifecycle" { await lifecycleScene(manager: manager) }
             NSApp.terminate(nil)
@@ -1790,6 +1793,136 @@ enum SnapshotDriver {
         if let reopened { a.closeTab(reopened) }
         try? await Task.sleep(for: .seconds(0.5))
         manager.recentlyClosed.removeAll()
+    }
+
+    /// "Đã xoá gần đây" trên thư viện mẫu: tạo ba sổ riêng, xoá / khôi phục / xoá vĩnh viễn / dọn sạch qua `WindowManager`
+    /// (như menu thẻ), chụp lưới thùng rác, menu chuột phải (cố gắng), tìm kiếm và trạng thái trống. Trả thư viện về như cũ.
+    private static func trashScene(manager: WindowManager, dir: URL) async {
+        guard let c = manager.windows.first, let lib = c.orderedTabs.first(where: \.isLibrary) else { emit("TRASH no window"); return }
+        let library = manager.library
+        c.window.setContentSize(NSSize(width: 1280, height: 800))
+        library.emptyTrash()   // còn sót từ lần chạy trước
+        let start = library.notebooks.count
+        let a = try? library.createNotebook(title: "Rác — Giải tích", style: .blank, size: .a4Portrait, paperColor: .white)
+        let b = try? library.createWhiteboard(title: "Rác — Sơ đồ")
+        let o = try? library.createNotebook(title: "Rác — Đang mở", style: .blank, size: .a4Portrait, paperColor: .white)
+        guard let a, let b, let o else { emit("TRASH setup ok=false"); return }
+        let modifiedA = library.notebooks.first { $0.id == a }?.modified
+        emit("TRASH setup ok=\(library.notebooks.count == start + 3)")
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        func listed(_ id: UUID) -> Bool { library.notebooks.contains { $0.id == id } }
+
+        // delete-open: sổ đang mở ở một tab → xoá bị từ chối, báo "Đang mở — đóng sổ trước", sổ vẫn trong thư viện.
+        manager.openInNewTab(o, from: c)
+        for _ in 0..<60 where manager.editor(for: o) == nil { await wait(0.1) }
+        manager.reveal(tabID: lib.id)
+        let r = manager.trash(o, from: lib)
+        emit("TRASH delete-open refused=\(!r) msg=\(lib.errorMessage == CardMenuItems.openHint) listed=\(listed(o))")
+
+        // recent: đóng tab sổ O (vào "Tab đã đóng"); xoá sổ thì mục đó biến mất.
+        lib.errorMessage = nil
+        if let owner = manager.registry.owner(of: o) { c.closeTabFromCommand(owner) }
+        for _ in 0..<50 where manager.registry.owner(of: o) != nil { await wait(0.1) }
+        let before = manager.recentlyClosed.items.contains { $0.notebook == o }
+        manager.trash(o, from: lib)
+        let after = manager.recentlyClosed.items.contains { $0.notebook == o }
+        emit("TRASH recent before=\(before) after=\(after) trashed=\(library.trashed.contains { $0.id == o })")
+
+        // section: A xoá bây giờ, B xoá cách đây 12,5 ngày (còn 18 ngày).
+        manager.trash(a, from: lib)
+        manager.trash(b, from: lib, now: Date().addingTimeInterval(-12.5 * 24 * 3600))
+        lib.librarySection = .trash
+        await wait(1)
+        capture("trash.png", dir: dir)
+        let badges = LibraryFilter.filterTrash(library.trashed, query: "")
+            .map { "\($0.meta.title):\($0.daysLeft())" }.joined(separator: ",")
+        emit("TRASH section count=\(library.trashed.count) badges=\(badges)")
+
+        await trashMenu(c, dir: dir)
+
+        // search: "so do" (bỏ dấu) chỉ còn bảng "Rác — Sơ đồ".
+        lib.libraryQuery = "so do"
+        await wait(0.5)
+        capture("trash-search.png", dir: dir)
+        emit("TRASH search shown=\(LibraryFilter.filterTrash(library.trashed, query: lib.libraryQuery).count)")
+        lib.libraryQuery = ""
+        await wait(0.3)
+
+        let restored = manager.restoreFromTrash(a, from: lib)
+        let modifiedKept = library.notebooks.first { $0.id == a }?.modified == modifiedA && modifiedA != nil
+        emit("TRASH restore ok=\(restored) listed=\(listed(a)) modifiedKept=\(modifiedKept) trashCount=\(library.trashed.count)")
+        let purged = manager.purgeFromTrash(o, from: lib)
+        emit("TRASH purge-one ok=\(purged) trashCount=\(library.trashed.count)")
+        manager.emptyTrash(from: lib)
+        await wait(0.5)
+        capture("trash-empty.png", dir: dir)
+        emit("TRASH empty trashCount=\(library.trashed.count)")
+
+        manager.trash(a, from: lib)
+        library.emptyTrash()
+        lib.librarySection = .all
+        emit("TRASH cleanup same=\(library.notebooks.count == start && library.trashed.isEmpty)")
+    }
+
+    /// Chuột phải vào thẻ đầu của lưới thùng rác (vị trí ước lượng theo bố cục 1280×800), chụp thẻ + menu rồi đóng menu.
+    private static func trashMenu(_ c: InkWindowController, dir: URL) async {
+        guard let content = c.window.contentView else { emit("TRASH menu captured=false items=-"); return }
+        var items = "-"
+        var captured = false
+        var tracking = false
+        let token = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { note in
+            guard !tracking else { return }
+            tracking = true
+            let menu = note.object as? NSMenu
+            let timer = Timer(timeInterval: 0.3, repeats: false) { _ in
+                MainActor.assumeIsolated {
+                    items = menu?.items.filter { !$0.isSeparatorItem }.map(\.title).joined(separator: ",") ?? "-"
+                    captured = captureOwnWindows(around: c.window, localRect: CGRect(x: 232, y: 120, width: 520, height: 420),
+                                                 name: "trash-menu.png", dir: dir)
+                    menu?.cancelTracking()
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        let p = NSPoint(x: 220 + 32 + 110, y: content.frame.height - 270)
+        post(NSEvent.mouseEvent(with: .rightMouseDown, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                windowNumber: c.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        for _ in 0..<30 where !tracking { try? await Task.sleep(for: .milliseconds(100)) }
+        if tracking { for _ in 0..<30 where !captured { try? await Task.sleep(for: .milliseconds(100)) } }
+        emit("TRASH menu captured=\(captured) items=\(captured ? items : "-")")
+        try? await Task.sleep(for: .seconds(0.3))   // để menu đóng hẳn trước bước sau
+    }
+
+    /// Chụp vùng `localRect` (toạ độ nội dung cửa sổ, gốc trên-trái) kèm mọi cửa sổ của chính app đè lên nó (menu), ghép theo
+    /// thứ tự lớp. Không chụp cửa sổ của app khác.
+    private static func captureOwnWindows(around window: NSWindow, localRect: CGRect, name: String, dir: URL) -> Bool {
+        guard let content = window.contentView, let primary = NSScreen.screens.first else { return false }
+        let topLeft = window.convertToScreen(content.convert(NSRect(x: localRect.minX, y: content.bounds.height - localRect.maxY,
+                                                                    width: localRect.width, height: localRect.height), to: nil))
+        // Toạ độ Cocoa (gốc dưới-trái) → CG (gốc trên-trái màn hình chính).
+        let cg = CGRect(x: topLeft.minX, y: primary.frame.height - topLeft.maxY, width: topLeft.width, height: topLeft.height)
+        let windows = NSApp.windows.filter { $0.isVisible && $0.frame.intersects(topLeft) }
+            .sorted { $0.level.rawValue != $1.level.rawValue ? $0.level.rawValue < $1.level.rawValue : $0 === window && $1 !== window }
+        guard let base = WindowImage.capture(windowNumber: window.windowNumber, rect: cg) else { return false }
+        let scale = CGFloat(base.width) / cg.width
+        guard let ctx = CGContext(data: nil, width: base.width, height: base.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return false }
+        ctx.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
+        for w in windows where w !== window {
+            let f = w.frame.intersection(topLeft)
+            let wcg = CGRect(x: f.minX, y: primary.frame.height - f.maxY, width: f.width, height: f.height)
+            guard let img = WindowImage.capture(windowNumber: w.windowNumber, rect: wcg) else { continue }
+            // Vị trí trong ảnh ghép (gốc dưới-trái của CGContext).
+            ctx.draw(img, in: CGRect(x: (f.minX - topLeft.minX) * scale, y: (f.minY - topLeft.minY) * scale,
+                                     width: f.width * scale, height: f.height * scale))
+        }
+        guard let out = ctx.makeImage(),
+              let dest = CGImageDestinationCreateWithURL(dir.appendingPathComponent(name) as CFURL, "public.png" as CFString, 1, nil)
+        else { return false }
+        CGImageDestinationAddImage(dest, out, nil)
+        return CGImageDestinationFinalize(dest)
     }
 
     /// Đóng cửa sổ và thoát trên các sổ tay mới tạo (xoá ở cuối): (z) tab bận → đóng cửa sổ và thoát đều bị từ chối;

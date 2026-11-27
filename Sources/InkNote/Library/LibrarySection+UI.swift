@@ -3,12 +3,16 @@ import SwiftUI
 
 /// Chuỗi hiển thị (tiếng Việt) và biểu tượng cho mục thư viện / cách sắp xếp.
 extension LibrarySection {
+    /// Các mục duyệt sổ (thanh bên liệt kê chúng, rồi một đường kẻ, rồi mới tới "Đã xoá gần đây").
+    static let browsing: [LibrarySection] = [.all, .notebooks, .whiteboards, .recent]
+
     var title: String {
         switch self {
         case .all: return "Tất cả"
         case .notebooks: return "Sổ tay"
         case .whiteboards: return "Bảng trắng"
         case .recent: return "Gần đây"
+        case .trash: return "Đã xoá gần đây"
         }
     }
 
@@ -18,6 +22,7 @@ extension LibrarySection {
         case .notebooks: return "book.closed"
         case .whiteboards: return "scribble.variable"
         case .recent: return "clock"
+        case .trash: return "trash"
         }
     }
 
@@ -27,6 +32,7 @@ extension LibrarySection {
         case .notebooks: return "\(count) sổ tay"
         case .whiteboards: return "\(count) bảng trắng"
         case .recent: return "\(count) mục sửa trong 7 ngày qua"
+        case .trash: return count == 0 ? "Trống" : "\(count) mục · tự xoá sau 30 ngày"
         }
     }
 }

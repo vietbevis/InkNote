@@ -3,6 +3,8 @@ import Foundation
 /// Mục ở thanh bên thư viện.
 public enum LibrarySection: String, CaseIterable, Identifiable, Sendable {
     case all, notebooks, whiteboards, recent
+    /// "Đã xoá gần đây": không bao giờ chứa sổ đang sống (danh sách riêng, xem `filterTrash`).
+    case trash
     public var id: String { rawValue }
 }
 
@@ -30,10 +32,21 @@ public enum LibraryFilter {
         return sorted(matched, by: sort)
     }
 
-    public static func counts(_ metas: [NotebookMeta], now: Date = Date()) -> [LibrarySection: Int] {
+    public static func counts(_ metas: [NotebookMeta], trashCount: Int = 0, now: Date = Date()) -> [LibrarySection: Int] {
         var out: [LibrarySection: Int] = [:]
         for s in LibrarySection.allCases { out[s] = metas.reduce(0) { $0 + (belongs($1, to: s, now: now) ? 1 : 0) } }
+        out[.trash] = trashCount
         return out
+    }
+
+    /// Tìm trong thùng rác (cùng cách tách từ như `filter`); xoá gần nhất trước, hoà thì theo id.
+    public static func filterTrash(_ items: [TrashedNotebook], query: String) -> [TrashedNotebook] {
+        let tokens = searchTokens(query)
+        return items.filter { tokens.isEmpty || matches($0.meta.title, tokens: tokens) }
+            .sorted { a, b in
+                if a.deletedAt != b.deletedAt { return a.deletedAt > b.deletedAt }
+                return a.id.uuidString < b.id.uuidString
+            }
     }
 
     public static func belongs(_ m: NotebookMeta, to section: LibrarySection, now: Date) -> Bool {
@@ -42,6 +55,7 @@ public enum LibraryFilter {
         case .notebooks: return m.kind == .notebook
         case .whiteboards: return m.kind == .whiteboard
         case .recent: return now.timeIntervalSince(m.modified) <= recentInterval
+        case .trash: return false
         }
     }
 
@@ -102,5 +116,7 @@ public struct LibraryIndex: Sendable {
         return LibraryFilter.sorted(matched, by: sort)
     }
 
-    public func counts(now: Date = Date()) -> [LibrarySection: Int] { LibraryFilter.counts(metas, now: now) }
+    public func counts(trashCount: Int = 0, now: Date = Date()) -> [LibrarySection: Int] {
+        LibraryFilter.counts(metas, trashCount: trashCount, now: now)
+    }
 }

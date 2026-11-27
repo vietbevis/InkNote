@@ -56,7 +56,12 @@ final class WindowManager: ObservableObject {
     static let recentlyClosedFile = "recently-closed.json"
 
     private init() {
+        #if DEBUG
+        // SNAP (có INKNOTE_SNAPSHOT_DIR): xoá vĩnh viễn thì xoá hẳn, không đẩy vào Thùng rác macOS của người dùng.
+        let library = LibraryStore(moveToTrash: SnapshotDriver.directory == nil)
+        #else
         let library = LibraryStore()
+        #endif
         self.library = library
         recentlyClosed = RecentlyClosedStore(storage: FileRecentlyClosedStorage(
             url: library.root.appendingPathComponent(Self.recentlyClosedFile)))
@@ -77,6 +82,59 @@ final class WindowManager: ObservableObject {
         tab.errorMessage = Self.libraryBusyMessage
         return true
     }
+
+    // MARK: - Đã xoá gần đây
+
+    /// Xoá sổ = chuyển vào "Đã xoá gần đây" (không hỏi). Từ chối khi thư viện bận hoặc sổ đang mở ở một tab; lỗi thì báo ở `tab`.
+    @discardableResult
+    func trash(_ notebook: UUID, from tab: TabModel, now: Date = Date()) -> Bool {
+        guard !refuseIfLibraryBusy(tab) else { return false }
+        guard registry.owner(of: notebook) == nil else {
+            tab.errorMessage = CardMenuItems.openHint
+            return false
+        }
+        let title = library.notebooks.first { $0.id == notebook }?.title ?? ""
+        guard library.delete(notebook, now: now) else {
+            tab.errorMessage = "Không xoá được “\(displayTitle(title))”."
+            return false
+        }
+        recentlyClosed.remove(notebook: notebook)   // sổ đã vào thùng rác: không còn gì để "mở lại"
+        return true
+    }
+
+    @discardableResult
+    func restoreFromTrash(_ notebook: UUID, from tab: TabModel) -> Bool {
+        guard !refuseIfLibraryBusy(tab) else { return false }
+        let title = displayTitle(library.trashed.first { $0.id == notebook }?.meta.title ?? "")
+        switch library.restore(notebook) {
+        case .restored: return true
+        case .alreadyInLibrary:
+            tab.errorMessage = "Không khôi phục được “\(title)”: thư viện đã có một sổ cùng mã."
+        case .failed:
+            tab.errorMessage = "Không khôi phục được “\(title)”."
+        }
+        return false
+    }
+
+    @discardableResult
+    func purgeFromTrash(_ notebook: UUID, from tab: TabModel) -> Bool {
+        guard !refuseIfLibraryBusy(tab) else { return false }
+        let title = displayTitle(library.trashed.first { $0.id == notebook }?.meta.title ?? "")
+        guard library.purge(notebook) else {
+            tab.errorMessage = "Không xoá vĩnh viễn được “\(title)”."
+            return false
+        }
+        return true
+    }
+
+    func emptyTrash(from tab: TabModel) {
+        guard !refuseIfLibraryBusy(tab) else { return }
+        let total = library.trashed.count
+        let failed = total - library.emptyTrash()
+        if failed > 0 { tab.errorMessage = "Không dọn sạch được \(failed) mục." }
+    }
+
+    private func displayTitle(_ title: String) -> String { title.isEmpty ? TabModel.untitled : title }
 
     /// Sổ đang là đích của tác vụ thư viện (đổi tên) → báo ở `tab` và trả `true`.
     private func refuseIfBeingRewritten(_ notebook: UUID, _ tab: TabModel) -> Bool {

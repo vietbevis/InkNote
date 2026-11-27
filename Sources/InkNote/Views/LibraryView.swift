@@ -15,7 +15,8 @@ struct LibraryView: View {
     @State private var result: Result?
     @State private var renaming: NotebookMeta?
     @State private var renameText = ""
-    @State private var pendingDelete: NotebookMeta?
+    @State private var pendingPurge: TrashedNotebook?
+    @State private var confirmEmptyTrash = false
     @Environment(\.tabIsSelected) private var isSelected
 
     init(tab: TabModel) {
@@ -34,6 +35,7 @@ struct LibraryView: View {
     private struct Result {
         var index: LibraryIndex
         var items: [NotebookMeta]
+        var trash: [TrashedNotebook]
         var counts: [LibrarySection: Int]
     }
 
@@ -42,7 +44,8 @@ struct LibraryView: View {
         let now = Date()
         result = Result(index: index,
                         items: index.filter(section: section, query: debouncedQuery, sort: sort, now: now),
-                        counts: index.counts(now: now))
+                        trash: LibraryFilter.filterTrash(library.trashed, query: debouncedQuery),
+                        counts: index.counts(trashCount: library.trashed.count, now: now))
     }
 
     var body: some View {
@@ -51,22 +54,36 @@ struct LibraryView: View {
             let index = LibraryIndex(library.notebooks)
             let now = Date()
             return Result(index: index, items: index.filter(section: section, query: debouncedQuery, sort: sort, now: now),
-                          counts: index.counts(now: now))
+                          trash: LibraryFilter.filterTrash(library.trashed, query: debouncedQuery),
+                          counts: index.counts(trashCount: library.trashed.count, now: now))
         }()
         let items = r.items
+        let trash = r.trash
         let counts = r.counts
+        let inTrash = section == .trash
+        let now = Date()
         HStack(spacing: 0) {
             LibrarySidebar(section: $tab.librarySection, counts: counts, root: library.root)
             VStack(spacing: 0) {
-                LibraryHeader(section: section, count: items.count, query: $tab.libraryQuery, sort: $tab.librarySort,
+                LibraryHeader(section: section, count: inTrash ? trash.count : items.count,
+                              query: $tab.libraryQuery, sort: $tab.librarySort,
                               busy: libraryBusy,
-                              onNewNotebook: newNotebook, onNewWhiteboard: newWhiteboard, onImport: importDocument)
-                if items.isEmpty {
+                              onNewNotebook: newNotebook, onNewWhiteboard: newWhiteboard, onImport: importDocument,
+                              canEmptyTrash: !library.trashed.isEmpty, onEmptyTrash: { confirmEmptyTrash = true })
+                if inTrash ? trash.isEmpty : items.isEmpty {
                     LibraryEmptyState(section: section, query: debouncedQuery,
                                       onNewNotebook: newNotebook, onNewWhiteboard: newWhiteboard,
                                       onImport: importDocument, onClearSearch: { tab.libraryQuery = "" })
+                } else if inTrash {
+                    LibraryGrid(items: trash) { item in
+                        TrashCard(item: item, thumbnailURL: library.trashThumbnailURL(for: item.id),
+                                  version: library.thumbnailVersion, now: now, actions: trashActions(for: item))
+                    }
                 } else {
-                    LibraryGrid(items: items, library: library, actions: actions(for:))
+                    LibraryGrid(items: items) { nb in
+                        NotebookCard(meta: nb, thumbnailURL: library.thumbnailURL(for: nb.id),
+                                     version: library.thumbnailVersion, actions: actions(for: nb))
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -74,6 +91,7 @@ struct LibraryView: View {
         }
         .onAppear { recompute(rebuildIndex: true) }
         .onChange(of: library.notebooks) { recompute(rebuildIndex: true) }
+        .onChange(of: library.trashed) { recompute(rebuildIndex: false) }
         .onChange(of: section) { recompute(rebuildIndex: false) }
         .onChange(of: sort) { recompute(rebuildIndex: false) }
         .onChange(of: debouncedQuery) { recompute(rebuildIndex: false) }
@@ -99,19 +117,23 @@ struct LibraryView: View {
             }
             Button("Huỷ", role: .cancel) { renaming = nil }
         }
-        .confirmationDialog("Xoá “\(pendingDelete?.title ?? "")”?",
-                            isPresented: Binding(get: { pendingDelete != nil },
-                                                 set: { if !$0 { pendingDelete = nil } }).whenSelected(isSelected),
-                            presenting: pendingDelete) { nb in
-            Button("Chuyển vào Thùng rác", role: .destructive) {
-                if !manager.refuseIfLibraryBusy(tab), !refuseIfOpen(nb.id) { library.delete(nb.id) }
-            }
-        } message: { nb in
-            Text("“\(nb.title)” sẽ được chuyển vào Thùng rác của macOS, bạn vẫn khôi phục được.")
+        .confirmationDialog("Xoá vĩnh viễn “\(pendingPurge?.meta.title ?? "")”?",
+                            isPresented: Binding(get: { pendingPurge != nil },
+                                                 set: { if !$0 { pendingPurge = nil } }).whenSelected(isSelected),
+                            presenting: pendingPurge) { item in
+            Button("Xoá vĩnh viễn", role: .destructive) { manager.purgeFromTrash(item.id, from: tab) }
+        } message: { _ in
+            Text("Sổ sẽ rời InkNote và được chuyển vào Thùng rác của macOS.")
+        }
+        .confirmationDialog("Dọn sạch Đã xoá gần đây?",
+                            isPresented: $confirmEmptyTrash.whenSelected(isSelected)) {
+            Button("Dọn sạch", role: .destructive) { manager.emptyTrash(from: tab) }
+        } message: {
+            Text("\(library.trashed.count) mục sẽ rời InkNote và được chuyển vào Thùng rác của macOS.")
         }
     }
 
-    /// Sổ đã được mở ở một tab nào đó trong lúc hộp thoại đổi tên/xoá đang hiện → báo "Đang mở — đóng sổ trước".
+    /// Sổ đã được mở ở một tab nào đó trong lúc hộp thoại đổi tên đang hiện → báo "Đang mở — đóng sổ trước".
     private func refuseIfOpen(_ id: UUID) -> Bool {
         guard registry.owner(of: id) != nil else { return false }
         tab.errorMessage = CardMenuItems.openHint
@@ -124,9 +146,15 @@ struct LibraryView: View {
                     openInNewWindow: { manager.openInNewWindow(nb.id) },
                     rename: { if !manager.refuseIfLibraryBusy(tab) { renameText = nb.title; renaming = nb } },
                     duplicate: { duplicate(nb) },
-                    delete: { if !manager.refuseIfLibraryBusy(tab) { pendingDelete = nb } },
+                    delete: { manager.trash(nb.id, from: tab) },
                     isOpenElsewhere: registry.owner(of: nb.id) != nil,
                     isLibraryBusy: libraryBusy)
+    }
+
+    private func trashActions(for item: TrashedNotebook) -> TrashCardActions {
+        TrashCardActions(restore: { manager.restoreFromTrash(item.id, from: tab) },
+                         purge: { if !manager.refuseIfLibraryBusy(tab) { pendingPurge = item } },
+                         isLibraryBusy: libraryBusy)
     }
 
     private func duplicate(_ nb: NotebookMeta) {

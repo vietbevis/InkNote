@@ -11,6 +11,8 @@ struct LibraryHeader: View {
     let onNewNotebook: () -> Void
     let onNewWhiteboard: () -> Void
     let onImport: () -> Void
+    let canEmptyTrash: Bool
+    let onEmptyTrash: () -> Void
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -27,8 +29,14 @@ struct LibraryHeader: View {
             Spacer(minLength: 16)
             SearchField(text: $query, prompt: "Tìm theo tên")
                 .frame(minWidth: 160, idealWidth: 240, maxWidth: 240)
-            sortMenu
-            newMenu
+            if section == .trash {
+                // Thùng rác luôn xếp theo ngày xoá nên không có menu sắp xếp / "Mới".
+                PillButton(title: "Dọn sạch", symbol: "trash", kind: .danger, action: onEmptyTrash)
+                    .disabled(!canEmptyTrash || busy)
+            } else {
+                sortMenu
+                newMenu
+            }
         }
         .padding(.leading, 32)
         .padding(.trailing, 24)
