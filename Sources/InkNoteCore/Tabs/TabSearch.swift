@@ -52,6 +52,16 @@ public enum TabSearch {
         return "\(Int(seconds / 86400)) ngày"
     }
 
+    /// Subtitle of a recently-closed row, same buckets as `lastViewedLabel`: < 60 s (or negative) → "vừa đóng";
+    /// < 1 h → "đóng N phút trước"; < 24 h → "đóng N giờ trước"; else "đóng N ngày trước". N rounds down.
+    public static func closedLabel(_ date: Date, now: Date) -> String {
+        let seconds = now.timeIntervalSince(date)
+        if seconds < 60 { return "vừa đóng" }
+        if seconds < 3600 { return "đóng \(Int(seconds / 60)) phút trước" }
+        if seconds < 86400 { return "đóng \(Int(seconds / 3600)) giờ trước" }
+        return "đóng \(Int(seconds / 86400)) ngày trước"
+    }
+
     private static func matches(_ title: String, tokens: [String]) -> Bool {
         guard !tokens.isEmpty else { return true }
         let t = LibraryFilter.normalize(title)

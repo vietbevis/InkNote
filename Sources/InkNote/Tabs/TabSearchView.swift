@@ -145,7 +145,8 @@ struct TabSearchView: View {
                 if !model.openRows.isEmpty {
                     header { Text("Tab đang mở") }
                     ForEach(Array(model.openRows.enumerated()), id: \.element.id) { index, item in
-                        row(index, symbol: Self.symbol(item.kind), title: item.title, date: item.lastViewed,
+                        row(index, symbol: Self.symbol(item.kind), title: item.title,
+                            subtitle: TabSearch.lastViewedLabel(item.lastViewed, now: Date()),
                             onClose: { model.close(openTab: item.id) }) {
                             model.activate(openTab: item.id)
                         }
@@ -168,7 +169,8 @@ struct TabSearchView: View {
                     if model.closedExpanded {
                         let offset = model.openRows.count
                         ForEach(Array(model.closedRows.enumerated()), id: \.element.notebook) { index, item in
-                            row(offset + index, symbol: Self.symbol(item.kind), title: item.title, date: item.closedAt,
+                            row(offset + index, symbol: Self.symbol(item.kind), title: item.title,
+                                subtitle: TabSearch.closedLabel(item.closedAt, now: Date()),
                                 onClose: nil) {
                                 model.reopen(item)
                             }
@@ -187,7 +189,7 @@ struct TabSearchView: View {
             .frame(maxWidth: .infinity, minHeight: Self.headerHeight, alignment: .leading)
     }
 
-    private func row(_ index: Int, symbol: String, title: String, date: Date, onClose: (() -> Void)?,
+    private func row(_ index: Int, symbol: String, title: String, subtitle: String, onClose: (() -> Void)?,
                      action: @escaping () -> Void) -> some View {
         let highlighted = model.highlight == index
         let hovered = hoveredRow == index
@@ -202,7 +204,7 @@ struct TabSearchView: View {
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Text(TabSearch.lastViewedLabel(date, now: Date()))
+                Text(subtitle)
                     .font(Theme.Fonts.caption)
                     .foregroundStyle(Theme.textSecondary)
             }

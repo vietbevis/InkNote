@@ -69,4 +69,18 @@ final class TabSearchTests: XCTestCase {
         XCTAssertEqual(label(86400), "1 ngày")
         XCTAssertEqual(label(259200), "3 ngày")
     }
+
+    func testClosedLabel() {
+        func label(_ ago: TimeInterval) -> String { TabSearch.closedLabel(now - ago, now: now) }
+        XCTAssertEqual(label(0), "vừa đóng")
+        XCTAssertEqual(label(59), "vừa đóng")
+        XCTAssertEqual(label(-30), "vừa đóng")
+        XCTAssertEqual(label(60), "đóng 1 phút trước")
+        XCTAssertEqual(label(310), "đóng 5 phút trước")
+        XCTAssertEqual(label(3599), "đóng 59 phút trước")
+        XCTAssertEqual(label(3600), "đóng 1 giờ trước")
+        XCTAssertEqual(label(86399), "đóng 23 giờ trước")
+        XCTAssertEqual(label(86400), "đóng 1 ngày trước")
+        XCTAssertEqual(label(259200), "đóng 3 ngày trước")
+    }
 }
