@@ -18,6 +18,8 @@ import SwiftUI
 ///   `PROBE keep-…`, ảnh `keep-board-after-hidden.png`, `keep-notebook-after-hidden.png`);
 /// - `tabanim`: hoạt ảnh thanh tab khi mở, đóng (✕ / ⌘W), bỏ giữ bề rộng, chọn, đổi tên, thả, kéo ra, gộp vào đầu
 ///   thanh (log `TABANIM …`, ảnh `tabanim-<bước>.png`: 6 khung của thanh cách nhau ~50 ms);
+/// - `tabsearch`: Tìm tab (⌄ / ⇧⌘A): lọc, phím, mở tab ở cửa sổ khác, ✕, đã đóng gần đây, mở lại, bấm tab đóng
+///   popover, lề đầu thanh (log `TABSEARCH …`, `PROBE search-button …`, ảnh `tabsearch-*.png`);
 /// - `lifecycle` (chỉ chạy khi chọn riêng): đóng cửa sổ / thoát app khi bận, khi lưu được, khi lưu lỗi (log `TABS`/`TERM`).
 @MainActor
 enum SnapshotDriver {
@@ -80,6 +82,7 @@ enum SnapshotDriver {
             if shouldRun("drag") { await dragScene(manager: manager, dir: dir) }
             if shouldRun("keep") { await keepScene(manager: manager, dir: dir) }
             if shouldRun("tabanim") { await tabanimScene(manager: manager, dir: dir) }
+            if shouldRun("tabsearch") { await tabsearchScene(manager: manager, dir: dir) }
             // `lifecycle` đóng mọi editor (`.terminateNow`): không nằm trong lượt chạy mặc định.
             if ProcessInfo.processInfo.environment[onlyVariable] == "lifecycle" { await lifecycleScene(manager: manager) }
             NSApp.terminate(nil)
@@ -1523,6 +1526,265 @@ enum SnapshotDriver {
         emit("PROBE keep-close-hidden hostRemoved=\(hostingView != nil && hostingView?.superview == nil) "
              + "closed=\(closed && editor.isClosed && k.c1.tabs[tab.id] == nil) released=\(manager.registry.owner(of: meta.id) == nil) "
              + "freed=\(hostFreed()) selected=\(k.c1.selectedTab === k.pdf ? "same" : k.c1.selectedTab?.title ?? "none")")
+    }
+
+    // MARK: - Tìm tab (cảnh `tabsearch`)
+
+    /// Ghép các ảnh chồng lên nhau (cách nhau 8 px, nền trong suốt), lưu PNG.
+    private static func saveStack(_ images: [CGImage?], to url: URL) {
+        let list = images.compactMap { $0 }
+        guard !list.isEmpty else { return }
+        let gap = 8
+        let width = list.map(\.width).max() ?? 0
+        let height = list.map(\.height).reduce(0, +) + gap * (list.count - 1)
+        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        var y = height
+        for image in list {
+            y -= image.height
+            ctx.draw(image, in: CGRect(x: 0, y: y, width: image.width, height: image.height))
+            y -= gap
+        }
+        guard let out = ctx.makeImage(),
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(dest, out, nil)
+        CGImageDestinationFinalize(dest)
+    }
+
+    /// Tìm tab trên thư viện mẫu: cửa sổ A (thư viện + "Ghi chép viết tay"), cửa sổ B ("Bảng trắng 50k nét"). Bấm ⌄
+    /// (không kéo cửa sổ, mở popover), ⇧⌘A qua menu, lọc, ↑/↓/Esc, Return mở tab ở cửa sổ B, ✕ đóng tab ở A, đã đóng
+    /// gần đây (lưu file), mở lại (sổ đã đóng, sổ đang mở ở B, sổ không còn), bấm tab đóng popover, lề đầu thanh
+    /// thường / toàn màn hình (log `TABSEARCH …`, `PROBE search-button …`, ảnh `tabsearch-*.png`; `tabsearch-button.png`:
+    /// đầu thanh lúc thường / rê chuột / popover mở, từ trên xuống).
+    private static func tabsearchScene(manager: WindowManager, dir: URL) async {
+        guard let a = manager.windows.first, let libA = a.orderedTabs.first(where: \.isLibrary) else {
+            emit("TABSEARCH no window"); return
+        }
+        let library = manager.library
+        let model = a.tabSearch
+        manager.recentlyClosed.removeAll()   // file trong thư viện mẫu còn từ lần chạy trước
+        a.window.setContentSize(NSSize(width: 1280, height: 800))
+        guard let noteMeta = library.notebooks.first(where: { $0.title == "Ghi chép viết tay" }),
+              let boardMeta = library.notebooks.first(where: { $0.title == "Bảng trắng 50k nét" }) else {
+            emit("TABSEARCH no samples"); return
+        }
+        manager.reveal(tabID: libA.id)
+        let noteTab = TabModel()
+        a.insertTabAfterSelected(noteTab)
+        manager.open(noteMeta.id, in: noteTab)
+        for _ in 0..<60 where noteTab.editor == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        let b = manager.newWindow()
+        guard let boardTab = b.selectedTab else { emit("TABSEARCH no window B"); return }
+        manager.open(boardMeta.id, in: boardTab)
+        for _ in 0..<60 where boardTab.editor == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        manager.reveal(tabID: libA.id)
+        try? await Task.sleep(for: .seconds(1))
+
+        func settle() async { try? await Task.sleep(for: .milliseconds(400)) }
+        /// Chip ⌄ (khung đo trong view, gốc trên-trái cửa sổ) so với `reference` (tâm dọc đèn giao thông đo từ khung nút
+        /// thật; toàn màn hình: giữa thanh): lệch tâm ≤ 1 pt, cách đáy thanh ≥ 5 pt.
+        func chipLine(_ name: String, reference: CGFloat) -> String {
+            let chip = model.debugChipFrame
+            let delta = abs(chip.midY - reference), gap = TabBarGeometry.height - chip.maxY
+            return "PROBE \(name) midYDelta=\(String(format: "%.1f", delta)) bottomGap=\(String(format: "%.1f", gap)) "
+                + "ok=\(delta <= 1 && gap >= 5 && chip.height > 0)"
+        }
+        func lightsMidY() -> CGFloat {
+            guard let button = a.window.standardWindowButton(.closeButton), let parent = button.superview else { return -1 }
+            return a.window.frame.height - parent.convert(button.frame, to: nil).midY
+        }
+        /// Khoảng đầu thanh tab của A (đèn giao thông, ⌄, đầu tab thứ nhất), 160 × 36 pt.
+        func leadingArea() -> CGImage? {
+            let f = a.window.frame
+            let top = (NSScreen.screens.first?.frame.height ?? 0) - f.maxY
+            return WindowImage.capture(windowNumber: a.window.windowNumber,
+                                       rect: CGRect(x: f.minX, y: top, width: 160, height: TabBarGeometry.height))
+        }
+        func popover() -> NSWindow? {
+            NSApp.windows.first { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
+        }
+        /// ⇧⌘A (keyCode 0) qua menu chính, như `MenuProbe`. Sự kiện dựng từ `CGEvent` (ký tự theo bàn phím thật):
+        /// `NSEvent.keyEvent` có ⇧ không khớp mục menu của SwiftUI (`"a"` + ⇧⌘) như phím thật.
+        func shortcut() -> Bool {
+            let cg = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)
+            cg?.flags = [.maskCommand, .maskShift]
+            return cg.flatMap(NSEvent.init(cgEvent:)).map { NSApp.mainMenu?.performKeyEquivalent(with: $0) ?? false } ?? false
+        }
+        /// Phím (không bổ trợ) gửi cho cửa sổ của popover.
+        func key(_ code: UInt16) {
+            guard let w = popover() else { return }
+            let chars: String
+            switch code {
+            case 125: chars = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+            case 126: chars = String(UnicodeScalar(NSUpArrowFunctionKey)!)
+            case 36: chars = "\r"
+            default: chars = "\u{1b}"
+            }
+            post(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                  timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                  context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false,
+                                  keyCode: code))
+            post(NSEvent.keyEvent(with: .keyUp, location: .zero, modifierFlags: [],
+                                  timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                  context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false,
+                                  keyCode: code))
+        }
+
+        // Bấm ⌄ như bấm tab: nằm ngoài vùng WindowServer tự kéo cửa sổ, cửa sổ không dời, popover mở.
+        do {
+            let window = a.window
+            let g = a.tabBarGeometry
+            let p = NSPoint(x: g.leadingInset - TabBarGeometry.searchButtonWidth / 2,
+                            y: window.frame.height - (TabBarGeometry.tabTopInset + TabItemView.height / 2))
+            let hit = window.contentView?.superview?.hitTest(p).map { String(describing: type(of: $0)) } ?? "nil"
+            let drags = windowServerDrags(window, at: p)
+            let origin = window.frame.origin
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                post(NSEvent.mouseEvent(with: type, location: p, modifierFlags: [],
+                                        timestamp: ProcessInfo.processInfo.systemUptime,
+                                        windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                        clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1))
+                await pause()
+            }
+            await settle()
+            emit(chipLine("tabsearch-button", reference: lightsMidY()))
+            emit("PROBE search-button drags=\(drags) moved=\(window.frame.origin != origin) open=\(model.isOpen) "
+                 + "popover=\(popover() != nil) hit=\(String(hit.prefix(24)))")
+            capture("tabsearch-bar-open.png", dir: dir, window: window)
+            let open = leadingArea()
+            model.isOpen = false
+            for _ in 0..<15 where popover() != nil { try? await Task.sleep(for: .milliseconds(100)) }
+            // Con trỏ ra xa rồi rê vào ⌄: `CGEvent` gửi riêng cho app (`postToPid`, con trỏ thật đứng yên), toạ độ màn
+            // hình gốc trên-trái.
+            func move(_ q: NSPoint) {
+                let screenTop = NSScreen.screens.first?.frame.height ?? 0
+                let g = CGPoint(x: window.frame.minX + q.x, y: screenTop - (window.frame.minY + q.y))
+                CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: g, mouseButton: .left)?
+                    .postToPid(getpid())
+            }
+            move(NSPoint(x: window.frame.width / 2, y: window.frame.height / 2))
+            await settle()
+            capture("tabsearch-bar.png", dir: dir, window: window)
+            let normal = leadingArea()
+            move(p)
+            await settle()
+            capture("tabsearch-bar-hover.png", dir: dir, window: window)
+            let hover = leadingArea()
+            move(NSPoint(x: window.frame.width / 2, y: window.frame.height / 2))
+            saveStack([normal, hover, open], to: dir.appendingPathComponent("tabsearch-button.png"))
+            await settle()
+        }
+
+        let handled = shortcut()
+        await settle()
+        emit("TABSEARCH shortcut handled=\(handled) open=\(model.isOpen)")
+
+        emit("TABSEARCH open rows=\(model.openRows.count) windows=\(Set(model.openRows.map(\.window)).count) "
+             + "first=\(model.openRows.first?.title ?? "none") closed=\(model.closedRows.count)")
+        if let w = popover() { capture("tabsearch-empty.png", dir: dir, window: w) }
+
+        model.query = "GHI CHEP"
+        await settle()
+        emit("TABSEARCH filter rows=\(model.openRows.count) title=\(model.openRows.first?.title ?? "none") "
+             + "highlight=\(model.highlight.map(String.init) ?? "nil")")
+        if let w = popover() { capture("tabsearch-filtered.png", dir: dir, window: w) }
+
+        model.query = ""
+        await settle()
+        key(125)
+        await settle()
+        let down = model.highlight
+        key(126)
+        await settle()
+        let up = model.highlight
+        key(53)
+        await settle()
+        for _ in 0..<15 where popover() != nil { try? await Task.sleep(for: .milliseconds(100)) }   // hoạt ảnh đóng
+        emit("TABSEARCH keys down=\(down.map(String.init) ?? "nil") up=\(up.map(String.init) ?? "nil") "
+             + "esc-closed=\(!model.isOpen && popover() == nil)")
+
+        _ = shortcut()
+        await settle()
+        model.query = "bang trang"
+        await settle()
+        key(36)
+        await settle()
+        emit("TABSEARCH activate front=\(manager.front === b ? "B" : manager.front === a ? "A" : "?") "
+             + "selected=\(manager.front?.selectedTab?.title ?? "none") open=\(model.isOpen)")
+
+        manager.reveal(tabID: libA.id)
+        await settle()
+        _ = shortcut()
+        await settle()
+        model.close(openTab: noteTab.id)
+        await settle()
+        emit("TABSEARCH close-x closed=\(a.tabs[noteTab.id] == nil) tabsA=\(a.strip.count) rows=\(model.openRows.count) "
+             + "open=\(model.isOpen)")
+
+        let reloaded = RecentlyClosedStore(storage: FileRecentlyClosedStorage(
+            url: library.root.appendingPathComponent(WindowManager.recentlyClosedFile)))
+        emit("TABSEARCH recent count=\(manager.recentlyClosed.items.count) "
+             + "first=\(manager.recentlyClosed.items.first?.title ?? "none") "
+             + "persisted=\(reloaded.items == manager.recentlyClosed.items && !reloaded.items.isEmpty)")
+        if let w = popover() { capture("tabsearch-closed.png", dir: dir, window: w) }
+
+        func listed(_ id: UUID) -> Bool { manager.recentlyClosed.items.contains { $0.notebook == id } }
+        if let item = model.closedRows.first { model.reopen(item) }
+        for _ in 0..<60 where manager.editor(for: noteMeta.id) == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        await settle()
+        let reopened = manager.registry.owner(of: noteMeta.id)
+        emit("TABSEARCH reopen window=\(reopened.flatMap(manager.controller(containing:)) === a ? "A" : "?") "
+             + "selected=\(a.selectedTab?.title ?? "none") tabsA=\(a.strip.count) listed=\(listed(noteMeta.id)) "
+             + "open=\(model.isOpen)")
+
+        let board = ClosedTab(notebook: boardMeta.id, title: boardMeta.title, kind: .whiteboard,
+                              closedAt: manager.tabViews.now())
+        manager.recentlyClosed.record(board)
+        model.reopen(board)
+        await settle()
+        emit("TABSEARCH reopen-open front=\(manager.front === b ? "B" : "?") tabsA=\(a.strip.count) "
+             + "tabsB=\(b.strip.count) listed=\(listed(boardMeta.id))")
+
+        let missing = ClosedTab(notebook: UUID(), title: "Sổ đã xoá", kind: .notebook, closedAt: manager.tabViews.now())
+        manager.recentlyClosed.record(missing)
+        model.reopen(missing)
+        await settle()
+        emit("TABSEARCH reopen-missing tabsA=\(a.strip.count) listed=\(listed(missing.notebook)) "
+             + "error=\(a.selectedTab?.errorMessage == WindowManager.missingNotebookMessage)")
+        a.selectedTab?.errorMessage = nil
+
+        // Bấm tab khi popover mở: `TabDragController.begin` đóng nó; đang kéo thì ⇧⌘A bị bỏ qua.
+        manager.reveal(tabID: libA.id)
+        await settle()
+        _ = shortcut()
+        await settle()
+        let p = tabCenter(a, 0)
+        press(a, p)
+        await settle()
+        let active = manager.drag.isActive
+        model.toggle()
+        let toggledDuringDrag = model.isOpen
+        post(screenMouse(.leftMouseUp, p))
+        await settle()
+        emit("TABSEARCH drag-start open=\(model.isOpen)")
+        emit("PROBE tabsearch-drag-toggle active=\(active) opened=\(toggledDuringDrag)")
+
+        let normal = Int(a.tabBarGeometry.leadingInset)
+        a.window.toggleFullScreen(nil)
+        try? await Task.sleep(for: .seconds(2))
+        let full = Int(a.tabBarGeometry.leadingInset)
+        emit(chipLine("tabsearch-button-fullscreen", reference: TabBarGeometry.height / 2))
+        if let crop = leadingArea() { saveStack([crop], to: dir.appendingPathComponent("tabsearch-button-fullscreen.png")) }
+        a.window.toggleFullScreen(nil)
+        try? await Task.sleep(for: .seconds(2))
+        emit("TABSEARCH inset normal=\(normal) fullscreen=\(full)")
+
+        // Dọn: đóng B và tab vừa mở lại, xoá danh sách đã đóng.
+        b.window.performClose(nil)
+        if let reopened { a.closeTab(reopened) }
+        try? await Task.sleep(for: .seconds(0.5))
+        manager.recentlyClosed.removeAll()
     }
 
     /// Đóng cửa sổ và thoát trên các sổ tay mới tạo (xoá ở cuối): (z) tab bận → đóng cửa sổ và thoát đều bị từ chối;

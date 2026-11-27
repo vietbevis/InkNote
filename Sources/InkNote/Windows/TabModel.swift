@@ -59,6 +59,15 @@ final class TabModel: ObservableObject, Identifiable {
         return nil
     }
 
+    /// Sổ của tab: `.opening(id)` → id, `.editor(e)` → `e.id`, `.library` → nil.
+    var notebookID: UUID? {
+        switch content {
+        case .library: return nil
+        case .opening(let id): return id
+        case .editor(let e): return e.id
+        }
+    }
+
     var isLibrary: Bool {
         if case .library = content { return true }
         return false

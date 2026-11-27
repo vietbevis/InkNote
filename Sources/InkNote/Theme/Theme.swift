@@ -79,7 +79,8 @@ enum Theme {
     enum Chrome {
         static let tabBarHeight: CGFloat = TabBarGeometry.height
         static let topBarHeight: CGFloat = 48
-        static let trafficLightInset: CGFloat = 78
+        /// Mép phải của ba nút đèn giao thông (18 + 2 × 20 + 14, `TrafficLights.layoutTopBar`); ⌄ Tìm tab nằm ngay sau.
+        static let trafficLightInset: CGFloat = 72
     }
 
     // MARK: Font

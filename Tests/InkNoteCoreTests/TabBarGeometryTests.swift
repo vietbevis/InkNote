@@ -20,7 +20,7 @@ final class TabBarGeometryTests: XCTestCase {
         let geo = g(1280, 10)
         XCTAssertTrue(geo.overflows)
         XCTAssertEqual(geo.tabWidth, 120)
-        XCTAssertEqual(geo.viewportWidth, 1162)
+        XCTAssertEqual(geo.viewportWidth, 1194)
         XCTAssertEqual(geo.contentWidth, 1232)
     }
 
@@ -31,8 +31,17 @@ final class TabBarGeometryTests: XCTestCase {
     }
 
     func testFullScreenInset() {
-        XCTAssertEqual(TabBarGeometry.leadingInset(isFullScreen: true, trafficLightInset: 78), 12)
-        XCTAssertEqual(TabBarGeometry.leadingInset(isFullScreen: false, trafficLightInset: 78), 78)
+        XCTAssertEqual(TabBarGeometry.leadingInset(isFullScreen: true, trafficLightInset: 78), 54)
+        XCTAssertEqual(TabBarGeometry.leadingInset(isFullScreen: false, trafficLightInset: 78), 120)
+    }
+
+    func testOverflowUsesWholeBarWidth() {
+        XCTAssertEqual(g(1280, 10).viewportWidth, 1280 - 78 - TabBarGeometry.trailingPadding)
+    }
+
+    func testSearchButtonInsetNarrowsTabs() {
+        let inset = TabBarGeometry.leadingInset(isFullScreen: false, trafficLightInset: 78)
+        XCTAssertEqual(TabBarGeometry(barWidth: 1280, leadingInset: inset, slots: 8).tabWidth, 140, accuracy: 0.001)
     }
 
     func testZeroSlotsAndTinyWidthAreSafe() {
@@ -65,9 +74,9 @@ final class TabBarGeometryTests: XCTestCase {
 
     func testRevealAndClampOffset() {
         let geo = g(1280, 10)
-        XCTAssertEqual(geo.revealOffset(for: 9, current: 0), 38)
+        XCTAssertEqual(geo.revealOffset(for: 9, current: 0), 6)
         XCTAssertEqual(geo.revealOffset(for: 0, current: 70), 0)
-        XCTAssertEqual(geo.clampedOffset(500), 70)
+        XCTAssertEqual(geo.clampedOffset(500), 38)
         XCTAssertEqual(geo.clampedOffset(-5), 0)
     }
 

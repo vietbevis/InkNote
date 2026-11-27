@@ -25,6 +25,8 @@ final class WindowManager: ObservableObject {
 
     let library: LibraryStore
     let registry = OpenNotebookRegistry()
+    /// Tab sổ đã đóng gần đây (Tìm tab), lưu cạnh thư viện: `library.root/recently-closed.json`.
+    let recentlyClosed: RecentlyClosedStore
     /// Kéo tab (một lúc chỉ một tab được kéo, trong mọi cửa sổ).
     let drag = TabDragController()
     /// Menu lệnh quan sát đối tượng này (xem `MenuTarget`).
@@ -50,9 +52,14 @@ final class WindowManager: ObservableObject {
 
     static let libraryBusyMessage = "Đang có tác vụ thư viện khác, đợi xong rồi thử lại."
     static let busyCloseMessage = "Đang nhập/xuất tài liệu, đợi xong rồi đóng."
+    static let missingNotebookMessage = "Sổ này không còn trong thư viện."
+    static let recentlyClosedFile = "recently-closed.json"
 
     private init() {
-        library = LibraryStore()
+        let library = LibraryStore()
+        self.library = library
+        recentlyClosed = RecentlyClosedStore(storage: FileRecentlyClosedStorage(
+            url: library.root.appendingPathComponent(Self.recentlyClosedFile)))
     }
 
     var activeTab: TabModel? { front?.selectedTab }
@@ -277,6 +284,39 @@ final class WindowManager: ObservableObject {
                     .sink { _ in menu.objectWillChange.send() }
             }
             .store(in: &frontWatch)
+    }
+
+    // MARK: - Tìm tab
+
+    /// Mọi tab đang mở: `front` trước, rồi các cửa sổ còn lại theo thứ tự; tab của mỗi cửa sổ theo thứ tự trên dải. Tab
+    /// đang chọn của mỗi cửa sổ: `now` (`lastViewed` chỉ đổi khi chọn / bỏ chọn).
+    func openTabItems(now: Date) -> [TabSearch.OpenItem] {
+        let ordered = (front.map { [$0] } ?? []) + windows.filter { $0 !== front }
+        return ordered.flatMap { c in
+            c.orderedTabs.map { tab in
+                let kind: NotebookKind? = switch tab.kind {
+                case .library: nil
+                case .whiteboard: .whiteboard
+                case .notebook: .notebook
+                }
+                return TabSearch.OpenItem(id: tab.id, window: c.id, title: tab.title, kind: kind,
+                                          lastViewed: c.strip.selected == tab.id ? now : tab.lastViewed)
+            }
+        }
+    }
+
+    /// Mở lại một tab đã đóng từ `controller`. Sổ không còn trong thư viện → báo `missingNotebookMessage` ở tab đang
+    /// chọn; còn lại `openInNewTab` (sổ đang mở ở đâu đó → chọn tab đó). Mục rời danh sách trong cả hai trường hợp, trừ
+    /// khi sổ đang bị tác vụ thư viện ghi lại (`openInNewTab` báo bận, mục còn đó).
+    func reopenClosed(_ item: ClosedTab, in controller: InkWindowController) {
+        guard library.notebooks.contains(where: { $0.id == item.notebook }) else {
+            controller.selectedTab?.errorMessage = Self.missingNotebookMessage
+            recentlyClosed.remove(notebook: item.notebook)
+            return
+        }
+        let busy = libraryBusy?.notebook == item.notebook
+        openInNewTab(item.notebook, from: controller)
+        if !busy { recentlyClosed.remove(notebook: item.notebook) }
     }
 
     // MARK: - Sổ trong tab

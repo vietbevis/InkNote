@@ -108,6 +108,8 @@ struct InkNoteCommands: Commands {
                 .keyboardShortcut(.tab, modifiers: .control)
             Button("Tab trước") { manager.front?.selectNeighbor(-1) }
                 .keyboardShortcut(.tab, modifiers: [.control, .shift])
+            Button("Tìm tab") { manager.ensureFront().tabSearch.toggle() }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
         }
         // (M4) Trong lúc nhập/xuất chạy nền: khoá tạo mới, nhập/xuất, lệnh trang và việc rời trình soạn.
 

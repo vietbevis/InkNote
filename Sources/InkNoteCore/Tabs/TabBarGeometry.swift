@@ -6,13 +6,17 @@ public struct TabBarGeometry: Equatable, Sendable {
     public static let height: CGFloat = 36
     public static let tabTopInset: CGFloat = 6
     public static let minTabWidth: CGFloat = 120, maxTabWidth: CGFloat = 220
-    public static let plusButtonWidth: CGFloat = 32, overflowButtonWidth: CGFloat = 32, trailingPadding: CGFloat = 8
+    public static let plusButtonWidth: CGFloat = 32, trailingPadding: CGFloat = 8
+    /// Slot of the ⌄ tab search button at the end of the leading inset: its `searchChipSize` chip with
+    /// `searchChipSpacing` on each side (to the traffic lights and to the first tab).
+    public static let searchChipSize: CGFloat = 26, searchChipSpacing: CGFloat = 8
+    public static let searchButtonWidth: CGFloat = searchChipSize + 2 * searchChipSpacing
     public static let fullScreenLeadingInset: CGFloat = 12
     public static let dragStartDistance: CGFloat = 4, detachDistance: CGFloat = 24
 
     public let slots: Int, leadingInset: CGFloat
     public let tabWidth: CGFloat, overflows: Bool
-    /// Visible width for tabs + plus button (overflow button excluded).
+    /// Visible width for tabs + plus button: the whole bar after the leading inset and trailing padding.
     public let viewportWidth: CGFloat
     /// `slots * tabWidth + plusButtonWidth`.
     public let contentWidth: CGFloat
@@ -37,12 +41,15 @@ public struct TabBarGeometry: Equatable, Sendable {
             overflows = over
             tabWidth = over ? Self.minTabWidth : min(fit, Self.maxTabWidth)
         }
-        viewportWidth = max(0, overflows ? avail - Self.overflowButtonWidth : avail)
+        viewportWidth = avail
         contentWidth = CGFloat(slots) * tabWidth + Self.plusButtonWidth
     }
 
+    /// (isFullScreen ? fullScreenLeadingInset : trafficLightInset) + searchButtonWidth. The ⌄ button fills the last
+    /// `searchButtonWidth` points of the inset, so its chip sits `searchChipSpacing` after the traffic lights
+    /// (`trafficLightInset` = where they end) and before the first tab; full screen: the slot starts 12 pt from the edge.
     public static func leadingInset(isFullScreen: Bool, trafficLightInset: CGFloat) -> CGFloat {
-        isFullScreen ? fullScreenLeadingInset : trafficLightInset
+        (isFullScreen ? fullScreenLeadingInset : trafficLightInset) + searchButtonWidth
     }
 
     /// x of each tab's leading edge given per-tab width factors (1 = full `tabWidth`, 0 = collapsed), in order.

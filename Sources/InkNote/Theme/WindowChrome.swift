@@ -105,6 +105,7 @@ enum TrafficLights {
         guard !window.styleMask.contains(.fullScreen),
               let container = window.standardWindowButton(.closeButton)?.superview?.superview else { return }
         layoutTopBar(in: window, container: container)
+        (window as? InkWindow)?.controller?.trafficLightsDidLayout()
     }
 
     /// Căn giữa ba nút theo thanh tab 36 pt.

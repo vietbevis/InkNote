@@ -5,7 +5,8 @@ import SwiftUI
 
 /// Thanh tab tự vẽ (36 pt, hết chiều ngang cửa sổ, luôn hiện). Từ sau ra trước: vùng kéo cửa sổ (vùng trống, bấm
 /// đúp theo hệ thống, cuộn dải tab) → nền chìm khoét hình tab đang chọn → các tab (đặt tuyệt đối, cắt theo khung
-/// nhìn) + ＋ ngay sau tab cuối → ⌄ (chỉ khi tràn).
+/// nhìn) + ＋ ngay sau tab cuối → ⌄ Tìm tab (`TabSearchButton`, cuối khoảng lề đầu thanh, ngay sau ba nút đèn giao
+/// thông; tràn thì dải tab cuộn, không có menu riêng).
 /// Vị trí của mọi thứ trong dải (tab, chỗ khoét, vạch ngăn, ＋) tính từ hệ số bề rộng của từng tab
 /// (`TabBarMotion`, `TabBarGeometry.xPositions`), nên chúng chạy cùng một hoạt ảnh (`Theme.animation`): tab mới mọc
 /// từ bề rộng 0, tab đóng co về 0 rồi mới mất, bề rộng giữ nguyên sau khi đóng bằng ✕ tới khi con trỏ rời thanh
@@ -98,11 +99,9 @@ struct TabBarView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: TabBarGeometry.height)
                 .padding(.leading, g.leadingInset + g.viewportWidth)
-            if g.overflows {
-                overflowMenu(controller.orderedTabs)
-                    .position(x: g.leadingInset + g.viewportWidth + TabBarGeometry.overflowButtonWidth / 2,
-                              y: Self.rowMidY)
-            }
+            // Sau vùng kéo đầu thanh, để vùng kéo không nuốt cú bấm.
+            TabSearchButton(model: controller.tabSearch)
+                .position(x: g.leadingInset - TabBarGeometry.searchButtonWidth / 2, y: controller.searchChipMidY)
         }
         .background { PointerExitTracker { controller.tabBarPointerExited() } }
     }
@@ -234,14 +233,6 @@ struct TabBarView: View {
             controller.manager.moveTabToNewWindow(tab.id)
         })
         return menu
-    }
-
-    private func overflowMenu(_ tabs: [TabModel]) -> some View {
-        IconMenu(symbol: "chevron.down", help: "Tất cả tab") {
-            ForEach(tabs) { tab in
-                OverflowMenuItem(tab: tab) { controller.select(tab.id) }
-            }
-        }
     }
 }
 
@@ -465,18 +456,6 @@ extension View {
         #else
         self
         #endif
-    }
-}
-
-/// Một mục của menu ⌄ (quan sát tab để tên và biểu tượng luôn đúng).
-private struct OverflowMenuItem: View {
-    @ObservedObject var tab: TabModel
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Label(tab.title, systemImage: tab.kind.symbol)
-        }
     }
 }
 

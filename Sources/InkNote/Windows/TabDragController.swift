@@ -48,6 +48,7 @@ final class TabDragController {
     private var animation: Animation? { Theme.animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) }
 
     func begin(tab: TabModel, in source: InkWindowController, event: NSEvent) {
+        source.tabSearch.isOpen = false   // Tìm tab đóng khi bấm tab (kéo có thể đổi / đóng cửa sổ của nó)
         if isActive { cancel() }
         guard let index = source.strip.index(of: tab.id) else { return }
         let p = screenPoint(of: event)

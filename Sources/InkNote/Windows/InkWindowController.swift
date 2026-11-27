@@ -40,6 +40,8 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
         }
     }
     @Published private(set) var isFullScreen = false
+    /// Tâm dọc của ba nút đèn giao thông, đo xuống từ đỉnh cửa sổ (đọc từ khung nút thật sau `TrafficLights.layout`).
+    @Published private(set) var trafficLightMidY: CGFloat = TabBarGeometry.height / 2
     /// Độ lệch cuộn của thanh tab.
     @Published var scrollOffset: CGFloat = 0
     /// Tab đang kéo trong thanh tab của cửa sổ này: tab của cửa sổ, hoặc tab từ cửa sổ khác vừa rê vào thanh
@@ -61,6 +63,9 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     private var titleWatch: AnyCancellable?
     /// `closeSavableTabs` đang chạy: tab được chọn thay tab vừa đóng chưa hiện (không dựng view cho tab sắp đóng).
     private var isClosingTabs = false
+
+    /// Tìm tab (⌄ đầu thanh tab, ⇧⌘A) của cửa sổ này.
+    lazy var tabSearch = TabSearchModel(controller: self)
 
     var selectedTab: TabModel? { strip.selected.flatMap { tabs[$0] } }
     /// View nội dung của tab đang chọn (gốc để dò cây view: view của tab nền ẩn nằm cạnh nó trong `tabLayer`).
@@ -186,13 +191,22 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     @discardableResult
     func closeTab(_ tabID: UUID, force: Bool = false) -> Bool {
         guard let tab = tabs[tabID], !tab.isBusy else { return false }
+        let record = closedRecord(of: tab)   // trước `backToLibrary`: sau đó tab đã là tab thư viện
         if tab.editor != nil, !manager.backToLibrary(tab, force: force, failureAction: .closeTab) {
             select(tabID)
             return false
         }
         removeTab(tabID)
+        if let record { manager.recentlyClosed.record(record) }
         if strip.count == 0 { window.performClose(nil) }
         return true
+    }
+
+    /// Mục "Đã đóng gần đây" của tab sắp đóng; tab không mở sổ (thư viện) → nil.
+    private func closedRecord(of tab: TabModel) -> ClosedTab? {
+        guard let notebook = tab.notebookID else { return nil }
+        return ClosedTab(notebook: notebook, title: tab.title, kind: tab.kind == .whiteboard ? .whiteboard : .notebook,
+                         closedAt: manager.tabViews.now())
     }
 
     /// Nhả tab khỏi bảng sổ đang mở, gỡ khỏi dải và bỏ view của nó (sổ của tab đã đóng hoặc tab không mở sổ).
@@ -287,6 +301,23 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
                        frozenTabWidth: frozenTabWidth)
     }
 
+    /// Tâm dọc của chip ⌄ Tìm tab (đo xuống từ đỉnh thanh tab): ngang tâm ba nút đèn giao thông; toàn màn hình (không
+    /// có đèn trên thanh) thì giữa thanh.
+    var searchChipMidY: CGFloat { isFullScreen ? TabBarGeometry.height / 2 : trafficLightMidY }
+
+    /// `TrafficLights.layout` vừa đặt lại ba nút: đọc lại tâm dọc của chúng (ở lượt kế tiếp, không đổi giá trị
+    /// `@Published` giữa lượt cập nhật view).
+    func trafficLightsDidLayout() {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let button = self.window.standardWindowButton(.closeButton),
+                      let parent = button.superview else { return }
+                let mid = self.window.frame.height - parent.convert(button.frame, to: nil).midY
+                if abs(mid - self.trafficLightMidY) > 0.25 { self.trafficLightMidY = mid }
+            }
+        }
+    }
+
     /// Bề rộng hiện tại của thanh tab (= bề rộng nội dung cửa sổ).
     var tabBarWidth: CGFloat { window.contentView?.bounds.width ?? window.frame.width }
 
@@ -330,11 +361,13 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
         var failed: [TabModel] = []
         isClosingTabs = true
         for tab in orderedTabs {
+            let record = closedRecord(of: tab)
             if tab.editor != nil, !manager.backToLibrary(tab, failureAction: failureAction) {
                 failed.append(tab)
                 continue
             }
             removeTab(tab.id)
+            if let record { manager.recentlyClosed.record(record) }
         }
         isClosingTabs = false
         showSelectedView()   // còn tab lưu lỗi: hiện tab đang chọn (dựng view nếu chưa có)
@@ -396,6 +429,7 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool { closeAllTabs() }
 
     func windowWillClose(_ notification: Notification) {
+        tabSearch.isOpen = false   // bỏ theo dõi trước khi controller không còn
         manager.windowWillClose(self)
         // Nội dung SwiftUI giữ controller (vòng tham chiếu) → gỡ sau khi cửa sổ đóng xong.
         DispatchQueue.main.async { [window] in
