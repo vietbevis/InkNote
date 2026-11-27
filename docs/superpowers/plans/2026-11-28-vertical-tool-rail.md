@@ -109,18 +109,13 @@
 - [ ] **Step 4:** Run SNAP `pens` scene (`INKNOTE_SNAPSHOT_DIR=… INKNOTE_LIBRARY_ROOT=… INKNOTE_SNAPSHOT_ONLY=pens .build/debug/InkNote`), open `pens-toolbar.png`: rail on the right, vertically centred; options capsule centred on top. The fallback click on the rainbow button (`NSPoint(x: 686, …)`, three places in `pensScene`) must be re-measured from the screenshot so the log shows `popover=true`.
 - [ ] **Step 5:** Commit `feat(editor): vertical tool rail on the right, options centred on top`.
 
-### Task 4: Quick tooltip and SNAP proof
+### Task 4: SNAP proof of the rail (custom tooltip dropped)
+
+User, 2026-11-28: "K cần tooltip đâu" — no custom tooltip. Rail buttons keep only what `IconButton` already does (`help:` / accessibility label). `RailTooltip.swift` is not created.
 
 **Files:**
-- Create: `Sources/InkNote/Editor/RailTooltip.swift`
-- Modify: `Sources/InkNote/Editor/ToolRail.swift`
-- Modify: `Sources/InkNote/App/SnapshotDriver.swift` (`pensScene`: new image `pens-rail.png` with a tooltip showing, and a short-window check)
+- Modify: `Sources/InkNote/App/SnapshotDriver.swift` (`pensScene`)
 
-**Interfaces:**
-- Consumes: `ToolRail`, `RailItem.tooltip`.
-- Produces: a hover modifier `func railTooltip(_ text: String) -> some View` used on each rail button (replaces `.help` there); a debug hook the SNAP scene can call to show the tooltip for one item without a real hover (e.g. `ToolRail(editor:, debugTooltip: RailItem?)` or a static `@Published` on a small `RailTooltipModel`).
-
-- [ ] **Step 1:** Implement the tooltip: on hover start, wait 0.3 s (cancel on hover end), then show a `FloatingPanel`-styled label to the left of the button, vertically centred on it, not clipped by the canvas (an `.overlay(alignment: .leading)` offset to the left works because the rail sits inside the canvas overlay; use a child `NSPanel` only if clipping shows up in the SNAP image). Hide immediately on hover end or click.
-- [ ] **Step 2:** In `pensScene`, after `pens-toolbar.png`, show the tooltip for `.pen(.pencil)` and capture `pens-rail.png`; then resize the window so the canvas is ~320 pt tall, capture `pens-rail-short.png`, and emit `SNAP pens rail items=10 tooltip=<bool> short-fits=<bool>` where `short-fits` means the rail frame lies inside the canvas and does not intersect the zoom pill (Review Focus 5).
-- [ ] **Step 3:** `swift build`, run the `pens` scene; read `pens-rail.png` and `pens-rail-short.png`; the log line shows `tooltip=true short-fits=true`. Also run the full `swift test` once more.
-- [ ] **Step 4:** Commit `feat(editor): quick tooltips on the tool rail`.
+- [ ] **Step 1:** In `pensScene`, after `pens-toolbar.png`, resize the window so the canvas is ~320 pt tall, capture `pens-rail-short.png`, and emit `SNAP pens rail items=10 short-fits=<bool>` where `short-fits` means the rail frame lies inside the canvas and does not intersect the zoom pill (Review Focus 5). Fix `ToolRail` if it does not fit.
+- [ ] **Step 2:** `swift build`, run the `pens` scene, read `pens-rail-short.png`; the log shows `short-fits=true`. Run full `swift test` once more.
+- [ ] **Step 3:** Commit `test(snap): tool rail fits short windows`.

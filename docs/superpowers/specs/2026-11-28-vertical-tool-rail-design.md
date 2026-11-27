@@ -19,7 +19,7 @@ The user wants choosing a pen to be one click. Today the top floating bar holds 
 
   The pen order is the user's. Icons only, with the same 32 pt buttons and selected look as today.
 - **Each pen remembers its own colour and width.** The four pen-style buttons and the highlighter each keep their own colour and width, saved between launches like today's pen settings. Clicking a pen restores its colour and width. Changing the colour or width while a pen is active changes only that pen.
-- **Quick tooltip.** Hovering a rail button shows a custom tooltip to the left of the button after about 0.3 s, with the name and the shortcut, e.g. "Bút chì" or "Tẩy  E". It replaces the system `.help` tooltip on rail buttons, which waits about 1 s and shows under the pointer. The accessibility label stays.
+- **No custom tooltip.** The user dropped it on 2026-11-28 ("K cần tooltip đâu"). Rail buttons keep the shared `IconButton` behaviour (accessibility label, system help text).
 - **Options stay on top, centred.** The options capsule (colours, widths, pressure, …) stays a horizontal capsule at the top centre of the canvas, now alone. It keeps its horizontal scroll fallback for narrow windows. The bar is always one row, so the page's top inset becomes one fixed value.
 
 ## Non-goals
