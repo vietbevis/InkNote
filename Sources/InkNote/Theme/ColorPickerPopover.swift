@@ -12,6 +12,8 @@ struct ColorPickerPopover: View {
     @State private var bri: Double
     @State private var hexText: String
     @State private var recents: [RGBA]
+    /// Màu chọn chính xác (hex, ô gần đây): commit đúng giá trị này, không đi qua HSB. Kéo ô/thanh → nil.
+    @State private var exact: RGBA?
     @FocusState private var hexFocused: Bool
 
     private static let squareSize = CGSize(width: 200, height: 140)
@@ -54,7 +56,7 @@ struct ColorPickerPopover: View {
                     Text("Gần đây").font(.system(size: 11)).foregroundStyle(Theme.textSecondary)
                     HStack(spacing: 4) {
                         ForEach(recents, id: \.self) { c in
-                            Button { set(c); commit() } label: {
+                            Button { set(c, exact: true); commit() } label: {
                                 Circle().fill(Color(nsColor: c.nsColor)).frame(width: 18, height: 18)
                                     .hairlineBorder(Circle(), Theme.swatchBorder)
                                     .frame(width: 22, height: 22)
@@ -96,6 +98,7 @@ struct ColorPickerPopover: View {
             .onChanged { v in
                 sat = min(max(v.location.x / size.width, 0), 1)
                 bri = 1 - min(max(v.location.y / size.height, 0), 1)
+                exact = nil
                 hexText = current.hex
             }
             .onEnded { _ in commit() })
@@ -124,6 +127,7 @@ struct ColorPickerPopover: View {
         .gesture(DragGesture(minimumDistance: 0)
             .onChanged { v in
                 hue = min(max(v.location.x / w, 0), 0.9999)
+                exact = nil
                 hexText = current.hex
             }
             .onEnded { _ in commit() })
@@ -132,7 +136,8 @@ struct ColorPickerPopover: View {
 
     // MARK: Áp dụng
 
-    private func set(_ c: RGBA) {
+    private func set(_ c: RGBA, exact isExact: Bool = false) {
+        exact = isExact ? c.withAlpha(1) : nil
         let hsb = c.hsb
         // Màu xám/đen không có sắc độ: giữ thanh sắc độ ở chỗ cũ thay vì nhảy về 0.
         if hsb.s > 0 && hsb.b > 0 { hue = hsb.h }
@@ -142,12 +147,12 @@ struct ColorPickerPopover: View {
 
     private func submitHex() {
         guard let c = RGBA(hex: hexText) else { hexText = current.hex; return }
-        set(c)
+        set(c, exact: true)
         commit()
     }
 
     private func commit() {
-        let c = current
+        let c = exact ?? current.quantized
         PenSettingsStore.shared.noteRecentColor(c)
         recents = PenSettingsStore.shared.recentColors
         onPick(c.nsColor)

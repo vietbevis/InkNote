@@ -122,12 +122,16 @@ public final class PenSettingsStore: @unchecked Sendable {
         NotificationCenter.default.post(name: Self.presetsDidChange, object: self)
     }
 
-    public var recentColors: [RGBA] { read([RGBA].self, Key.recent) ?? [] }
+    /// Không bao giờ có hai màu cùng mã hex (dữ liệu cũ có thể còn trùng do sai số HSB).
+    public var recentColors: [RGBA] {
+        var seen = Set<String>()
+        return (read([RGBA].self, Key.recent) ?? []).filter { seen.insert($0.hex).inserted }
+    }
 
     public func noteRecentColor(_ c: RGBA) {
         lock.lock(); defer { lock.unlock() }
         let c = c.withAlpha(1)
-        var list = recentColors.filter { $0 != c }
+        var list = recentColors.filter { $0.hex != c.hex }
         list.insert(c, at: 0)
         write(Array(list.prefix(Self.maxRecentColors)), Key.recent)
     }

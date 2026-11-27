@@ -40,6 +40,12 @@ extension RGBA {
         self.init(Double((v >> 16) & 0xFF) / 255, Double((v >> 8) & 0xFF) / 255, Double(v & 0xFF) / 255)
     }
 
+    /// Làm tròn về 8 bit mỗi kênh (giữ alpha): kết quả khi kéo HSB trùng đúng màu hex hiển thị.
+    public var quantized: RGBA {
+        guard let q = RGBA(hex: hex) else { return self }
+        return q.withAlpha(a)
+    }
+
     /// `#RRGGBB` chữ hoa (bỏ alpha).
     public var hex: String {
         func c(_ x: Double) -> Int { Int((min(max(x, 0), 1) * 255).rounded()) }

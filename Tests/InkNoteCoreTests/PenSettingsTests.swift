@@ -220,4 +220,23 @@ final class PenSettingsTests: XCTestCase {
             XCTAssertEqual(d.b, c.b, accuracy: 1.0 / 255)
         }
     }
+
+    func testHexRoundTripIsExactAndQuantizedMatchesHex() {
+        for v in stride(from: 0, to: 0x1000000, by: 0x10F1F) {
+            let hex = String(format: "#%06X", v)
+            let c = RGBA(hex: hex)!
+            XCTAssertEqual(RGBA(hex: c.hex), c)
+            let (h, s, b) = c.hsb
+            let drag = RGBA(hue: h, saturation: s, brightness: b)
+            XCTAssertEqual(drag.quantized, c.quantized, hex)
+        }
+    }
+
+    func testRecentsNeverHoldSameHexTwice() {
+        let s = makeStore()
+        let c = RGBA(hex: "#3366CC")!
+        s.noteRecentColor(c)
+        s.noteRecentColor(RGBA(c.r + 1e-9, c.g, c.b))
+        XCTAssertEqual(s.recentColors.count, 1)
+    }
 }
