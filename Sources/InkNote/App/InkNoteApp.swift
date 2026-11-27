@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         // Khởi động: một cửa sổ, một tab thư viện.
         let manager = WindowManager.shared
+        manager.startTrashPurgeSchedule()   // trước khi dựng thư viện: lần vẽ đầu không còn mục quá hạn
         manager.newWindow()
         #if DEBUG
         SnapshotDriver.runIfRequested(manager: manager)

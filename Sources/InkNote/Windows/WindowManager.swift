@@ -134,6 +134,44 @@ final class WindowManager: ObservableObject {
         if failed > 0 { tab.errorMessage = "Không dọn sạch được \(failed) mục." }
     }
 
+    // MARK: - Tự xoá hẳn sau 30 ngày
+
+    static let trashPurgeInterval: TimeInterval = 24 * 3600
+    static let trashPurgeRetryDelay: TimeInterval = 60
+    private var trashPurgeTimer: Timer?
+    private var trashPurgeRetry: Timer?
+
+    /// Thư viện bận → hẹn thử lại một lần sau `trashPurgeRetryDelay`, trả `false`. Ngược lại huỷ hẹn (nếu có), xoá hẳn sổ quá hạn
+    /// rồi bỏ các sổ còn trong thùng rác khỏi "Tab đã đóng", trả `true`.
+    @discardableResult
+    func purgeExpiredTrash(now: Date = Date()) -> Bool {
+        guard libraryBusy == nil else {
+            trashPurgeRetry?.invalidate()
+            let retry = Timer(timeInterval: Self.trashPurgeRetryDelay, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { _ = self?.purgeExpiredTrash() }
+            }
+            RunLoop.main.add(retry, forMode: .common)
+            trashPurgeRetry = retry
+            return false
+        }
+        trashPurgeRetry?.invalidate()
+        trashPurgeRetry = nil
+        library.purgeExpired(now: now)
+        recentlyClosed.remove(notebooks: Set(library.trashed.map(\.id)))
+        return true
+    }
+
+    /// Xoá ngay lúc khởi động, rồi lặp mỗi `trashPurgeInterval` (chạy cả khi đang cuộn/kéo: mode `.common`).
+    func startTrashPurgeSchedule() {
+        purgeExpiredTrash()
+        trashPurgeTimer?.invalidate()
+        let timer = Timer(timeInterval: Self.trashPurgeInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { _ = self?.purgeExpiredTrash() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        trashPurgeTimer = timer
+    }
+
     private func displayTitle(_ title: String) -> String { title.isEmpty ? TabModel.untitled : title }
 
     /// Sổ đang là đích của tác vụ thư viện (đổi tên) → báo ở `tab` và trả `true`.

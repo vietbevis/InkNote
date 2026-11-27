@@ -75,6 +75,13 @@ public final class RecentlyClosedStore: ObservableObject {
         save()
     }
 
+    /// Bỏ mọi mục có sổ nằm trong `notebooks`; lưu đúng một lần, và chỉ khi có mục bị bỏ.
+    public func remove(notebooks: Set<UUID>) {
+        guard items.contains(where: { notebooks.contains($0.notebook) }) else { return }
+        items.removeAll { notebooks.contains($0.notebook) }
+        save()
+    }
+
     public func removeAll() {
         items = []
         save()

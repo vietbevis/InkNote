@@ -72,7 +72,8 @@ struct TrashCard: View {
                         .foregroundStyle(Theme.textSecondary)
                         .padding(.horizontal, 8)
                         .frame(height: 20)
-                        .background(Capsule().fill(Theme.surface))
+                        .background(Capsule().fill(Theme.surfaceElevated))   // sáng hơn nền bảng trắng tối nên vẫn thấy rõ
+                        .hairlineBorder(Capsule())
                     if isBoard { BoardBadge() }
                 }
                 .padding(10)

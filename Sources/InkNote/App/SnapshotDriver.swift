@@ -1858,6 +1858,26 @@ enum SnapshotDriver {
         capture("trash-empty.png", dir: dir)
         emit("TRASH empty trashCount=\(library.trashed.count)")
 
+        // purge-busy / purge: sổ quá hạn 31 ngày; thư viện bận → bỏ qua (hẹn thử lại), hết bận → xoá hẳn.
+        if let e = try? library.createNotebook(title: "Rác — Cũ", style: .blank, size: .a4Portrait, paperColor: .white) {
+            manager.trash(e, from: lib, now: Date().addingTimeInterval(-31 * 24 * 3600))
+            manager.libraryBusy = .init(message: "x", tab: lib.id)
+            let ran = manager.purgeExpiredTrash()
+            emit("TRASH purge-busy skipped=\(!ran) left=\(library.trashed.count)")
+            manager.libraryBusy = nil
+            let before = library.trashed.count
+            manager.purgeExpiredTrash()
+            emit("TRASH purge expired=\(before - library.trashed.count) left=\(library.trashed.count)")
+        } else { emit("TRASH purge-busy setup ok=false") }
+
+        // recent-prune: sổ vừa vào thùng rác (chưa quá hạn) bị bỏ khỏi "Tab đã đóng" nhưng vẫn nằm trong thùng rác.
+        if let f = try? library.createNotebook(title: "Rác — Gần đây", style: .blank, size: .a4Portrait, paperColor: .white) {
+            manager.trash(f, from: lib)
+            manager.recentlyClosed.record(ClosedTab(notebook: f, title: "Rác — Gần đây", kind: .notebook, closedAt: Date()))
+            manager.purgeExpiredTrash()
+            emit("TRASH recent-prune removed=\(!manager.recentlyClosed.items.contains { $0.notebook == f }) kept=\(library.trashed.contains { $0.id == f })")
+        } else { emit("TRASH recent-prune setup ok=false") }
+
         manager.trash(a, from: lib)
         library.emptyTrash()
         lib.librarySection = .all
@@ -1873,10 +1893,12 @@ enum SnapshotDriver {
         let token = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { note in
             guard !tracking else { return }
             tracking = true
-            let menu = note.object as? NSMenu
+            nonisolated(unsafe) let menu = note.object as? NSMenu
+            // Menu đang theo dõi chuột chạy vòng lặp riêng: dùng Timer mode .common, tên các mục lấy trước (giá trị thường).
+            let titles = menu?.items.filter { !$0.isSeparatorItem }.map(\.title).joined(separator: ",") ?? "-"
             let timer = Timer(timeInterval: 0.3, repeats: false) { _ in
-                MainActor.assumeIsolated {
-                    items = menu?.items.filter { !$0.isSeparatorItem }.map(\.title).joined(separator: ",") ?? "-"
+                Task { @MainActor in
+                    items = titles
                     captured = captureOwnWindows(around: c.window, localRect: CGRect(x: 232, y: 120, width: 520, height: 420),
                                                  name: "trash-menu.png", dir: dir)
                     menu?.cancelTracking()

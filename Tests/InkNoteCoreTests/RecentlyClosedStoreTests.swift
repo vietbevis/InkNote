@@ -14,6 +14,18 @@ final class RecentlyClosedStoreTests: XCTestCase {
         RecentlyClosedStore(storage: storage)
     }
 
+    func testRemoveNotebooksDropsThoseAndSavesOnce() {
+        let storage = MemoryRecentlyClosedStorage()
+        let s = store(storage)
+        for n in 1...3 { s.record(closed(n)) }
+        s.remove(notebooks: [id(1), id(3)])
+        XCTAssertEqual(s.items.map(\.notebook), [id(2)])
+        XCTAssertEqual(store(storage).items.map(\.notebook), [id(2)])
+        let saved = storage.data
+        s.remove(notebooks: [UUID()])
+        XCTAssertEqual(storage.data, saved)
+    }
+
     func testRecordPutsMostRecentFirst() {
         let s = store()
         for n in 1...3 { s.record(closed(n)) }
