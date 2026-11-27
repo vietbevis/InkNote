@@ -68,6 +68,7 @@ final class TabDragController {
         startCount = source.strip.count
         startSelected = source.strip.selected
         self.source = source
+        TabMouseView.suppressToolTips = true   // tooltip tên tab không hiện đè lên cửa sổ chạy theo
         let singleTab = source.strip.count == 1
         machine = TabDragMachine(tab: tab.id, sourceWindow: source.id, originIndex: index, singleTab: singleTab,
                                  canLeaveWindow: !tab.isBusy && !(singleTab && source.isFullScreen), start: p)
@@ -355,6 +356,7 @@ final class TabDragController {
         monitor = nil
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
         resignObserver = nil
+        TabMouseView.suppressToolTips = false
         for bar in [source, attached] { if let bar, bar.dragVisual != nil { bar.dragVisual = nil } }
         machine = nil
         source = nil
