@@ -39,7 +39,7 @@ public final class RichTextView: NSTextView {
     }
 
     // Kiểu chữ chỉ đi qua `applyTextStyle` (khớp mô hình: cỡ, đậm, nghiêng, gạch chân, màu). Chặn mọi đường khác.
-    /// NSColorPanel gửi `changeColor:` lên responder chain; màu nền hộp / màu chữ đã đi qua ColorPanelBridge.
+    /// Chặn `changeColor:` từ responder chain; màu nền hộp / màu chữ đi qua `applyTextStyle` (bảng chọn màu trong ứng dụng).
     public override func changeColor(_ sender: Any?) {}
     public override func changeFont(_ sender: Any?) {}
     public override func changeAttributes(_ sender: Any?) {}

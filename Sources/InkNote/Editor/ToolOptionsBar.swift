@@ -32,7 +32,16 @@ struct ToolOptionsBar: View {
         case .colors:
             if tool == .text { TextColorControls(editor: editor, style: editor.textStyle) } else { colors(for: tool) }
         case .widths: widths(for: tool)
-        case .penStyle, .favorites: EmptyView() // Task 4 dựng giao diện.
+        case .penStyle:
+            IconMenu(symbol: editor.penStyle.symbol, help: "Kiểu nét") {
+                ForEach(PenStyle.allCases, id: \.self) { s in
+                    Button { editor.penStyle = s } label: {
+                        Label(s.title, systemImage: s == editor.penStyle ? "checkmark" : s.symbol)
+                    }
+                }
+            }
+        case .favorites:
+            FavoritePensMenu(editor: editor)
         case .pressure:
             TogglePill(title: "Lực nhấn", symbol: "hand.draw", isOn: $editor.usePressure,
                        help: "Dùng lực nhấn của bút trên bảng vẽ để thay đổi độ dày nét")
@@ -132,4 +141,53 @@ struct ToolOptionsBar: View {
         }
         .padding(.leading, 4)
     }
+}
+
+/// Menu ⭐ Bút yêu thích: chọn bút đã lưu, lưu bút hiện tại, xoá. Làm mới khi danh sách đổi ở bất kỳ cửa sổ nào.
+private struct FavoritePensMenu: View {
+    @ObservedObject var editor: NotebookEditor
+    @State private var presets: [PenPreset] = []
+
+    private static func swatch(_ c: RGBA) -> NSImage {
+        let img = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { r in
+            c.withAlpha(1).nsColor.setFill()
+            NSBezierPath(ovalIn: r.insetBy(dx: 0.5, dy: 0.5)).fill()
+            NSColor.black.withAlphaComponent(0.25).setStroke()
+            NSBezierPath(ovalIn: r.insetBy(dx: 0.5, dy: 0.5)).stroke()
+            return true
+        }
+        img.isTemplate = false
+        return img
+    }
+
+    private var canSave: Bool {
+        presets.count < PenSettingsStore.maxPresets
+            && !presets.contains { $0.color == editor.penColor && $0.width == editor.penWidth && $0.style == editor.penStyle }
+    }
+
+    var body: some View {
+        IconMenu(symbol: "star", help: "Bút yêu thích") {
+            ForEach(presets) { p in
+                Button { editor.applyPreset(p) } label: {
+                    Label { Text(p.label) } icon: { Image(nsImage: Self.swatch(p.color)) }
+                }
+            }
+            if !presets.isEmpty { Divider() }
+            Button("Lưu bút hiện tại") { _ = editor.saveCurrentPenAsPreset(); reload() }
+                .disabled(!canSave)
+            if !presets.isEmpty {
+                Menu("Xoá bút đã lưu") {
+                    ForEach(presets) { p in
+                        Button { editor.penSettings.removePreset(id: p.id); reload() } label: {
+                            Label { Text(p.label) } icon: { Image(nsImage: Self.swatch(p.color)) }
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear(perform: reload)
+        .onReceive(NotificationCenter.default.publisher(for: PenSettingsStore.presetsDidChange)) { _ in reload() }
+    }
+
+    private func reload() { presets = editor.penSettings.presets }
 }

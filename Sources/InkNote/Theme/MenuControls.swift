@@ -57,16 +57,15 @@ struct TogglePill: View {
     }
 }
 
-/// Ô màu tuỳ chọn: vòng cầu vồng (hoặc màu hiện tại nếu không thuộc bảng màu); bấm mở bảng màu hệ thống.
+/// Ô màu tuỳ chọn: vòng cầu vồng (hoặc màu hiện tại nếu không thuộc bảng màu); bấm mở bảng chọn màu trong ứng dụng (popover).
 struct CustomColorButton: View {
     /// Màu hiện tại nếu nó không nằm trong bảng màu có sẵn (nil = đang dùng màu có sẵn).
     let custom: NSColor?
     let onPick: (NSColor) -> Void
+    @State private var showing = false
 
     var body: some View {
-        Button {
-            ColorPanelBridge.shared.open(initial: custom ?? .black, onPick: onPick)
-        } label: {
+        Button { showing.toggle() } label: {
             ZStack {
                 Circle().fill(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center))
                 if let custom { Circle().fill(Color(nsColor: custom)).padding(4) }
@@ -80,26 +79,10 @@ struct CustomColorButton: View {
         .buttonStyle(.plain)
         .help("Màu tuỳ chọn…")
         .accessibilityLabel("Màu tuỳ chọn")
-    }
-}
-
-/// Cầu nối tới NSColorPanel dùng chung: giao màu đã chọn cho closure hiện hành.
-@MainActor
-final class ColorPanelBridge: NSObject {
-    static let shared = ColorPanelBridge()
-    private var onPick: ((NSColor) -> Void)?
-
-    func open(initial: NSColor, onPick: @escaping (NSColor) -> Void) {
-        self.onPick = onPick
-        let panel = NSColorPanel.shared
-        panel.showsAlpha = false
-        panel.setTarget(self)
-        panel.setAction(#selector(colorChanged(_:)))
-        panel.color = initial
-        panel.orderFront(nil)
-    }
-
-    @objc private func colorChanged(_ sender: NSColorPanel) {
-        onPick?(sender.color)
+        // Popover nằm trong cửa sổ riêng nhưng không đổi first responder của cửa sổ chính, nên hộp chữ đang soạn
+        // giữ nguyên vùng chọn; màu đi qua cùng `onPick` (→ `applyTextStyle`) như trước.
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            ColorPickerPopover(initial: custom ?? .black, onPick: onPick)
+        }
     }
 }

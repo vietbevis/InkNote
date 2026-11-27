@@ -31,6 +31,9 @@ import SwiftUI
 /// - `shapes`: công cụ Hình (5 loại) + nét bút giữ yên để nắn hình (chữ nhật, tròn), bằng sự kiện chuột thật qua
 ///   `NSWindow.sendEvent`; chọn chữ nhật đã nắn rồi phóng ×2 (ảnh `shapes-page.png`); bảng trắng với mũi tên + elip
 ///   (`shapes-board.png`) (log `SNAP shapes …`);
+/// - `pens`: 4 kiểu nét (đường cong S + đường thẳng) trên trang, nét đứt chậm tẩy một phần, 2 bút yêu thích, bảng trắng ở
+///   độ phóng 0.5 / 2, thanh tuỳ chọn và popover chọn màu (ảnh `pens-page.png`, `pens-board-05.png`, `pens-board-2.png`,
+///   `pens-toolbar.png`, `pens-colorpicker.png`) (log `SNAP pens …`);
 /// - `lifecycle` (chỉ chạy khi chọn riêng): đóng cửa sổ / thoát app khi bận, khi lưu được, khi lưu lỗi (log `TABS`/`TERM`).
 @MainActor
 enum SnapshotDriver {
@@ -103,6 +106,7 @@ enum SnapshotDriver {
             if shouldRun("clipboard") { await clipboardScene(manager: manager, dir: dir) }
             if shouldRun("scale") { await scaleScene(manager: manager, dir: dir) }
             if shouldRun("shapes") { await shapesScene(manager: manager, dir: dir) }
+            if shouldRun("pens") { await pensScene(manager: manager, dir: dir) }
             // `lifecycle` đóng mọi editor (`.terminateNow`): không nằm trong lượt chạy mặc định.
             if ProcessInfo.processInfo.environment[onlyVariable] == "lifecycle" { await lifecycleScene(manager: manager) }
             NSApp.terminate(nil)
@@ -2434,6 +2438,129 @@ enum SnapshotDriver {
         await wait(0.6)
         capture("shapes-board.png", dir: dir)
         emit("SNAP shapes board strokes=\(eb.page(bp)?.strokes.count ?? 0)")
+    }
+
+    /// Cảnh `pens`: 4 kiểu nét (đường cong S + đường thẳng), nét đứt chậm bị tẩy một phần, bút yêu thích, bảng trắng ở
+    /// độ phóng 0.5 và 2 (hạt bút chì không đứt ở ranh giới tile), thanh tuỳ chọn và popover chọn màu.
+    /// Cài đặt bút dùng suite riêng của SNAP (`PenSettingsStore.shared` tự cô lập khi có `INKNOTE_SNAPSHOT_DIR`).
+    private static func pensScene(manager: WindowManager, dir: URL) async {
+        guard let c = manager.windows.first else { emit("SNAP pens no window"); return }
+        let library = manager.library
+        c.window.setContentSize(NSSize(width: 1280, height: 800))
+        guard let a = try? library.createNotebook(title: "Pens — Sổ", style: .blank, size: .a4Portrait, paperColor: .white),
+              let b = try? library.createWhiteboard(title: "Pens — Bảng") else { emit("SNAP pens setup ok=false"); return }
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        func open(_ id: UUID) async -> TabModel? {
+            let tab = TabModel()
+            c.insertTabAfterSelected(tab)
+            manager.open(id, in: tab)
+            for _ in 0..<80 where tab.editor == nil { await wait(0.1) }
+            return tab
+        }
+        guard let tabA = await open(a), let tabB = await open(b), let ea = tabA.editor, let eb = tabB.editor else {
+            emit("SNAP pens setup ok=false"); return
+        }
+        let window = c.window
+        let colors: [PenStyle: RGBA] = [.ballpoint: RGBA(0.1, 0.1, 0.5, 1), .pencil: RGBA(0.25, 0.25, 0.25, 1),
+                                        .fountain: RGBA(0.05, 0.2, 0.6, 1), .dashed: RGBA(0.75, 0.15, 0.1, 1)]
+        /// Cùng một đường cong S (độ dày/áp lực đổi dần) + đường thẳng cho mỗi kiểu, đặt từ `o`, tỉ lệ `k`.
+        func seed(_ e: NotebookEditor, pid: UUID, origin o: CGPoint, k: CGFloat, rowGap: CGFloat) -> [Stroke] {
+            var out: [Stroke] = []
+            for (i, st) in PenStyle.allCases.enumerated() {
+                let y0 = o.y + CGFloat(i) * rowGap * k
+                let curve = (0...120).map { j -> InkPoint in
+                    let t = CGFloat(j) / 120
+                    return InkPoint(x: o.x + t * 260 * k, y: y0 + 34 * k * sin(t * 2 * .pi), pressure: 0.35 + 0.6 * abs(sin(t * .pi)))
+                }
+                let straight = (0...60).map { j in InkPoint(x: o.x + 300 * k + CGFloat(j) * 4 * k, y: y0 + CGFloat(j) * 0.4 * k, pressure: 0.6) }
+                for pts in [curve, straight] {
+                    let s = Stroke(kind: .pen, color: colors[st] ?? .ink, width: 4 * k, points: pts, style: st)
+                    e.addStroke(s, to: pid); out.append(s)
+                }
+            }
+            return out
+        }
+
+        // Trang.
+        c.select(tabA.id)
+        await wait(1)
+        guard let p1 = ea.notebook.pages.first?.id,
+              let canvas = firstView(PageCanvasView.self, in: selectedContentView(of: window)) else { emit("SNAP pens setup ok=false"); return }
+        if let sv = canvas.enclosingScrollView {
+            sv.magnification = 0.9
+            canvas.noteMagnificationChange()
+            sv.contentView.scroll(to: .zero)
+            sv.reflectScrolledClipView(sv.contentView)
+        }
+        _ = seed(ea, pid: p1, origin: CGPoint(x: 40, y: 80), k: 1, rowGap: 110)
+        // Nét đứt vẽ chậm: 600 mẫu cách nhau 0,5 pt; tẩy một phần ở giữa → 2 đoạn.
+        let slowY: CGFloat = 560
+        let slow = Stroke(kind: .pen, color: RGBA(0.1, 0.5, 0.2, 1), width: 3,
+                          points: (0..<600).map { InkPoint(x: 40 + CGFloat($0) * 0.5, y: slowY, pressure: 0.5) }, style: .dashed)
+        ea.addStroke(slow, to: p1)
+        ea.eraserMode = .partial
+        _ = ea.erase(on: p1, samples: [CGPoint(x: 40 + 150, y: slowY)], radius: 10)
+        let dashedPieces = (ea.page(p1)?.strokes ?? []).filter { $0.style == .dashed && abs($0.bounds.midY - slowY) < 4 }.count
+        await wait(0.8)
+        capture("pens-page.png", dir: dir)
+
+        // Hai bút yêu thích.
+        ea.penColor = RGBA(0.8, 0.1, 0.1, 1); ea.penWidth = 3; ea.penStyle = .fountain
+        let s1 = ea.saveCurrentPenAsPreset()
+        ea.penColor = RGBA(0.1, 0.4, 0.8, 1); ea.penWidth = 1.5; ea.penStyle = .pencil
+        let s2 = ea.saveCurrentPenAsPreset()
+        let again = ea.saveCurrentPenAsPreset()   // trùng → false
+        let presets = ea.penSettings.presets.count
+
+        // Thanh tuỳ chọn của bút + popover chọn màu (bấm nút cầu vồng bằng cây trợ năng).
+        ea.tool = .pen
+        ea.penStyle = .fountain
+        await wait(0.8)
+        capture("pens-toolbar.png", dir: dir)
+        func findPress(_ e: Any?, label: String, depth: Int = 0) -> NSAccessibilityProtocol? {
+            guard depth < 40, let obj = e as? NSAccessibilityProtocol else { return nil }
+            if obj.accessibilityLabel() == label { return obj }
+            for ch in obj.accessibilityChildren() ?? [] { if let f = findPress(ch, label: label, depth: depth + 1) { return f } }
+            return nil
+        }
+        var popover = false
+        if let root = window.contentView {
+            if let btn = findPress(root, label: "Màu tuỳ chọn") {
+                _ = btn.accessibilityPerformPress()
+            } else {
+                // Cây trợ năng của SwiftUI không lộ nút: bấm bằng chuột thật vào vị trí nút cầu vồng (sau 6 ô màu bút).
+                let p = NSPoint(x: 704, y: root.bounds.height - 167)
+                for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    if let ev = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                   windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                                   pressure: t == .leftMouseUp ? 0 : 1) { window.sendEvent(ev) }
+                }
+            }
+            await wait(0.8)
+            if let pw = NSApp.windows.first(where: { $0 !== window && $0.isVisible && String(describing: type(of: $0)).contains("Popover") }) {
+                popover = true
+                capture("pens-colorpicker.png", dir: dir, window: pw)
+            } else {
+                capture("pens-colorpicker.png", dir: dir)
+            }
+            // Đóng popover.
+            for w in NSApp.windows where w !== window && String(describing: type(of: w)).contains("Popover") { w.close() }
+        }
+        emit("SNAP pens styles=\(PenStyle.allCases.count) presets=\(presets) dashed-pieces=\(dashedPieces) saved=\(s1),\(s2),dup=\(again) popover=\(popover)")
+
+        // Bảng trắng: cùng nét ở độ phóng 0.5 và 2.
+        c.select(tabB.id)
+        await wait(1)
+        guard let bp = eb.notebook.pages.first?.id,
+              let w = firstView(WhiteboardView.self, in: selectedContentView(of: window)) else { return }
+        _ = seed(eb, pid: bp, origin: CGPoint(x: 0, y: 0), k: 1, rowGap: 110)
+        w.debugSetZoom(0.5, showing: CGRect(x: 0, y: 0, width: 1000, height: 560))
+        await wait(1.2)
+        capture("pens-board-05.png", dir: dir)
+        w.debugSetZoom(2, showing: CGRect(x: 120, y: 80, width: 300, height: 200))
+        await wait(1.2)
+        capture("pens-board-2.png", dir: dir)
+        emit("SNAP pens board strokes=\(eb.page(bp)?.strokes.count ?? 0)")
     }
 
     /// Cảnh `clipboard`: dùng pasteboard đặt tên riêng của cảnh (không bao giờ ghi `NSPasteboard.general`).
