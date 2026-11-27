@@ -2555,7 +2555,7 @@ enum SnapshotDriver {
                 _ = btn.accessibilityPerformPress()
             } else {
                 // Cây trợ năng của SwiftUI không lộ nút: bấm bằng chuột thật vào vị trí nút cầu vồng (sau 6 ô màu bút).
-                let p = NSPoint(x: 686, y: root.bounds.height - 167)
+                let p = NSPoint(x: 704, y: root.bounds.height - 117)
                 for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                     if let ev = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
@@ -2577,7 +2577,7 @@ enum SnapshotDriver {
             if let btn = findPress(root, label: "Màu tuỳ chọn") {
                 _ = btn.accessibilityPerformPress()
             } else {
-                let p = NSPoint(x: 686, y: root.bounds.height - 167)
+                let p = NSPoint(x: 704, y: root.bounds.height - 117)
                 for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                     if let ev = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
@@ -2590,7 +2590,7 @@ enum SnapshotDriver {
                 NSApp.windows.first(where: { $0 !== window && $0.isVisible && String(describing: type(of: $0)).contains("Popover") })
             }
             if popoverWindow() == nil {
-                let p = NSPoint(x: 686, y: root.bounds.height - 167)
+                let p = NSPoint(x: 704, y: root.bounds.height - 117)
                 for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                     if let ev = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
@@ -2859,8 +2859,9 @@ enum SnapshotDriver {
         try? await Task.sleep(for: .milliseconds(300))
     }
 
-    /// Ghi số đo của thanh công cụ và hit-test cửa sổ ở hai điểm của hàng thanh công cụ: giữa viên công cụ (phải là
-    /// chrome SwiftUI) và cuối khe một hàng, chỗ trống bên phải viên tuỳ chọn của bút (phải xuyên xuống canvas).
+    /// Ghi vị trí viên tuỳ chọn (phải căn giữa canvas, nằm trên cùng) và thanh công cụ dọc (sát mép phải, căn giữa theo
+    /// chiều cao), kèm hit-test cửa sổ tại giữa thanh dọc (phải là chrome SwiftUI) và tại giữa canvas ngay dưới viên tuỳ chọn
+    /// (phải xuyên xuống canvas).
     private static func logToolbar(_ label: String) {
         guard let window, let content = window.contentView, let tabContent = selectedContentView(of: window) else { return }
         var canvas: NSView?
@@ -2870,18 +2871,15 @@ enum SnapshotDriver {
         }
         walk(tabContent)
         guard let canvas else { return }
-        let m = ToolbarMetrics.shared
         let r = canvas.convert(canvas.bounds, to: nil)
-        let rows = ToolbarLayout.rows(available: r.width, tools: m.tools, widestOptions: m.widestOptions, current: nil)
-        let slot = m.tools + ToolbarLayout.spacing + m.widestOptions
-        let left = rows == .one ? r.minX + (r.width - slot) / 2 : r.midX - m.tools / 2
-        let y = r.maxY - ToolbarLayout.topMargin - ToolbarLayout.capsuleHeight / 2
-        func hit(_ x: CGFloat) -> String {
-            let p = NSPoint(x: x, y: y)
+        func hit(_ p: NSPoint) -> String {
             guard let v = content.hitTest(content.superview?.convert(p, from: nil) ?? p) else { return "nil" }
             return String(describing: type(of: v))
         }
-        NSLog("toolbar \(label): canvas=\(Int(r.width)) tools=\(Int(m.tools)) widest=\(Int(m.widestOptions)) need=\(Int(ToolbarLayout.requiredWidth(tools: m.tools, widestOptions: m.widestOptions))) rows=\(rows) hit(tools)=\(hit(left + m.tools / 2)) hit(emptySlotEnd)=\(hit(left + slot - 12))")
+        let optionsCentre = NSPoint(x: r.midX, y: r.maxY - ToolbarLayout.topMargin - ToolbarLayout.capsuleHeight / 2)
+        let railCentre = NSPoint(x: r.maxX - 16 - 21, y: r.midY)
+        let below = NSPoint(x: r.midX, y: r.maxY - ToolbarLayout.topInset - 4)
+        NSLog("toolbar \(label): canvas=\(Int(r.width))x\(Int(r.height)) optionsCentre=(\(Int(optionsCentre.x)),\(Int(optionsCentre.y))) railCentre=(\(Int(railCentre.x)),\(Int(railCentre.y))) hit(rail)=\(hit(railCentre)) hit(belowOptions)=\(hit(below))")
     }
 
     /// Gốc để dò cây view của cửa sổ: view của tab đang chọn (view của tab nền ẩn không được tìm thấy).

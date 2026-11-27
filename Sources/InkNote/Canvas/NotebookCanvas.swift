@@ -155,7 +155,7 @@ struct NotebookCanvas: NSViewRepresentable {
 final class CanvasCoordinator: NSObject {
     let editor: NotebookEditor
     /// = contentInsets.top của scroll view (dải bị thanh công cụ che).
-    var topInset = ToolbarLayout.topInset(.two)
+    var topInset = ToolbarLayout.topInset
     private weak var scrollView: NSScrollView?
     private weak var container: PagesContainerView?
     /// Chỉ các trang đang thấy (± một khung nhìn) + trang bận mới có view.

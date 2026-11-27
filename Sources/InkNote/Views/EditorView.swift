@@ -8,9 +8,6 @@ struct EditorView: View {
     @ObservedObject var editor: NotebookEditor
     let onClose: () -> Void
     @State private var showSidebar = true
-    @ObservedObject private var toolbarMetrics = ToolbarMetrics.shared
-    /// Số hàng của thanh công cụ đã chốt (để có vùng trễ khi kéo cửa sổ quanh ngưỡng); nil khi chưa đo.
-    @State private var toolbarRows: ToolbarRows?
     @Environment(\.tabIsSelected) private var isSelected
 
     private var board: Bool { editor.notebook.isWhiteboard }
@@ -37,27 +34,19 @@ struct EditorView: View {
         }
     }
 
-    /// Một hay hai hàng chỉ theo bề rộng canvas (không theo công cụ) → đổi công cụ không bao giờ xê dịch trang;
-    /// dải trên canvas bị thanh che (content inset, cuộn tới trang, fit bảng trắng) theo đúng số hàng.
+    /// Dải trên canvas bị viên tuỳ chọn che (content inset, cuộn tới trang, fit bảng trắng) cố định một hàng;
+    /// thanh công cụ dọc nằm sát mép phải, căn giữa theo chiều cao.
     private var canvas: some View {
-        GeometryReader { geo in
-            let rows = ToolbarLayout.rows(available: geo.size.width, tools: toolbarMetrics.tools,
-                                          widestOptions: toolbarMetrics.widestOptions, current: toolbarRows)
-            canvas(rows: rows)
-                .onChange(of: rows, initial: true) { _, r in
-                    if toolbarMetrics.isMeasured, toolbarRows != r { toolbarRows = r }
-                }
-        }
-    }
-
-    private func canvas(rows: ToolbarRows) -> some View {
-        let inset = ToolbarLayout.topInset(rows)
+        let inset = ToolbarLayout.topInset
         return Group {
             if board { WhiteboardCanvas(editor: editor, topInset: inset) } else { NotebookCanvas(editor: editor, topInset: inset) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .top) {
-            ToolPalette(editor: editor, rows: rows, metrics: toolbarMetrics).padding(.top, ToolbarLayout.topMargin)
+            ToolPalette(editor: editor).padding(.top, ToolbarLayout.topMargin)
+        }
+        .overlay(alignment: .trailing) {
+            ToolRail(editor: editor).padding(.trailing, 16)
         }
         .overlay(alignment: .bottomTrailing) {
             ZoomPill(editor: editor, viewport: editor.viewport, board: board).padding(16)
