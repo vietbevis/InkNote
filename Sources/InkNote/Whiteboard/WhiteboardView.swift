@@ -66,6 +66,8 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
     private var penIsEraser = false
     private let pressureCurve = PressureCurve()
     private var trackingArea: NSTrackingArea?
+    /// Góc phóng đang rê chuột lên (đổi con trỏ).
+    private var hoverCorner: CanvasInteraction.Corner?
 
     // Soạn chữ: NSTextView nằm trong `textHost` có bounds = vùng thế giới đang nhìn → toạ độ, cỡ chữ của ô soạn
     // là toạ độ/cỡ thế giới (như sổ tay), được phóng bằng bounds. Pan/zoom chốt chữ.
@@ -497,9 +499,16 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         o.scale = camera.zoom * backingScale
         o.minStrokeScreenSize = 0.75
         o.simplifyBelowScreenSize = 6
-        if let sel = editor.selection, sel.pageID == pageID, case .move = interaction.phase {
-            o.movingIDs = sel.allIDs
-            o.moveOffset = interaction.moveOffset
+        if let sel = editor.selection, sel.pageID == pageID {
+            switch interaction.phase {
+            case .move:
+                o.movingIDs = sel.allIDs
+                o.moveOffset = interaction.moveOffset
+            case .scale:
+                o.movingIDs = sel.allIDs
+                o.selectionScale = interaction.selectionScale
+            default: break
+            }
         }
         if let r = interaction.resizeOverride { o.overrideFrames[r.id] = r.frame }
         if let editingID { o.hiddenIDs.insert(editingID) }
@@ -519,6 +528,10 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         if case .move = interaction.phase, let b = editor.selectionVisualBounds() {
             let d = interaction.moveOffset
             out.append(b.union(b.offsetBy(dx: d.width, dy: d.height)).insetBy(dx: -pad, dy: -pad))
+        }
+        if case .scale = interaction.phase, let sc = interaction.selectionScale, let b = editor.selectionVisualBounds() {
+            // Chỗ cũ + chỗ mới (kèm lề cho bề dày nét/nhãn phần trăm) để tile cũ không để lại bóng.
+            out.append(b.union(b.applying(sc.transform)).insetBy(dx: -pad - 40 / camera.zoom, dy: -pad - 40 / camera.zoom))
         }
         if let r = interaction.resizeOverride {
             let old = page.elements.first { $0.id == r.id }?.visualBounds ?? r.frame
@@ -541,6 +554,9 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         var query = worldClip
         if !o.movingIDs.isEmpty {
             query = query.union(worldClip.offsetBy(dx: -o.moveOffset.width, dy: -o.moveOffset.height))
+            if o.selectionScale != nil {
+                query = query.union(worldClip.applying(o.movingTransform.inverted()).insetBy(dx: -24, dy: -24))
+            }
         }
         let indices = editor.strokeIndices(on: pageID, in: query)
         if capped && indices.count > Self.overlayStrokeCap { return }
@@ -588,7 +604,16 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
                 ctx.fill(h)
                 ctx.stroke(h)
             }
+            if let rects = interaction.scaleHandleRects(for: b) {
+                for c in CanvasInteraction.Corner.allCases {
+                    guard let h = rects[c] else { continue }
+                    ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+                    ctx.fill(h)
+                    ctx.stroke(h)
+                }
+            }
             ctx.restoreGState()
+            ScaleLabel.draw(interaction: interaction, displayBounds: b, in: ctx, zoom: z, visible: camera.viewToWorld(bounds))
         }
         if activeTool == .eraser, let h = interaction.hoverPoint {
             let r = editor.eraserSize / 2
@@ -684,6 +709,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
 
     override func mouseMoved(with event: NSEvent) {
         interaction.viewScale = camera.zoom
+        hoverCorner = activeTool == .lasso ? interaction.scaleCorner(at: camera.viewToWorld(viewPoint(event))) : nil
         // Chuột ở trên thanh công cụ/viên thu phóng nổi: con trỏ mũi tên, không vẽ vòng tẩy/hover dưới chrome.
         guard applyCanvasCursor(currentCursor(), atWindowPoint: event.locationInWindow) != .other else {
             redraw(interaction.hover(at: nil, tool: activeTool))
@@ -707,6 +733,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
     }()
 
     private func currentCursor() -> NSCursor {
+        if let c = hoverCorner { return ScaleCursor.cursor(for: c) }
         switch activeTool {
         case .pen, .highlighter, .lasso: return .crosshair
         case .eraser: return Self.dotCursor

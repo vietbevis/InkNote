@@ -60,6 +60,8 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private var page: Page? { editor?.page(pageID) }
+    /// Góc phóng đang rê chuột lên (đổi con trỏ).
+    private var hoverCorner: CanvasInteraction.Corner?
     private var magnification: CGFloat { max(enclosingScrollView?.magnification ?? 1, 0.01) }
 
     private var activeTool: Tool {
@@ -105,9 +107,16 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
             break
         }
         let moveOffset = interaction.moveOffset
-        if let sel = editor.selection, sel.pageID == pageID, case .move = interaction.phase {
-            opts.movingIDs = sel.allIDs
-            opts.moveOffset = moveOffset
+        if let sel = editor.selection, sel.pageID == pageID {
+            switch interaction.phase {
+            case .move:
+                opts.movingIDs = sel.allIDs
+                opts.moveOffset = moveOffset
+            case .scale:
+                opts.movingIDs = sel.allIDs
+                opts.selectionScale = interaction.selectionScale
+            default: break
+            }
         }
         if let r = interaction.resizeOverride { opts.overrideFrames[r.id] = r.frame }
         if let editingID { opts.hiddenIDs.insert(editingID) }
@@ -116,6 +125,10 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         var query = dirtyRect
         if opts.movingIDs.isEmpty == false {
             query = query.union(dirtyRect.offsetBy(dx: -moveOffset.width, dy: -moveOffset.height))
+            if opts.selectionScale != nil {
+                // Phóng: nét đã phóng chạm vùng vẽ ⇔ nét gốc chạm ảnh ngược của vùng vẽ (nới lề cho bề dày nét).
+                query = query.union(dirtyRect.applying(opts.movingTransform.inverted()).insetBy(dx: -24, dy: -24))
+            }
         }
         opts.visibleStrokeIndices = editor.strokeIndices(on: pageID, in: query)
 
@@ -171,7 +184,16 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
             ctx.fill(h)
             ctx.stroke(h)
         }
+        if let rects = interaction.scaleHandleRects(for: b) {
+            for c in CanvasInteraction.Corner.allCases {
+                guard let h = rects[c] else { continue }
+                ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+                ctx.fill(h)
+                ctx.stroke(h)
+            }
+        }
         ctx.restoreGState()
+        ScaleLabel.draw(interaction: interaction, displayBounds: b, in: ctx, zoom: magnification, visible: visibleRect)
     }
 
     /// Giải mã nền ảnh ở luồng nền khi cache chưa có bucket đúng; vẽ lại khi xong.
@@ -416,6 +438,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
 
     override func mouseMoved(with event: NSEvent) {
         interaction.viewScale = magnification
+        hoverCorner = activeTool == .lasso ? interaction.scaleCorner(at: convert(event.locationInWindow, from: nil)) : nil
         // Chuột ở trên thanh công cụ/viên số trang nổi: con trỏ mũi tên, không vẽ hover dưới chrome.
         guard applyCanvasCursor(currentCursor(), atWindowPoint: event.locationInWindow) != .other else {
             redraw(interaction.hover(at: nil, tool: activeTool))
@@ -438,6 +461,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     }()
 
     private func currentCursor() -> NSCursor {
+        if let c = hoverCorner { return ScaleCursor.cursor(for: c) }
         switch activeTool {
         case .pen, .highlighter, .lasso: return .crosshair
         case .eraser: return Self.dotCursor

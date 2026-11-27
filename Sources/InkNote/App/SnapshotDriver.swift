@@ -25,6 +25,9 @@ import SwiftUI
 /// - `clipboard`: Sửa > Sao chép / Dán qua chuỗi responder khi chưa bấm vào canvas (clipboard riêng, không đụng
 ///   clipboard chung): sao chép vùng chọn trang 1, dán trang 2 và bảng trắng, chữ thắng PDF (log `SNAP clipboard …`,
 ///   ảnh `clipboard-page.png`, `clipboard-board.png`);
+/// - `scale`: phóng cả vùng chọn (nét bút + nét highlight + ảnh + hộp chữ) bằng ô góc dưới-phải với sự kiện chuột thật
+///   gửi qua `NSWindow.sendEvent` của chính cửa sổ: kéo tới ×1.5 (ảnh `scale-live.png`), thả (`scale-done.png`), hoàn tác
+///   một bước, rồi lặp lại trên bảng trắng (`scale-board.png`) (log `SNAP scale …`);
 /// - `lifecycle` (chỉ chạy khi chọn riêng): đóng cửa sổ / thoát app khi bận, khi lưu được, khi lưu lỗi (log `TABS`/`TERM`).
 @MainActor
 enum SnapshotDriver {
@@ -95,6 +98,7 @@ enum SnapshotDriver {
             if shouldRun("tabsearch") { await tabsearchScene(manager: manager, dir: dir) }
             if shouldRun("trash") { await trashScene(manager: manager, dir: dir) }
             if shouldRun("clipboard") { await clipboardScene(manager: manager, dir: dir) }
+            if shouldRun("scale") { await scaleScene(manager: manager, dir: dir) }
             // `lifecycle` đóng mọi editor (`.terminateNow`): không nằm trong lượt chạy mặc định.
             if ProcessInfo.processInfo.environment[onlyVariable] == "lifecycle" { await lifecycleScene(manager: manager) }
             NSApp.terminate(nil)
@@ -2160,6 +2164,115 @@ enum SnapshotDriver {
     }
 
     /// Dòng log cho grep (`print` + `fflush`, không dùng NSLog vì tiền tố của nó).
+    /// Cảnh `scale`: kéo ô góc dưới-phải của vùng chọn tới ×1.5 bằng chuột thật (chỉ trong cửa sổ của app).
+    private static func scaleScene(manager: WindowManager, dir: URL) async {
+        guard let c = manager.windows.first else { emit("SNAP scale no window"); return }
+        let library = manager.library
+        c.window.setContentSize(NSSize(width: 1280, height: 800))
+        guard let a = try? library.createNotebook(title: "Scale — Sổ", style: .blank, size: .a4Portrait, paperColor: .white),
+              let b = try? library.createWhiteboard(title: "Scale — Bảng") else { emit("SNAP scale setup ok=false"); return }
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        func open(_ id: UUID) async -> TabModel? {
+            let tab = TabModel()
+            c.insertTabAfterSelected(tab)
+            manager.open(id, in: tab)
+            for _ in 0..<80 where tab.editor == nil { await wait(0.1) }
+            return tab
+        }
+        guard let tabA = await open(a), let tabB = await open(b), let ea = tabA.editor, let eb = tabB.editor else {
+            emit("SNAP scale setup ok=false"); return
+        }
+        let window = c.window
+        func send(_ t: NSEvent.EventType, _ p: NSPoint) {
+            guard let ev = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                              pressure: t == .leftMouseUp ? 0 : 1) else { return }
+            window.sendEvent(ev)
+        }
+        /// Gieo nội dung quanh `o`, chọn tất cả, rồi kéo ô góc dưới-phải. `toWindow` đổi điểm trang/thế giới sang toạ độ cửa sổ.
+        func run(_ e: NotebookEditor, pid: UUID, origin o: CGPoint, tag: String, live: String, done: String?,
+                 toWindow: () -> ((CGPoint) -> NSPoint)?) async {
+            let pen = Stroke(kind: .pen, color: .ink, width: 4,
+                             points: (0..<24).map { InkPoint(x: o.x + CGFloat($0) * 8, y: o.y + 14 * sin(CGFloat($0) / 3), pressure: 0.5) })
+            let hl = Stroke(kind: .highlighter, color: RGBA(1, 0.85, 0.1, 1), width: 16,
+                            points: (0..<12).map { InkPoint(x: o.x + 10 + CGFloat($0) * 14, y: o.y + 36, pressure: 0.5) })
+            e.addStroke(pen, to: pid)
+            e.addStroke(hl, to: pid)
+            let text = PageElement(frame: CGRect(x: o.x, y: o.y + 70, width: 200, height: 70),
+                                   content: .text(TextContent(string: "Hộp chữ dài để thử xuống dòng khi phóng to", fontSize: 18, color: .ink)))
+            e.mutatePage(pid) { $0.elements.append(text) }
+            let img = NSImage(size: NSSize(width: 160, height: 100), flipped: false) { r in
+                NSColor.systemTeal.setFill(); r.fill()
+                NSColor.white.setFill(); NSBezierPath(ovalIn: r.insetBy(dx: 40, dy: 20)).fill()
+                return true
+            }
+            e.addImage(img, to: pid, at: CGPoint(x: o.x + 100, y: o.y + 200))
+            let imgID = e.page(pid)?.elements.first { if case .image = $0.content { return true } else { return false } }?.id
+            e.tool = .lasso
+            e.selection = InkSelection(pageID: pid, strokeIDs: [pen.id, hl.id], elementIDs: Set([text.id] + (imgID.map { [$0] } ?? [])))
+            await wait(0.8)
+            guard let map = toWindow(), let vb = e.selectionVisualBounds() else { emit("SNAP scale \(tag) setup ok=false"); return }
+            let before = e.page(pid)
+            let penW0 = (pen.points.last?.x ?? 0) - (pen.points.first?.x ?? 0)
+            let imgW0 = before?.elements.first { $0.id == imgID }?.frame.width ?? 0
+            let pad: CGFloat = 4
+            let handle = CGPoint(x: vb.maxX + pad, y: vb.maxY + pad)
+            let target = CGPoint(x: vb.minX + (vb.width) * 1.5, y: vb.minY + (vb.height) * 1.5)
+            send(.leftMouseDown, map(handle))
+            for i in 1...6 {
+                let f = CGFloat(i) / 6
+                send(.leftMouseDragged, map(CGPoint(x: handle.x + (target.x - handle.x) * f, y: handle.y + (target.y - handle.y) * f)))
+            }
+            await wait(0.5)
+            capture(live, dir: dir)
+            send(.leftMouseUp, map(target))
+            await wait(0.6)
+            if let done { capture(done, dir: dir) }
+            let after = e.page(pid)
+            let sp = after?.strokes.first { $0.kind == .pen }
+            let factor = ((sp?.points.last?.x ?? 0) - (sp?.points.first?.x ?? 0)) / max(penW0, 0.001)
+            let imgW1 = after?.elements.first { if case .image = $0.content { return true } else { return false } }?.frame.width ?? 0
+            let textFont: CGFloat = after?.elements.compactMap { el -> CGFloat? in
+                if case .text(let t) = el.content { return t.fontSize } else { return nil } }.first ?? 0
+            e.undo()
+            await wait(0.3)
+            let restored = e.page(pid)?.strokes.map(\.points) == before?.strokes.map(\.points)
+                && e.page(pid)?.elements.map(\.frame) == before?.elements.map(\.frame)
+            let steps = restored ? 1 : 2
+            emit(String(format: "SNAP scale %@ factor=%.2f strokes=%d undo-steps=%d imgW=%.0f->%.0f font=%.1f", tag, factor,
+                        after?.strokes.count ?? 0, steps, imgW0, imgW1, textFont))
+            emit("SNAP scale \(tag) undo restored=\(restored)")
+        }
+
+        c.select(tabA.id)
+        await wait(1)
+        guard let p1 = ea.notebook.pages.first?.id else { return }
+        await run(ea, pid: p1, origin: CGPoint(x: 100, y: 150), tag: "page", live: "scale-live.png", done: "scale-done.png") {
+            guard let canvas = firstView(PageCanvasView.self, in: selectedContentView(of: window)) else { return nil }
+            if let sv = canvas.enclosingScrollView {   // thu nhỏ để cả vùng chọn (và ô góc, sau ×1.5) nằm trong khung nhìn
+                sv.magnification = 0.8
+                canvas.noteMagnificationChange()
+                sv.contentView.scroll(to: .zero)
+                sv.reflectScrolledClipView(sv.contentView)
+            }
+            return { canvas.convert($0, to: nil) }
+        }
+        c.select(tabB.id)
+        await wait(1)
+        guard let bp = eb.notebook.pages.first?.id else { return }
+        let origin = CGPoint(x: 0, y: 0)
+        if let w = firstView(WhiteboardView.self, in: selectedContentView(of: window)) {
+            #if DEBUG
+            w.debugSetZoom(1, showing: CGRect(x: -100, y: -60, width: 500, height: 450))
+            #endif
+            await wait(0.6)
+        }
+        await run(eb, pid: bp, origin: origin, tag: "board", live: "scale-board.png", done: nil) {
+            guard let w = firstView(WhiteboardView.self, in: selectedContentView(of: window)) else { return nil }
+            return { w.convert(w.camera.worldToView($0), to: nil) }
+        }
+    }
+
     /// Cảnh `clipboard`: dùng pasteboard đặt tên riêng của cảnh (không bao giờ ghi `NSPasteboard.general`).
     private static func clipboardScene(manager: WindowManager, dir: URL) async {
         guard let c = manager.windows.first else { emit("SNAP clipboard no window"); return }

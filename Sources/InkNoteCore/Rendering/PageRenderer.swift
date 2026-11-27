@@ -40,7 +40,7 @@ public struct RenderOptions {
 
     /// Nét có đủ lớn trên màn hình để vẽ không (theo `minStrokeScreenSize`).
     /// Phóng (nếu có) rồi dời: phép biến đổi áp cho `movingIDs`.
-    var movingTransform: CGAffineTransform {
+    public var movingTransform: CGAffineTransform {
         let t = selectionScale?.transform ?? .identity
         return t.concatenating(CGAffineTransform(translationX: moveOffset.width, y: moveOffset.height))
     }

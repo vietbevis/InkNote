@@ -270,7 +270,21 @@ public final class CanvasInteraction {
         return out
     }
 
-    private static func corner(_ c: Corner, of r: CGRect) -> CGPoint {
+    /// Góc phóng đang ở dưới điểm `p` (toạ độ trang/thế giới); nil nếu công cụ khác lasso, không có ô phóng hoặc đang kéo.
+    public func scaleCorner(at p: CGPoint) -> Corner? {
+        guard phase == .idle, let editor, editor.selection?.pageID == pageID,
+              let b = selectionDisplayBounds(), let rects = scaleHandleRects(for: b) else { return nil }
+        let slop = 4 / viewScale
+        return Corner.allCases.first { rects[$0]?.insetBy(dx: -slop, dy: -slop).contains(p) == true }
+    }
+
+    /// Góc đang kéo (chỉ trong `.scale`).
+    public var draggedCorner: Corner? {
+        if case .scale(let c, _, _) = phase { return c }
+        return nil
+    }
+
+    public static func corner(_ c: Corner, of r: CGRect) -> CGPoint {
         switch c {
         case .topLeft: return CGPoint(x: r.minX, y: r.minY)
         case .topRight: return CGPoint(x: r.maxX, y: r.minY)
