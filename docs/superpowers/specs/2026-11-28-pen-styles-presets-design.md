@@ -15,7 +15,7 @@ This is roadmap group 2, part 4, the last part of group 2. A custom colour picke
 - **Pen styles.** A new per-stroke style for pen strokes. The style is fixed when the stroke is drawn.
   - **Bút bi (ballpoint).** Today's look, and the default.
   - **Bút chì (pencil).** A slightly translucent, grainy line, like graphite. The grain must be identical every time the stroke is drawn: on a page, in whiteboard tiles, in PNG and PDF exports and in thumbnails. It must not shimmer or shift while scrolling.
-  - **Bút máy (fountain).** A calligraphic nib at a fixed 45°. Width follows the direction of travel, `width × (0.3 + 0.7 × |sin(θ − 45°)|)`, times the pressure factor. Thin strokes go along the nib and thick strokes go across it.
+  - **Bút máy (fountain).** A calligraphic nib at a fixed 45°. Width follows the direction of travel, `width × (0.3 + 0.7 × |sin(θ − 45°)|)`, times the pressure factor. θ is measured as the eye sees it, with y pointing up. Thin strokes go along the nib (up-right) and thick strokes go across it (down-right), as with a real italic nib.
   - **Nét đứt (dashed).** A constant-width line, ignoring pressure. Dashes are `3 × width` on and `2 × width` off, and follow the stroke continuously. They must not restart at every sampled point.
   - The highlighter has no styles.
 - **A "Kiểu nét" picker** in the pen's options bar. It is one icon menu button with the four styles. The **Hình** tool shows the same picker and uses the same style, so a dashed rectangle is possible. Hold-to-snap shapes keep the current style.

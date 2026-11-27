@@ -67,9 +67,10 @@ final class PenStyleRenderingTests: XCTestCase {
     // MARK: Fountain
 
     func testFountainWidthFollowsDirection() {
-        XCTAssertEqual(StrokeGeometry.fountainFactor(dx: 1, dy: 1), 0.3, accuracy: 1e-6)    // θ = 45°
-        XCTAssertEqual(StrokeGeometry.fountainFactor(dx: 1, dy: -1), 1.0, accuracy: 1e-6)   // θ = −45°
-        XCTAssertEqual(StrokeGeometry.fountainFactor(dx: -1, dy: 1), 1.0, accuracy: 1e-6)   // θ = 135°
+        // Toạ độ trang (y hướng xuống): (1, −1) là lên-phải trên màn hình — dọc theo ngòi, mảnh nhất.
+        XCTAssertEqual(StrokeGeometry.fountainFactor(dx: 1, dy: -1), 0.3, accuracy: 1e-6)   // lên-phải
+        XCTAssertEqual(StrokeGeometry.fountainFactor(dx: 1, dy: 1), 1.0, accuracy: 1e-6)    // xuống-phải
+        XCTAssertEqual(StrokeGeometry.fountainFactor(dx: -1, dy: -1), 1.0, accuracy: 1e-6)  // lên-trái
 
         func line(dx: CGFloat, dy: CGFloat) -> [InkPoint] {
             (0...20).map { i in InkPoint(x: 50 + CGFloat(i) * 2 * dx, y: 50 + CGFloat(i) * 2 * dy, pressure: 1) }
@@ -81,8 +82,8 @@ final class PenStyleRenderingTests: XCTestCase {
         let hw = horiz.buckets.map(\.width), dw = diag.buckets.map(\.width), aw = anti.buckets.map(\.width)
         XCTAssertEqual(hw.count, 1); XCTAssertEqual(dw.count, 1); XCTAssertEqual(aw.count, 1)
         XCTAssertEqual(hw[0], w * (0.3 + 0.7 * abs(sin(-CGFloat.pi / 4))), accuracy: 0.07)
-        XCTAssertEqual(dw[0], w * 0.3, accuracy: 0.07)
-        XCTAssertEqual(aw[0], w * 1.0, accuracy: 0.07)
+        XCTAssertEqual(dw[0], w * 1.0, accuracy: 0.07)   // xuống-phải: đậm
+        XCTAssertEqual(aw[0], w * 0.3, accuracy: 0.07)   // lên-phải: mảnh
         XCTAssertNotEqual(hw[0], dw[0])
         // Ballpoint không phụ thuộc hướng.
         let bp = StrokeGeometry.make(kind: .pen, style: .ballpoint, width: w, points: line(dx: 1, dy: 1))

@@ -41,11 +41,13 @@ public final class StrokeGeometry {
     /// Nét đứt: `3w` nét, `2w` trống.
     public static func dashLengths(width w: CGFloat) -> [CGFloat] { [3 * w, 2 * w] }
 
-    /// Ngòi bút máy nghiêng cố định 45°: `0.3 + 0.7 × |sin(θ − π/4)|`, θ là hướng đi của đoạn.
+    /// Ngòi bút máy nghiêng cố định 45° như cầm bút thật: `0.3 + 0.7 × |sin(θ − π/4)|`, θ là hướng đi của đoạn
+    /// đo theo trục y hướng lên (như mắt nhìn). Trang có y hướng xuống, nên θ_mắt = −θ_trang.
+    /// Kết quả: nét đi lên-phải (dọc theo ngòi) mảnh nhất, nét đi xuống-phải đậm nhất.
     public static func fountainFactor(dx: CGFloat, dy: CGFloat) -> CGFloat {
         let len = hypot(dx, dy)
-        // sin(θ − π/4) = (sin θ − cos θ) / √2
-        let s = len > 1e-9 ? (dy - dx) / (len * 2.squareRoot()) : -(0.5).squareRoot()
+        // θ_mắt = −θ_trang: sin(θ_mắt − π/4) = (−dy/len − dx/len) / √2
+        let s = len > 1e-9 ? (dy + dx) / (len * 2.squareRoot()) : (0.5).squareRoot()
         return 0.3 + 0.7 * abs(s)
     }
 
