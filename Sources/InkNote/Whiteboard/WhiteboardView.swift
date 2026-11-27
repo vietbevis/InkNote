@@ -303,6 +303,11 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
 
     // MARK: - Tiles
 
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        scheduleTileUpdate()
+    }
+
     /// Gộp mọi yêu cầu cập nhật tile trong một vòng runloop.
     private func scheduleTileUpdate() {
         guard !tileUpdateScheduled else { return }
@@ -317,7 +322,13 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
     }
 
     private func updateTiles() {
-        guard let editor, let page, window != nil, cameraReady, bounds.width > 0, bounds.height > 0 else { return }
+        // Ẩn (tab nền): không xin tile; hiện lại thì `viewDidUnhide` xin lại.
+        guard let editor, let page, window != nil, !isHiddenOrHasHiddenAncestor, cameraReady,
+              bounds.width > 0, bounds.height > 0 else { return }
+        #if DEBUG
+        // Lưới an toàn cho cảnh `keep`: guard ở trên đã chặn, khác 0 = bảng trắng ẩn lại làm việc tile.
+        if isHiddenOrHasHiddenAncestor { ViewBuildProbe.hiddenTileUpdates += 1 }
+        #endif
         #if DEBUG || INKNOTE_PROBE
         let probeStart = RenderProbe.now()
         defer { BoardPanBench.updatedTiles(ms: RenderProbe.now() - probeStart) }

@@ -4,10 +4,11 @@ import SwiftUI
 struct ShortcutHelpButton: View {
     let board: Bool
     @State private var shown = false
+    @Environment(\.tabIsSelected) private var isSelected
 
     var body: some View {
         IconButton(symbol: "questionmark", selected: shown, help: "Phím tắt") { shown.toggle() }
-            .popover(isPresented: $shown, arrowEdge: .bottom) { ShortcutHelp(board: board) }
+            .popover(isPresented: $shown.whenSelected(isSelected), arrowEdge: .bottom) { ShortcutHelp(board: board) }
     }
 }
 

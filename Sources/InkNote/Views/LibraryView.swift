@@ -16,6 +16,7 @@ struct LibraryView: View {
     @State private var renaming: NotebookMeta?
     @State private var renameText = ""
     @State private var pendingDelete: NotebookMeta?
+    @Environment(\.tabIsSelected) private var isSelected
 
     init(tab: TabModel) {
         _registry = ObservedObject(wrappedValue: WindowManager.shared.registry)
@@ -85,7 +86,7 @@ struct LibraryView: View {
             if let busy = manager.libraryBusy, busy.tab == tab.id { BusyOverlay(message: busy.message) }
         }
         .alert("Đổi tên", isPresented: Binding(get: { renaming != nil },
-                                              set: { if !$0 { renaming = nil } })) {
+                                              set: { if !$0 { renaming = nil } }).whenSelected(isSelected)) {
             TextField("Tên", text: $renameText)
             Button("Lưu") {
                 if let r = renaming {
@@ -100,7 +101,7 @@ struct LibraryView: View {
         }
         .confirmationDialog("Xoá “\(pendingDelete?.title ?? "")”?",
                             isPresented: Binding(get: { pendingDelete != nil },
-                                                 set: { if !$0 { pendingDelete = nil } }),
+                                                 set: { if !$0 { pendingDelete = nil } }).whenSelected(isSelected),
                             presenting: pendingDelete) { nb in
             Button("Chuyển vào Thùng rác", role: .destructive) {
                 if !manager.refuseIfLibraryBusy(tab), !refuseIfOpen(nb.id) { library.delete(nb.id) }

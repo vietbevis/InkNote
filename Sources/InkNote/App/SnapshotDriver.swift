@@ -12,7 +12,8 @@ import SwiftUI
 /// - `windows`: chuyển tab sang cửa sổ mới, mở lại sổ đang ở cửa sổ thu nhỏ (chỉ log `TABS …`);
 /// - `drag`: kéo tab đổi thứ tự bằng sự kiện chuột tổng hợp, thả và huỷ bằng Esc; kéo tab ra cửa sổ mới, gộp vào
 ///   cửa sổ khác, Esc khi đã kéo ra (log `DRAG …`, ảnh giữa lúc kéo, cửa sổ chạy theo, chỗ trống);
-/// - `keep`: view của tab được giữ khi chuyển tab, đổi cửa sổ trước, thu nhỏ, đóng tab nền (log `PROBE keep-…`);
+/// - `keep`: view của tab được giữ khi chuyển tab, đổi cửa sổ trước, thu nhỏ, đóng tab nền; tab nền không giữ phím,
+///   không trình bày thông báo, bảng trắng ẩn không xin tile (log `PROBE keep-…`, ảnh `keep-board-after-hidden.png`);
 /// - `lifecycle` (chỉ chạy khi chọn riêng): đóng cửa sổ / thoát app khi bận, khi lưu được, khi lưu lỗi (log `TABS`/`TERM`).
 @MainActor
 enum SnapshotDriver {
@@ -73,7 +74,7 @@ enum SnapshotDriver {
             if shouldRun("switch") { await switchScene(manager: manager) }
             if shouldRun("windows") { await windowsScene(manager: manager, dir: dir) }
             if shouldRun("drag") { await dragScene(manager: manager, dir: dir) }
-            if shouldRun("keep") { await keepScene(manager: manager) }
+            if shouldRun("keep") { await keepScene(manager: manager, dir: dir) }
             // `lifecycle` đóng mọi editor (`.terminateNow`): không nằm trong lượt chạy mặc định.
             if ProcessInfo.processInfo.environment[onlyVariable] == "lifecycle" { await lifecycleScene(manager: manager) }
             NSApp.terminate(nil)
@@ -589,12 +590,18 @@ enum SnapshotDriver {
 
     /// Giữ view của tab: chuyển tab, đổi cửa sổ trước, thu nhỏ, đóng tab nền không dựng lại gì (log `PROBE keep-…`).
     /// Mỗi bước là một hàm; bước cuối luôn là `keep-close-hidden`, bước mới chèn trước nó.
-    private static func keepScene(manager: WindowManager) async {
+    private static func keepScene(manager: WindowManager, dir: URL) async {
         guard var k = await keepSetup(manager: manager) else { return }
         await keepSwitch(k)
         await keepSwitchBoard(k)
         k.w2 = await keepFront(k, manager: manager)
         await keepPointer(k)
+        await keepFocus(k)
+        await keepFocusSearch(k)
+        await keepAlert(k)
+        await keepHiddenWork(k, dir: dir)
+        await keepOpenHidden(k, manager: manager)
+        await keepOpenFail(k, manager: manager)
         // (Bước mới chèn ở đây.)
         await keepCloseHidden(k, manager: manager)
     }
@@ -713,6 +720,134 @@ enum SnapshotDriver {
         emit("PROBE keep-pointer hit=\(hit is PageCanvasView ? "canvas" : hit.map { "\(type(of: $0))" } ?? "nil") cursor=\(cursor) "
              + "rootCursorAreas=\(cursorAreas) rootCursorRects=\(cursorRects) rootDropViews=\(dropViews) "
              + "canvasDrop=\(!(hit?.registeredDraggedTypes.isEmpty ?? true)) rootKeepsCursor=\(rootKeeps) tabKeepsCursor=\(tabKeeps)")
+    }
+
+    /// Canvas của A giữ phím → chọn L: tiêu điểm rời view của A (`hidden`); chọn lại A → tiêu điểm về đúng canvas đó.
+    private static func keepFocus(_ k: KeepTabs) async {
+        k.c1.window.makeKeyAndOrderFront(nil)
+        k.c1.select(k.pdf.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        guard let canvas = firstView(PageCanvasView.self, in: k.c1.selectedContentView) else { emit("PROBE keep-focus no canvas"); return }
+        k.c1.window.makeFirstResponder(canvas)
+        k.c1.select(k.library.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        let hidden = focusIsUnder(k.pdf, in: k.c1.window)
+        k.c1.select(k.pdf.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        emit("PROBE keep-focus hidden=\(hidden) restored=\(k.c1.window.firstResponder === canvas)")
+    }
+
+    /// Ô tìm của L đang soạn (field editor) → chọn A: tiêu điểm rời view của L.
+    private static func keepFocusSearch(_ k: KeepTabs) async {
+        k.c1.select(k.library.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        guard let field = firstView(NSTextField.self, in: k.c1.selectedContentView, where: \.isEditable)
+        else { emit("PROBE keep-focus-search no search field"); return }
+        k.c1.window.makeFirstResponder(field)
+        k.c1.select(k.pdf.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        emit("PROBE keep-focus-search hidden=\(focusIsUnder(k.library, in: k.c1.window))")
+    }
+
+    /// Lỗi đặt cho A (tab) và B (editor) khi L đang chọn: không thông báo nào hiện (`hidden`); chọn A → thông báo của A
+    /// hiện (`shown`), "OK" xoá lỗi của A (`dismissed`); chọn B, "OK"; về L.
+    private static func keepAlert(_ k: KeepTabs) async {
+        let window = k.c1.window
+        k.c1.select(k.library.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        k.pdf.errorMessage = "Thử"
+        k.board.editor?.errorMessage = "Thử"
+        try? await Task.sleep(for: .seconds(0.5))
+        let hidden = window.attachedSheet != nil
+        k.c1.select(k.pdf.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        let shown = window.attachedSheet != nil
+        await pressOK(in: window)
+        let dismissed = k.pdf.errorMessage == nil
+        k.c1.select(k.board.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        await pressOK(in: window)
+        k.c1.select(k.library.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        emit("PROBE keep-alert hidden=\(hidden) shown=\(shown) dismissed=\(dismissed)")
+    }
+
+    /// B ở nền: thêm nét vào trang đầu, đổi cỡ cửa sổ rồi trả lại → bảng trắng ẩn không xin tile nào (`tiles`), không dựng
+    /// host hay canvas; chọn B → `keep-board-after-hidden.png` (bảng có nét, không ô trống).
+    private static func keepHiddenWork(_ k: KeepTabs, dir: URL) async {
+        k.c1.select(k.library.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        ViewBuildProbe.reset()
+        if let editor = k.board.editor, let page = editor.notebook.pages.first {
+            let points = (0..<8).map { InkPoint(x: 120 + CGFloat($0) * 12, y: 140 + CGFloat($0 % 2) * 6, pressure: 0.5) }
+            editor.addStroke(Stroke(kind: .pen, color: .ink, width: 2, points: points), to: page.id)
+        }
+        k.c1.window.setContentSize(NSSize(width: 1100, height: 760))
+        try? await Task.sleep(for: .seconds(0.3))
+        k.c1.window.setContentSize(NSSize(width: 1280, height: 800))
+        try? await Task.sleep(for: .seconds(1))
+        let tiles = ViewBuildProbe.hiddenTileUpdates
+        k.c1.select(k.board.id)
+        try? await Task.sleep(for: .seconds(1))
+        capture("keep-board-after-hidden.png", dir: dir, window: k.c1.window)
+        emit("PROBE keep-hidden-work tiles=\(tiles) hosts=\(ViewBuildProbe.hosts) canvases=\(ViewBuildProbe.canvases)")
+    }
+
+    /// Mở sổ kẻ dòng trong tab D chưa từng được chọn: editor mở, không dựng host/canvas, không thông báo; đóng D.
+    private static func keepOpenHidden(_ k: KeepTabs, manager: WindowManager) async {
+        guard let meta = manager.library.notebooks.first(where: { $0.kind == .notebook && $0.title.contains("Ghi chép") }),
+              closeOwnerTab(of: meta.id, manager: manager)
+        else { emit("PROBE keep-open-hidden no lined notebook"); return }
+        ViewBuildProbe.reset()
+        let tab = TabModel()
+        k.c1.insertTab(tab, at: k.c1.strip.count, select: false)
+        manager.open(meta.id, in: tab)
+        for _ in 0..<100 where tab.editor == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        try? await Task.sleep(for: .seconds(0.5))
+        emit("PROBE keep-open-hidden editor=\(tab.editor != nil) hosts=\(ViewBuildProbe.hosts) "
+             + "canvases=\(ViewBuildProbe.canvases) sheet=\(k.c1.window.attachedSheet != nil)")
+        k.c1.closeTab(tab.id)
+    }
+
+    /// Mở sổ không tồn tại trong tab thư viện E ở nền: lỗi không hiện (`hidden`) tới khi chọn E (`shown`); "OK", đóng E.
+    private static func keepOpenFail(_ k: KeepTabs, manager: WindowManager) async {
+        let window = k.c1.window
+        let tab = TabModel()
+        k.c1.insertTab(tab, at: k.c1.strip.count, select: false)
+        manager.open(UUID(), in: tab)
+        for _ in 0..<30 where tab.errorMessage == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        try? await Task.sleep(for: .seconds(0.5))
+        let hidden = window.attachedSheet != nil
+        k.c1.select(tab.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        let shown = window.attachedSheet != nil
+        await pressOK(in: window)
+        k.c1.closeTab(tab.id)
+        try? await Task.sleep(for: .seconds(0.3))
+        emit("PROBE keep-open-fail hidden=\(hidden) shown=\(shown)")
+    }
+
+    /// Bấm "OK" trên thông báo đang gắn ở `window` rồi chờ thông báo tắt hẳn (tối đa ~2 s).
+    private static func pressOK(in window: NSWindow) async {
+        window.attachedSheet.flatMap { button(titled: "OK", in: $0.contentView) }?.performClick(nil)
+        for _ in 0..<20 where window.attachedSheet != nil { try? await Task.sleep(for: .milliseconds(100)) }
+        try? await Task.sleep(for: .seconds(0.3))
+    }
+
+    /// View đầu tiên kiểu `V` (thoả `accept`) trong cây của `root`.
+    private static func firstView<V: NSView>(_ type: V.Type, in root: NSView?, where accept: (V) -> Bool = { _ in true }) -> V? {
+        guard let root else { return nil }
+        if let v = root as? V, accept(v) { return v }
+        for sub in root.subviews { if let v = firstView(type, in: sub, where: accept) { return v } }
+        return nil
+    }
+
+    /// Tiêu điểm bàn phím của `window` (field editor → ô chữ sở hữu nó) nằm trong view của `tab`.
+    private static func focusIsUnder(_ tab: TabModel, in window: NSWindow) -> Bool {
+        let responder = window.firstResponder
+        let owner = (responder as? NSTextView).flatMap { $0.isFieldEditor ? $0.delegate as? NSView : nil } ?? responder as? NSView
+        guard let owner, let host = tab.view?.hostingView else { return false }
+        return owner.isDescendant(of: host)
     }
 
     /// Bước cuối: sổ kẻ dòng ở tab C, chọn C một lần, chọn A, đóng C (đang ở nền) → host của C gỡ khỏi cây view và

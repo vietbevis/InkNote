@@ -11,6 +11,7 @@ struct EditorView: View {
     @ObservedObject private var toolbarMetrics = ToolbarMetrics.shared
     /// Số hàng của thanh công cụ đã chốt (để có vùng trễ khi kéo cửa sổ quanh ngưỡng); nil khi chưa đo.
     @State private var toolbarRows: ToolbarRows?
+    @Environment(\.tabIsSelected) private var isSelected
 
     private var board: Bool { editor.notebook.isWhiteboard }
 
@@ -29,7 +30,7 @@ struct EditorView: View {
             if let message = editor.busyMessage { BusyOverlay(message: message) }
         }
         .alert("Có lỗi", isPresented: Binding(get: { editor.errorMessage != nil },
-                                              set: { if !$0 { editor.errorMessage = nil } })) {
+                                              set: { if !$0 { editor.errorMessage = nil } }).whenSelected(isSelected)) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(editor.errorMessage ?? "")

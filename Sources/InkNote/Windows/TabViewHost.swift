@@ -11,14 +11,40 @@ final class TabViewContext: ObservableObject {
     weak var window: NSWindow? { willSet { objectWillChange.send() } }
 }
 
+private struct TabIsSelectedKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    /// View đang nằm trong tab đang chọn của cửa sổ (`TabHostRoot` đặt theo `TabViewContext.isSelected`; ngoài view của
+    /// tab: `true`). Tab nền không trình bày sheet, thông báo, hộp thoại hay popover nào.
+    var tabIsSelected: Bool {
+        get { self[TabIsSelectedKey.self] }
+        set { self[TabIsSelectedKey.self] = newValue }
+    }
+}
+
+extension Binding where Value == Bool {
+    /// Cờ trình bày chỉ bật khi tab đang chọn (`get`: `wrappedValue && selected`). `set` chỉ chuyển tiếp khi tab đang
+    /// chọn: trình bày bị tắt vì tab bị ẩn thì giá trị vẫn còn, chọn lại tab thì hiện lại.
+    func whenSelected(_ selected: Bool) -> Binding<Bool> {
+        Binding(get: { wrappedValue && selected },
+                set: { if selected { wrappedValue = $0 } })
+    }
+}
+
 /// View của một tab, sống cùng tab (kể cả khi tab chuyển sang cửa sổ khác): một `NSHostingView` riêng, chỉ ẩn/hiện
 /// khi đổi tab chứ không dựng lại, nên canvas, vị trí cuộn và độ phóng được giữ nguyên.
 @MainActor
 final class TabViewHost {
     let context: TabViewContext
     let hostingView: NSHostingView<TabHostRoot>
+    private weak var tab: TabModel?
+    /// View trong tab giữ tiêu điểm bàn phím lúc tab bị ẩn; hiện lại thì trả tiêu điểm cho nó.
+    private weak var focusedView: NSView?
 
     init(tab: TabModel, manager: WindowManager) {
+        self.tab = tab
         #if DEBUG
         ViewBuildProbe.hosts += 1
         #endif
@@ -36,14 +62,33 @@ final class TabViewHost {
         if context.window !== window { context.window = window }
     }
 
+    /// Hiện view; view giữ tiêu điểm lúc ẩn còn trong tab và còn nhận được → trả tiêu điểm cho nó.
     func show() {
         hostingView.isHidden = false
         if !context.isSelected { context.isSelected = true }
+        if let view = focusedView, view.isDescendant(of: hostingView), view.acceptsFirstResponder {
+            hostingView.window?.makeFirstResponder(view)
+        }
+        focusedView = nil
     }
 
+    /// Ẩn view: chốt chữ đang soạn, đưa tiêu điểm bàn phím ra khỏi tab (nhớ view đang giữ nó), rồi ẩn — tab nền không
+    /// nhận phím và không trình bày gì.
     func hide() {
+        tab?.editor?.endAllTextEditing()
+        if let window = hostingView.window, let owner = owningView(of: window.firstResponder),
+           owner.isDescendant(of: hostingView) {
+            focusedView = owner
+            window.makeFirstResponder(nil)
+        }
         hostingView.isHidden = true
         if context.isSelected { context.isSelected = false }
+    }
+
+    /// View sở hữu `responder`: chính nó nếu là view, field editor → ô chữ đang soạn (delegate của nó).
+    private func owningView(of responder: NSResponder?) -> NSView? {
+        if let text = responder as? NSTextView, text.isFieldEditor { return text.delegate as? NSView }
+        return responder as? NSView
     }
 
     /// Đóng tab: gỡ nội dung (canvas tháo xuống) rồi gỡ view khỏi cửa sổ.
@@ -66,6 +111,7 @@ struct TabHostRoot: View {
                 .environmentObject(manager.library)
                 .tint(Theme.accent)
                 .environment(\.hostWindow, context.window)
+                .environment(\.tabIsSelected, context.isSelected)
         }
     }
 }

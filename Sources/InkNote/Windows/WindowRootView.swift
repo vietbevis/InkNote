@@ -102,6 +102,7 @@ struct TabContentView: View {
     @ObservedObject var tab: TabModel
     @EnvironmentObject private var manager: WindowManager
     @Environment(\.hostWindow) private var hostWindow
+    @Environment(\.tabIsSelected) private var isSelected
 
     var body: some View {
         #if DEBUG
@@ -124,13 +125,13 @@ struct TabContentView: View {
             if let hostWindow { TrafficLights.layoutSoon(in: hostWindow) }
         }
         .background(Theme.canvasBackground)
-        .sheet(isPresented: $tab.showNewNotebookSheet) {
+        .sheet(isPresented: $tab.showNewNotebookSheet.whenSelected(isSelected)) {
             NewNotebookSheet { title, style, size, color in
                 manager.createNotebook(title: title, style: style, size: size, color: color, from: tab)
             }
         }
         .alert("Có lỗi", isPresented: Binding(get: { tab.errorMessage != nil },
-                                              set: { if !$0 { tab.errorMessage = nil } })) {
+                                              set: { if !$0 { tab.errorMessage = nil } }).whenSelected(isSelected)) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(tab.errorMessage ?? "")
@@ -139,7 +140,7 @@ struct TabContentView: View {
             // Thông báo lưu lỗi khi đóng (gắn trên view riêng để không tranh với thông báo lỗi ở trên).
             Color.clear
                 .alert("Có lỗi", isPresented: Binding(get: { tab.closeFailure != nil },
-                                                      set: { if !$0 { tab.closeFailure = nil } }),
+                                                      set: { if !$0 { tab.closeFailure = nil } }).whenSelected(isSelected),
                        presenting: tab.closeFailure) { failure in
                     Button("Đóng không lưu", role: .destructive) { discardAndRetry(failure.action) }
                     Button("OK", role: .cancel) {}
