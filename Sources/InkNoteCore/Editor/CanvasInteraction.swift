@@ -36,6 +36,8 @@ public final class CanvasInteraction {
     public private(set) var phase: Phase = .idle
     public private(set) var live: LiveStrokeBuilder?
     public private(set) var liveColor: RGBA = .ink
+    /// Kiểu bút của nét đang vẽ; Task sau gán từ editor.
+    public var liveStyle: PenStyle = .ballpoint
     public private(set) var lassoPath: [CGPoint] = []
     public private(set) var moveOffset: CGSize = .zero
     public private(set) var resizeOverride: (id: UUID, frame: CGRect)?
@@ -269,7 +271,8 @@ public final class CanvasInteraction {
         if snapped {
             snapped = false
             live = nil
-            let stroke = Stroke(kind: builder.kind, color: liveColor, width: builder.width, points: builder.points)
+            let stroke = Stroke(kind: builder.kind, color: liveColor, width: builder.width, points: builder.points,
+                                style: liveStyle)
             editor.addStroke(stroke, to: pageID)
             let pad = builder.width * 2 + 2
             return liveBounds.union(stroke.bounds.insetBy(dx: -pad, dy: -pad))
@@ -283,7 +286,7 @@ public final class CanvasInteraction {
             }
         }
         live = nil
-        let stroke = Stroke(kind: builder.kind, color: liveColor, width: builder.width, points: pts)
+        let stroke = Stroke(kind: builder.kind, color: liveColor, width: builder.width, points: pts, style: liveStyle)
         editor.addStroke(stroke, to: pageID)
         // Nét sau làm mượt/làm thẳng có thể lệch khỏi nét tạm: vẽ lại hợp của hai vùng.
         let pad = builder.width * 2 + 2

@@ -2,7 +2,7 @@ import AppKit
 
 extension Stroke: Equatable {
     public static func == (a: Stroke, b: Stroke) -> Bool {
-        a.id == b.id && a.kind == b.kind && a.color == b.color && a.width == b.width && a.points == b.points
+        a.id == b.id && a.kind == b.kind && a.color == b.color && a.width == b.width && a.style == b.style && a.points == b.points
     }
 }
 

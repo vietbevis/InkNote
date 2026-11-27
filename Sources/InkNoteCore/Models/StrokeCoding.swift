@@ -4,7 +4,7 @@ import Foundation
 /// - Định dạng mới: khoá `"p"` = `Data` các bộ ba Float32 little-endian (x, y, pressure) — JSONEncoder ghi base64.
 /// - Định dạng cũ: khoá `"pts"` = `[Float]` phẳng (x, y, pressure, …). Vẫn đọc được.
 extension Stroke: Codable {
-    private enum CodingKeys: String, CodingKey { case id, kind, color, width, p, pts }
+    private enum CodingKeys: String, CodingKey { case id, kind, color, width, p, pts, st }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -26,7 +26,8 @@ extension Stroke: Codable {
                   kind: try c.decode(StrokeKind.self, forKey: .kind),
                   color: try c.decode(RGBA.self, forKey: .color),
                   width: try c.decode(CGFloat.self, forKey: .width),
-                  points: pts)
+                  points: pts,
+                  style: try c.decodeIfPresent(PenStyle.self, forKey: .st) ?? .ballpoint)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -36,6 +37,7 @@ extension Stroke: Codable {
         try c.encode(color, forKey: .color)
         try c.encode(width, forKey: .width)
         try c.encode(Stroke.encodePacked(points), forKey: .p)
+        if style != .ballpoint { try c.encode(style, forKey: .st) }
     }
 
     static func encodePacked(_ points: [InkPoint]) -> Data {

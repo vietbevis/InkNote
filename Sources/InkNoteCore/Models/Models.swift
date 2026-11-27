@@ -62,19 +62,45 @@ public enum StrokeKind: String, Codable, Sendable {
     case pen, highlighter
 }
 
+/// Kiểu bút của một nét (chỉ áp dụng cho `.pen`; bút dạ quang luôn là `.ballpoint`).
+public enum PenStyle: String, Codable, Sendable, CaseIterable {
+    case ballpoint, pencil, fountain, dashed
+
+    public var title: String {
+        switch self {
+        case .ballpoint: return "Bút bi"
+        case .pencil: return "Bút chì"
+        case .fountain: return "Bút mực"
+        case .dashed: return "Nét đứt"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .ballpoint: return "pencil.tip"
+        case .pencil: return "pencil"
+        case .fountain: return "paintbrush.pointed"
+        case .dashed: return "line.horizontal.3"
+        }
+    }
+}
+
 public struct Stroke: Identifiable, Sendable {
     public var id: UUID
     public var kind: StrokeKind
     public var color: RGBA
     public var width: CGFloat
+    public var style: PenStyle
     public private(set) var points: [InkPoint]
     public private(set) var bounds: CGRect
 
-    public init(id: UUID = UUID(), kind: StrokeKind, color: RGBA, width: CGFloat, points: [InkPoint]) {
+    public init(id: UUID = UUID(), kind: StrokeKind, color: RGBA, width: CGFloat, points: [InkPoint],
+                style: PenStyle = .ballpoint) {
         self.id = id
         self.kind = kind
         self.color = color
         self.width = width
+        self.style = style
         self.points = points
         self.bounds = Stroke.computeBounds(points, width: width)
     }
@@ -93,7 +119,8 @@ public struct Stroke: Identifiable, Sendable {
     /// Nét mới (id mới) đã dịch chuyển — id mới để cache hình học không bị lệch.
     public func translated(by d: CGSize) -> Stroke {
         Stroke(kind: kind, color: color, width: width,
-               points: points.map { InkPoint(x: $0.x + d.width, y: $0.y + d.height, pressure: $0.pressure) })
+               points: points.map { InkPoint(x: $0.x + d.width, y: $0.y + d.height, pressure: $0.pressure) },
+               style: style)
     }
 }
 
@@ -105,7 +132,7 @@ extension Stroke {
                       points: points.map {
                           let q = CGPoint(x: $0.x, y: $0.y).applying(t)
                           return InkPoint(x: q.x, y: q.y, pressure: $0.pressure)
-                      })
+                      }, style: style)
     }
 }
 

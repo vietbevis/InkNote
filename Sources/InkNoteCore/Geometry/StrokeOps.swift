@@ -68,7 +68,7 @@ public enum StrokeOps {
         }
         if cur.count > 1 { pieces.append(cur) }
         guard touched else { return nil }
-        return pieces.map { Stroke(kind: s.kind, color: s.color, width: s.width, points: $0) }
+        return pieces.map { Stroke(kind: s.kind, color: s.color, width: s.width, points: $0, style: s.style) }
     }
 
     /// Nét bút dạ quang gần như thẳng → nắn thành đoạn thẳng (dễ highlight dòng chữ).
