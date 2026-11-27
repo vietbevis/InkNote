@@ -310,4 +310,19 @@ final class PenSettingsTests: XCTestCase {
         XCTAssertEqual(a.penStyle, .pencil)
         XCTAssertEqual(s.lastPenStyle, .fountain)
     }
+
+    /// Rời Hình bằng phím P (`tool = .pen`) hoặc công cụ khác — không qua `select(.pen(_))` — vẫn về bút của cửa sổ này.
+    func testLeavingShapeByToolChangeRestoresThisWindowsOwnPen() throws {
+        let s = makeStore()
+        let a = try makeEditor(s), b = try makeEditor(s)
+        a.select(.pen(.pencil))
+        b.select(.pen(.fountain))
+        a.tool = .shape
+        a.tool = .pen
+        XCTAssertEqual(a.penStyle, .pencil)
+        a.tool = .shape
+        a.tool = .eraser
+        XCTAssertEqual(a.penStyle, .pencil)
+        XCTAssertEqual(s.lastPenStyle, .fountain)
+    }
 }
