@@ -61,6 +61,8 @@ struct TogglePill: View {
 struct CustomColorButton: View {
     /// Màu hiện tại nếu nó không nằm trong bảng màu có sẵn (nil = đang dùng màu có sẵn).
     let custom: NSColor?
+    /// Màu đang dùng (kể cả màu thuộc bảng màu): chỉ để popover mở ra từ đúng màu này; không ảnh hưởng ô "tuỳ chọn".
+    var current: NSColor? = nil
     let onPick: (NSColor) -> Void
     @State private var showing = false
 
@@ -82,7 +84,7 @@ struct CustomColorButton: View {
         // Popover nằm trong cửa sổ riêng nhưng không đổi first responder của cửa sổ chính, nên hộp chữ đang soạn
         // giữ nguyên vùng chọn; màu đi qua cùng `onPick` (→ `applyTextStyle`) như trước.
         .popover(isPresented: $showing, arrowEdge: .bottom) {
-            ColorPickerPopover(initial: custom ?? .black, onPick: onPick)
+            ColorPickerPopover(initial: current ?? custom ?? .black, onPick: onPick)
         }
     }
 }

@@ -2545,6 +2545,37 @@ enum SnapshotDriver {
             }
             // Đóng popover.
             for w in NSApp.windows where w !== window && String(describing: type(of: w)).contains("Popover") { w.close() }
+            // Màu thuộc bảng màu (xanh dương #1A5CE0…): popover phải mở từ đúng màu đó, không phải đen.
+            ea.penColor = RGBA.penPalette[1]
+            await wait(0.6)
+            if let btn = findPress(root, label: "Màu tuỳ chọn") {
+                _ = btn.accessibilityPerformPress()
+            } else {
+                let p = NSPoint(x: 704, y: root.bounds.height - 167)
+                for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    if let ev = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                   windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                                   pressure: t == .leftMouseUp ? 0 : 1) { window.sendEvent(ev) }
+                }
+            }
+            await wait(0.8)
+            // `close()` không đặt lại binding của SwiftUI: nếu lần bấm này chỉ bật `showing` về false thì bấm thêm lần nữa.
+            func popoverWindow() -> NSWindow? {
+                NSApp.windows.first(where: { $0 !== window && $0.isVisible && String(describing: type(of: $0)).contains("Popover") })
+            }
+            if popoverWindow() == nil {
+                let p = NSPoint(x: 704, y: root.bounds.height - 167)
+                for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    if let ev = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                   windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                                   pressure: t == .leftMouseUp ? 0 : 1) { window.sendEvent(ev) }
+                }
+                await wait(0.8)
+            }
+            if let pw = popoverWindow() {
+                capture("pens-colorpicker-palette.png", dir: dir, window: pw)
+            }
+            for w in NSApp.windows where w !== window && String(describing: type(of: w)).contains("Popover") { w.close() }
         }
         emit("SNAP pens styles=\(PenStyle.allCases.count) presets=\(presets) dashed-pieces=\(dashedPieces) saved=\(s1),\(s2),dup=\(again) popover=\(popover)")
 

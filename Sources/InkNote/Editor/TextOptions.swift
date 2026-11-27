@@ -15,7 +15,8 @@ struct TextColorControls: View {
                     editor.applyTextStyle(.color(c))
                 }
             }
-            CustomColorButton(custom: current.flatMap { RGBA.penPalette.contains($0) ? nil : $0.withAlpha(1).nsColor }) { ns in
+            CustomColorButton(custom: current.flatMap { RGBA.penPalette.contains($0) ? nil : $0.withAlpha(1).nsColor },
+                              current: current?.withAlpha(1).nsColor) { ns in
                 editor.applyTextStyle(.color(RGBA(nsColor: ns)))
             }
         }
@@ -93,7 +94,8 @@ struct TextHighlightControls: View {
                     editor.applyTextStyle(.highlight(c))
                 }
             }
-            CustomColorButton(custom: style.current.highlight.color.flatMap { Self.palette.contains($0) ? nil : $0.withAlpha(1).nsColor }) { ns in
+            CustomColorButton(custom: style.current.highlight.color.flatMap { Self.palette.contains($0) ? nil : $0.withAlpha(1).nsColor },
+                              current: style.current.highlight.color?.withAlpha(1).nsColor) { ns in
                 editor.applyTextStyle(.highlight(RGBA(nsColor: ns)))
             }
         }

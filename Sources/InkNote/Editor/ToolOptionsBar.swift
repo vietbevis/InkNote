@@ -101,7 +101,8 @@ struct ToolOptionsBar: View {
                     pick(c, for: tool)
                 }
             }
-            CustomColorButton(custom: palette.contains(current) ? nil : current.withAlpha(1).nsColor) { ns in
+            CustomColorButton(custom: palette.contains(current) ? nil : current.withAlpha(1).nsColor,
+                              current: current.withAlpha(1).nsColor) { ns in
                 pick(RGBA(nsColor: ns), for: tool)
             }
         }
