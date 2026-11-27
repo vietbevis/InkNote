@@ -151,18 +151,6 @@ private struct FavoritePensMenu: View {
     @ObservedObject var editor: NotebookEditor
     @State private var presets: [PenPreset] = []
 
-    private static func swatch(_ c: RGBA) -> NSImage {
-        let img = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { r in
-            c.withAlpha(1).nsColor.setFill()
-            NSBezierPath(ovalIn: r.insetBy(dx: 0.5, dy: 0.5)).fill()
-            NSColor.black.withAlphaComponent(0.25).setStroke()
-            NSBezierPath(ovalIn: r.insetBy(dx: 0.5, dy: 0.5)).stroke()
-            return true
-        }
-        img.isTemplate = false
-        return img
-    }
-
     private var canSave: Bool {
         presets.count < PenSettingsStore.maxPresets
             && !presets.contains { $0.color == editor.penColor && $0.width == editor.penWidth && $0.style == editor.penStyle }
@@ -171,9 +159,9 @@ private struct FavoritePensMenu: View {
     var body: some View {
         IconMenu(symbol: "star", help: "Bút yêu thích") {
             ForEach(presets) { p in
-                Button { editor.applyPreset(p) } label: {
-                    Label { Text(p.label) } icon: { Image(nsImage: Self.swatch(p.color)) }
-                }
+                Button { editor.applyPreset(p) } label: { Image(nsImage: PenStyleSampleImages.image(for: p)) }
+                    .accessibilityLabel(p.label)
+                    .help(p.label)
             }
             if !presets.isEmpty { Divider() }
             Button("Lưu bút hiện tại") { _ = editor.saveCurrentPenAsPreset(); reload() }
@@ -182,8 +170,10 @@ private struct FavoritePensMenu: View {
                 Menu("Xoá bút đã lưu") {
                     ForEach(presets) { p in
                         Button { editor.penSettings.removePreset(id: p.id); reload() } label: {
-                            Label { Text(p.label) } icon: { Image(nsImage: Self.swatch(p.color)) }
+                            Image(nsImage: PenStyleSampleImages.image(for: p))
                         }
+                        .accessibilityLabel(p.label)
+                        .help(p.label)
                     }
                 }
             }

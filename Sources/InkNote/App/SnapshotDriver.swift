@@ -2472,6 +2472,37 @@ enum SnapshotDriver {
               let png = NSBitmapImageRep(cgImage: out).representation(using: .png, properties: [:]) else { return }
         try? png.write(to: dir.appendingPathComponent("pens-style-samples.png"))
         emit("SNAP pens style-samples ok=\(styles.count)")
+        writeFavoriteSamples(dir: dir)
+    }
+
+    /// `pens-favorite-samples.png`: ảnh bút yêu thích (bút chì, bút máy, nét đứt, bút bi đen và một nét rất dày) trên
+    /// nền menu sáng (trái) và tối (phải).
+    private static func writeFavoriteSamples(dir: URL) {
+        let presets = [PenPreset(color: RGBA(0.1, 0.4, 0.8, 1), width: 1.5, style: .pencil),
+                       PenPreset(color: RGBA(0.8, 0.1, 0.1, 1), width: 3.2, style: .fountain),
+                       PenPreset(color: RGBA(0.1, 0.6, 0.3, 1), width: 3, style: .dashed),
+                       PenPreset(color: RGBA(0, 0, 0, 1), width: 2, style: .ballpoint),
+                       PenPreset(color: RGBA(0.9, 0.5, 0.1, 1), width: 20, style: .ballpoint)]
+        let sz = PenStyleSample.presetSize, pad: CGFloat = 12, gap: CGFloat = 8, scale: CGFloat = 3
+        let panelW = sz.width + pad * 2, panelH = (sz.height + gap) * CGFloat(presets.count) - gap + pad * 2
+        guard let ctx = CGContext(data: nil, width: Int(panelW * 2 * scale), height: Int(panelH * scale), bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        ctx.scaleBy(x: scale, y: scale)
+        for (k, bg) in [NSColor(white: 0.97, alpha: 1), NSColor(white: 0.16, alpha: 1)].enumerated() {
+            let x0 = CGFloat(k) * panelW
+            ctx.setFillColor(bg.cgColor)
+            ctx.fill(CGRect(x: x0, y: 0, width: panelW, height: panelH))
+            for (i, p) in presets.enumerated() {
+                guard let cg = PenStyleSampleImages.image(for: p).cgImage(forProposedRect: nil, context: nil, hints: nil) else { continue }
+                ctx.draw(cg, in: CGRect(x: x0 + pad, y: panelH - pad - sz.height - CGFloat(i) * (sz.height + gap),
+                                        width: sz.width, height: sz.height))
+            }
+        }
+        guard let out = ctx.makeImage(),
+              let png = NSBitmapImageRep(cgImage: out).representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: dir.appendingPathComponent("pens-favorite-samples.png"))
+        emit("SNAP pens favorite-samples ok=\(presets.count)")
     }
 
     /// Cảnh `pens`: 4 kiểu nét (đường cong S + đường thẳng), nét đứt chậm bị tẩy một phần, bút yêu thích, bảng trắng ở
