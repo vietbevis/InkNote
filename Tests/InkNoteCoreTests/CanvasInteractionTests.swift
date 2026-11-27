@@ -127,21 +127,26 @@ final class CanvasInteractionTests: XCTestCase {
         XCTAssertTrue(ed.page(pid)!.strokes.contains { $0.id == other.id })
     }
 
-    func testResizeHandleResizesImageElement() throws {
+    func testSingleImageScalesProportionallyFromCornerHandle() throws {
         let (ed, pid, ci) = try board()
         let el = PageElement(frame: CGRect(x: -400, y: -300, width: 200, height: 100), content: .image(asset: "x.png"))
         ed.mutatePage(pid) { $0.elements.append(el) }
         ed.tool = .lasso
         ed.select(on: pid, strokes: [], elements: [el.id])
-        let b = ed.selectionBounds()!.insetBy(dx: -4, dy: -4)
-        let handle = try XCTUnwrap(ci.resizeHandleRect(for: b))
-        let start = CGPoint(x: handle.midX, y: handle.midY)
+        XCTAssertNil(ci.resizeHandleRect(for: ed.selectionBounds()!))
+        let b = try XCTUnwrap(ci.selectionDisplayBounds())
+        let h = try XCTUnwrap(ci.scaleHandleRects(for: b)?[.bottomRight])
+        let start = CGPoint(x: h.midX, y: h.midY)
         _ = ci.down(at: start, pressure: 1, modifiers: [], clickCount: 1)
+        // Chiếu lên đường chéo: kéo ngang +100 trên đường chéo dài ~223.6 → hệ số ~1.4.
         _ = ci.dragged(to: CGPoint(x: start.x + 100, y: start.y), pressure: 1)
-        XCTAssertEqual(ci.resizeOverride?.frame.width, 300)
+        XCTAssertNotNil(ci.selectionScale)
         _ = ci.up(at: CGPoint(x: start.x + 100, y: start.y), modifiers: [])
         let f = try XCTUnwrap(ed.page(pid)?.elements.first?.frame)
-        XCTAssertEqual(f, CGRect(x: -400, y: -300, width: 300, height: 150))
+        XCTAssertEqual(f.minX, -400, accuracy: 1e-6)
+        XCTAssertEqual(f.minY, -300, accuracy: 1e-6)
+        XCTAssertEqual(f.width / f.height, 2, accuracy: 1e-6)
+        XCTAssertGreaterThan(f.width, 200)
     }
 
     private func textBoard(frame: CGRect, string: String = "xin chào") throws -> (NotebookEditor, UUID, CanvasInteraction, PageElement, CGPoint) {

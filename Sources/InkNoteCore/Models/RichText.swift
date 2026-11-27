@@ -81,6 +81,17 @@ extension TextContent {
               underline = newValue.underline; color = newValue.color; highlight = newValue.highlight }
     }
 
+    /// Phóng cỡ chữ của kiểu cơ sở và của từng run (tối thiểu 4); mọi thuộc tính khác giữ nguyên.
+    public func scaledFontSizes(by s: CGFloat) -> TextContent {
+        var out = self
+        out.fontSize = max(4, fontSize * s)
+        if var rs = out.runs {
+            for i in rs.indices { rs[i].style.fontSize = max(4, rs[i].style.fontSize * s) }
+            out.runs = rs
+        }
+        return out
+    }
+
     public func effectiveRuns() -> [TextRun] {
         let n = (string as NSString).length
         if n == 0 { return [] }

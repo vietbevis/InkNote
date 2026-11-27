@@ -7,6 +7,8 @@ import Foundation
 /// nil = không cần, `.infinite` = vẽ lại toàn bộ. Công cụ "Cuộn" (hand) do view tự xử lý.
 @MainActor
 public final class CanvasInteraction {
+    public enum Corner: CaseIterable { case topLeft, topRight, bottomLeft, bottomRight }
+
     public enum Phase: Equatable {
         case idle
         case ink
@@ -14,6 +16,8 @@ public final class CanvasInteraction {
         case lasso
         case move(start: CGPoint)
         case resize(elementID: UUID, start: CGPoint, original: CGRect, text: TextContent?)
+        /// Kéo góc để phóng cả vùng chọn; `original` = khung chưa lề của vùng chọn, `anchor` = góc đối diện.
+        case scale(corner: Corner, anchor: CGPoint, original: CGRect)
     }
 
     public weak var editor: NotebookEditor?
@@ -31,6 +35,8 @@ public final class CanvasInteraction {
     public private(set) var lassoPath: [CGPoint] = []
     public private(set) var moveOffset: CGSize = .zero
     public private(set) var resizeOverride: (id: UUID, frame: CGRect)?
+    /// Phép phóng đang kéo; chỉ khác nil trong `.scale`.
+    public private(set) var selectionScale: SelectionScale?
     /// Tâm vòng tròn tẩy (nil = không hiển thị).
     public private(set) var hoverPoint: CGPoint?
 
@@ -52,6 +58,7 @@ public final class CanvasInteraction {
         lassoPath = []
         moveOffset = .zero
         resizeOverride = nil
+        selectionScale = nil
         hoverPoint = nil
         lastErasePoint = nil
     }
@@ -126,6 +133,14 @@ public final class CanvasInteraction {
                 resizeOverride = (id, CGRect(origin: original.origin, size: CGSize(width: w, height: w * original.height / max(original.width, 1))))
             }
             return .infinite
+        case .scale(let corner, let anchor, let original):
+            let c = Self.corner(corner, of: original)
+            let dx = c.x - anchor.x, dy = c.y - anchor.y
+            let len2 = dx * dx + dy * dy
+            guard len2 > 0 else { return nil }
+            let raw = ((p.x - anchor.x) * dx + (p.y - anchor.y) * dy) / len2
+            selectionScale = SelectionScale(anchor: anchor, factor: SelectionScale.clampedFactor(raw, bounds: original))
+            return .infinite
         case .idle:
             return nil
         }
@@ -154,6 +169,10 @@ public final class CanvasInteraction {
         case .resize(let id, _, _, _):
             if let r = resizeOverride { editor.setElementFrame(id, on: pageID, frame: r.frame) }
             resizeOverride = nil
+            return .infinite
+        case .scale:
+            if let s = selectionScale { editor.scaleSelection(s) }
+            selectionScale = nil
             return .infinite
         case .idle:
             return nil
@@ -224,11 +243,49 @@ public final class CanvasInteraction {
 
     // MARK: Lasso / move / resize
 
-    /// Ô kéo đổi kích thước (góc dưới-phải) khi chọn đúng một phần tử.
+    /// Đúng một hộp chữ được chọn (giữ tay nắm đổi bề rộng cũ thay vì phóng).
+    private func isSingleTextSelection() -> Bool {
+        guard let editor, let sel = editor.selection, sel.pageID == pageID,
+              sel.strokeIDs.isEmpty, sel.elementIDs.count == 1, let id = sel.elementIDs.first,
+              let el = editor.page(pageID)?.elements.first(where: { $0.id == id }) else { return false }
+        if case .text = el.content { return true }
+        return false
+    }
+
+    /// Ô kéo đổi kích thước (góc dưới-phải): chỉ khi chọn đúng một hộp chữ.
     public func resizeHandleRect(for b: CGRect) -> CGRect? {
-        guard let sel = editor?.selection, sel.pageID == pageID,
-              sel.strokeIDs.isEmpty, sel.elementIDs.count == 1 else { return nil }
+        guard isSingleTextSelection() else { return nil }
         return Self.cornerHandle(for: b, pointSize: 1 / viewScale)
+    }
+
+    /// Bốn ô phóng ở các góc của `b` (khung đã lề); nil nếu không có chọn trên trang này hoặc chỉ chọn một hộp chữ.
+    public func scaleHandleRects(for b: CGRect) -> [Corner: CGRect]? {
+        guard let sel = editor?.selection, sel.pageID == pageID, !isSingleTextSelection() else { return nil }
+        let s = 10 / viewScale
+        var out: [Corner: CGRect] = [:]
+        for c in Corner.allCases {
+            let q = Self.corner(c, of: b)
+            out[c] = CGRect(x: q.x - s / 2, y: q.y - s / 2, width: s, height: s)
+        }
+        return out
+    }
+
+    private static func corner(_ c: Corner, of r: CGRect) -> CGPoint {
+        switch c {
+        case .topLeft: return CGPoint(x: r.minX, y: r.minY)
+        case .topRight: return CGPoint(x: r.maxX, y: r.minY)
+        case .bottomLeft: return CGPoint(x: r.minX, y: r.maxY)
+        case .bottomRight: return CGPoint(x: r.maxX, y: r.maxY)
+        }
+    }
+
+    private static func opposite(_ c: Corner) -> Corner {
+        switch c {
+        case .topLeft: return .bottomRight
+        case .topRight: return .bottomLeft
+        case .bottomLeft: return .topRight
+        case .bottomRight: return .topLeft
+        }
     }
 
     /// Ô vuông 10 pt màn hình, tâm ở góc dưới-phải của `b`. `pointSize` = một point màn hình theo đơn vị của `b`.
@@ -241,6 +298,10 @@ public final class CanvasInteraction {
     public func selectionDisplayBounds() -> CGRect? {
         guard let editor, let sel = editor.selection, sel.pageID == pageID, var b = editor.selectionVisualBounds() else { return nil }
         if case .move = phase { b = b.offsetBy(dx: moveOffset.width, dy: moveOffset.height) }
+        if case .scale = phase, let s = selectionScale {
+            // Lề 4 pt giữ nguyên trên màn hình: phóng khung chưa lề rồi mới nới.
+            return b.applying(s.transform).insetBy(dx: -4, dy: -4)
+        }
         // Đúng một hộp chữ: viền chọn = khung có lề trong (như viền đứt khi soạn), không nới thêm.
         var single: PageElement?
         if sel.strokeIDs.isEmpty, sel.elementIDs.count == 1, let id = sel.elementIDs.first {
@@ -257,6 +318,15 @@ public final class CanvasInteraction {
         guard let editor, let page = editor.page(pageID) else { return nil }
         if let sel = editor.selection, sel.pageID == pageID,
            let b = editor.selectionVisualBounds()?.insetBy(dx: -4, dy: -4) {
+            if let rects = scaleHandleRects(for: b), let vb = editor.selectionVisualBounds() {
+                let slop = 4 / viewScale
+                for c in Corner.allCases {
+                    guard let h = rects[c], h.insetBy(dx: -slop, dy: -slop).contains(p) else { continue }
+                    selectionScale = nil
+                    phase = .scale(corner: c, anchor: Self.corner(Self.opposite(c), of: vb), original: vb)
+                    return nil
+                }
+            }
             if let h = resizeHandleRect(for: b),
                h.insetBy(dx: -4 / viewScale, dy: -4 / viewScale).contains(p),
                let eid = sel.elementIDs.first,

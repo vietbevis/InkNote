@@ -6,6 +6,8 @@ public struct RenderOptions {
     public var hiddenIDs: Set<UUID> = []
     public var movingIDs: Set<UUID> = []
     public var moveOffset: CGSize = .zero
+    /// Phóng đang kéo của `movingIDs` (áp trước, rồi mới đến `moveOffset`; mỗi lúc chỉ một trong hai khác không).
+    public var selectionScale: SelectionScale? = nil
     public var overrideFrames: [UUID: CGRect] = [:]
     /// Nếu có: chỉ vẽ các nét có chỉ số này (đã sắp tăng dần), ví dụ kết quả của `SpatialGrid.query`.
     public var visibleStrokeIndices: [Int]? = nil
@@ -37,6 +39,12 @@ public struct RenderOptions {
     public init() {}
 
     /// Nét có đủ lớn trên màn hình để vẽ không (theo `minStrokeScreenSize`).
+    /// Phóng (nếu có) rồi dời: phép biến đổi áp cho `movingIDs`.
+    var movingTransform: CGAffineTransform {
+        let t = selectionScale?.transform ?? .identity
+        return t.concatenating(CGAffineTransform(translationX: moveOffset.width, y: moveOffset.height))
+    }
+
     @inline(__always)
     func isLargeEnough(_ b: CGRect) -> Bool {
         guard let m = minStrokeScreenSize else { return true }
@@ -61,13 +69,13 @@ public enum PageRenderer {
 
         // Thứ tự lớp: nền → ảnh → dạ quang → chữ → mực
         for el in page.elements where !o.hiddenIDs.contains(el.id) {
-            if case .image = el.content { drawElement(el, frame: frame(of: el, o), in: ctx, assets: assets, clip: o.clip, scale: o.scale, fullResolution: o.fullResolutionImages,
+            if case .image = el.content { drawElement(shown(el, o), frame: frame(of: el, o), in: ctx, assets: assets, clip: o.clip, scale: o.scale, fullResolution: o.fullResolutionImages,
                                                                   allowSynchronousImages: o.allowSynchronousImages, onImageMiss: o.onImageMiss,
                                                                   exactImageSize: o.exactImageSize) }
         }
         drawStrokes(strokes, kind: .highlighter, in: ctx, options: o)
         for el in page.elements where !o.hiddenIDs.contains(el.id) {
-            if case .text = el.content { drawElement(el, frame: frame(of: el, o), in: ctx, assets: assets, clip: o.clip, scale: o.scale) }
+            if case .text = el.content { drawElement(shown(el, o), frame: frame(of: el, o), in: ctx, assets: assets, clip: o.clip, scale: o.scale) }
         }
         drawStrokes(strokes, kind: .pen, in: ctx, options: o)
         ctx.restoreGState()
@@ -75,8 +83,16 @@ public enum PageRenderer {
 
     public static func frame(of el: PageElement, _ o: RenderOptions) -> CGRect {
         if let f = o.overrideFrames[el.id] { return f }
-        if o.movingIDs.contains(el.id) { return el.frame.offsetBy(dx: o.moveOffset.width, dy: o.moveOffset.height) }
+        if o.movingIDs.contains(el.id) { return el.frame.applying(o.movingTransform) }
         return el.frame
+    }
+
+    /// Phần tử như sẽ được vẽ: chữ đang bị phóng đổi cả cỡ chữ để xem trước đúng.
+    private static func shown(_ el: PageElement, _ o: RenderOptions) -> PageElement {
+        if let s = o.selectionScale, o.movingIDs.contains(el.id), case .text = el.content {
+            return el.scaled(by: s.factor, about: s.anchor)
+        }
+        return el
     }
 
     /// Độ mờ chung của lớp dạ quang. Các nét dạ quang được vẽ đặc vào một transparency layer
@@ -88,7 +104,7 @@ public enum PageRenderer {
             let visible = strokes.filter { s in
                 guard s.kind == .highlighter, !o.hiddenIDs.contains(s.id) else { return false }
                 guard let clip = o.clip else { return o.isLargeEnough(s.bounds) }
-                let b = o.movingIDs.contains(s.id) ? s.bounds.offsetBy(dx: o.moveOffset.width, dy: o.moveOffset.height) : s.bounds
+                let b = o.movingIDs.contains(s.id) ? s.bounds.applying(o.movingTransform) : s.bounds
                 return b.intersects(clip) && o.isLargeEnough(b)
             }
             guard !visible.isEmpty else { return }
@@ -115,12 +131,12 @@ public enum PageRenderer {
     private static func drawStrokeList(_ strokes: [Stroke], in ctx: CGContext, options o: RenderOptions) {
         for s in strokes where !o.hiddenIDs.contains(s.id) {
             let moving = o.movingIDs.contains(s.id)
-            let b = moving ? s.bounds.offsetBy(dx: o.moveOffset.width, dy: o.moveOffset.height) : s.bounds
+            let b = moving ? s.bounds.applying(o.movingTransform) : s.bounds
             if let clip = o.clip, !b.intersects(clip) { continue }
             if !o.isLargeEnough(b) { continue }
             if moving {
                 ctx.saveGState()
-                ctx.translateBy(x: o.moveOffset.width, y: o.moveOffset.height)
+                ctx.concatenate(o.movingTransform)
             }
             if let lim = o.simplifyBelowScreenSize, max(b.width, b.height) * o.scale < lim {
                 drawPolyline(s, in: ctx)

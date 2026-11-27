@@ -97,6 +97,38 @@ public struct Stroke: Identifiable, Sendable {
     }
 }
 
+extension Stroke {
+    /// Nét mới (id mới) phóng `s` lần quanh `a`; độ dày phóng theo, tối thiểu 0.5; lực nhấn giữ nguyên.
+    public func scaled(by s: CGFloat, about a: CGPoint) -> Stroke {
+        let t = SelectionScale(anchor: a, factor: s).transform
+        return Stroke(kind: kind, color: color, width: max(0.5, width * s),
+                      points: points.map {
+                          let q = CGPoint(x: $0.x, y: $0.y).applying(t)
+                          return InkPoint(x: q.x, y: q.y, pressure: $0.pressure)
+                      })
+    }
+}
+
+/// Phép phóng đồng dạng của vùng chọn: nhân `factor` quanh `anchor`.
+public struct SelectionScale: Equatable {
+    public var anchor: CGPoint
+    public var factor: CGFloat
+    public init(anchor: CGPoint, factor: CGFloat) { self.anchor = anchor; self.factor = factor }
+
+    public var transform: CGAffineTransform {
+        CGAffineTransform(translationX: anchor.x, y: anchor.y)
+            .scaledBy(x: factor, y: factor)
+            .translatedBy(x: -anchor.x, y: -anchor.y)
+    }
+
+    /// Hệ số nhỏ nhất để cạnh dài của vùng chọn còn ≥ 12 pt; không hữu hạn / vùng suy biến → 1.
+    public static func clampedFactor(_ f: CGFloat, bounds: CGRect) -> CGFloat {
+        let m = max(bounds.width, bounds.height)
+        guard f.isFinite, m.isFinite, m > 0 else { return 1 }
+        return max(f, 12 / m)
+    }
+}
+
 // MARK: - Page
 
 public enum PaperStyle: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -206,6 +238,16 @@ public struct PageElement: Identifiable, Codable, Equatable, Sendable {
     public var content: ElementContent
     public init(id: UUID = UUID(), frame: CGRect, content: ElementContent) {
         self.id = id; self.frame = frame; self.content = content
+    }
+}
+
+extension PageElement {
+    /// Cùng id; khung phóng quanh `a`, chữ thì phóng cả cỡ chữ.
+    public func scaled(by s: CGFloat, about a: CGPoint) -> PageElement {
+        var e = self
+        e.frame = frame.applying(SelectionScale(anchor: a, factor: s).transform)
+        if case .text(let tc) = content { e.content = .text(tc.scaledFontSizes(by: s)) }
+        return e
     }
 }
 

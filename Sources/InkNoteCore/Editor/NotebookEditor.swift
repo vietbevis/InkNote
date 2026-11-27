@@ -489,6 +489,23 @@ public final class NotebookEditor: ObservableObject {
         selection = InkSelection(pageID: sel.pageID, strokeIDs: newIDs, elementIDs: sel.elementIDs)
     }
 
+    /// Phóng cả vùng chọn quanh `s.anchor` trong đúng một bước hoàn tác; chọn lại nét mới.
+    public func scaleSelection(_ s: SelectionScale) {
+        guard let sel = selection, abs(s.factor - 1) >= 0.001 else { return }
+        var newIDs = Set<UUID>()
+        mutatePage(sel.pageID) { p in
+            for k in p.strokes.indices where sel.strokeIDs.contains(p.strokes[k].id) {
+                let t = p.strokes[k].scaled(by: s.factor, about: s.anchor)
+                p.strokes[k] = t
+                newIDs.insert(t.id)
+            }
+            for k in p.elements.indices where sel.elementIDs.contains(p.elements[k].id) {
+                p.elements[k] = p.elements[k].scaled(by: s.factor, about: s.anchor)
+            }
+        }
+        selection = InkSelection(pageID: sel.pageID, strokeIDs: newIDs, elementIDs: sel.elementIDs)
+    }
+
     public func recolorSelection(_ c: RGBA) {
         guard let sel = selection else { return }
         mutatePage(sel.pageID) { p in
