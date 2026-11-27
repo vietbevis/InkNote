@@ -28,6 +28,14 @@
    - The existing floating-window behavior otherwise stays as it is.
 5. **Select / rename / hover / title change:** no tab changes `x` or width.
 
+6. **One continuous drag (added by the user, 2026-11-27):** tearing out, joining another bar, reordering there, leaving again and joining any bar (the source bar included) all happen in one press, without releasing the mouse. This follows Chrome's model:
+   - **Entering a bar attaches the tab for real.** The tab moves into that window at the pointer's index and becomes its selected tab, showing its content. The host is moved, not rebuilt. The floating window disappears.
+   - From then on, the drag is a normal reorder in that bar. Its neighbors slide.
+   - **Leaving the bar detaches again.** The tab goes back into a floating window under the pointer, and the window it left re-selects the tab it had selected before the attach.
+   - **Release** keeps the tab wherever it is at that moment.
+   - **Esc / cancel** puts the tab back in its original window at its original index and restores that window's selection.
+   - A window left with no tabs is handled the same way as today: when a single-tab window's only tab is dragged, the window itself is the floating window.
+
 Everything in the bar (tabs, the selected cut-out, separators, ＋) moves with **one** animation, `Theme.animation(reduceMotion)`. When Reduce Motion is on, that animation is nil and every change is instant, as today.
 
 **Approaches considered:**
@@ -129,3 +137,42 @@ public func contentWidth(widthFactors: [CGFloat]) -> CGFloat
 - [ ] **Step 3:** BUILD, SNAP `tabanim`. Every line must be as expected. Read the `tabanim-open.png`, `tabanim-close-x.png` and `tabanim-merge-start.png` strips: they should show smooth in-between frames, with the cut-out attached to its tab in every frame.
 - [ ] **Step 4:** TEST `TabBarGeometryTests`, then TEST `TabDragMachineTests`. Then SNAP `INKNOTE_SNAPSHOT_ONLY=drag`: the `DRAG` lines and `PROBE titlebar-drag tab=false empty=true` and `PROBE drag-merge-start … ok=true` are unchanged.
 - [ ] **Step 5:** Commit `feat(tabs): tab bar opens, closes, drops, tears out and merges tabs smoothly`.
+
+### Task 3: One continuous drag — attach, reorder, detach, re-attach
+
+**Files:**
+- Modify `Sources/InkNoteCore/Tabs/TabDragMachine.swift` and `Tests/InkNoteCoreTests/TabDragMachineTests.swift`.
+- Modify `Sources/InkNote/Windows/TabDragController.swift`, plus `InkWindowController.swift` / `WindowManager.swift` only where attaching and detaching need a hook.
+- Modify `Sources/InkNote/App/SnapshotDriver.swift` (new `drag` scene step).
+
+**Behavior:** Design behavior 6.
+- **Machine:** while `.floating`, a bar hit moves to an attached phase in that window, e.g. `.attached(window:index:)`.
+  - Its effects are `attach(window:index:)`, then `reorder(index:)` as the pointer moves along the bar, then `detachFrom(window:)` when the pointer leaves the bar (`isOutsideBar` for that window's bar).
+  - Release in `.attached` commits in place. Release in `.floating` keeps today's floating commit.
+  - `cancel` from any phase returns `restore(originWindow:originIndex:)`.
+  - The source bar is a valid attach target when its window still exists.
+  - Keep `canLeaveWindow` and the single-tab rules.
+- **Controller:**
+  - `attach` moves the tab into the target with the existing `takeTab` / `insertTab` path. It selects the tab and hides the floating window. The tab's host moves; no rebuild.
+  - `detachFrom` moves the tab back into the floating window under the pointer, then restores the left window's previous selection.
+  - Every bar involved animates with Task 2's motion.
+
+**Tests:**
+- `TabDragMachineTests`:
+  - `testFloatingOverBarAttaches`
+  - `testAttachedMoveReorders`
+  - `testAttachedLeaveBarDetaches`
+  - `testReattachToSourceBar`
+  - `testReleaseWhileAttachedCommitsInPlace`
+  - `testCancelWhileAttachedRestoresOrigin`
+  - Existing machine tests stay green. Update any whose old `enterBar`/`moveGap` expectations this behavior replaces, and say which in the report.
+- SNAP `drag`: one posted-event gesture with no mouse-up in between: press a tab in window A, pull it down out of A, move over window B's bar, slide 2 slots right inside B, pull out of B, move over A's bar at index 0, release. Lines:
+  - `DRAG chain attachB=true floatingHiddenInB=true selectedInB=true reorderInB=2`
+  - `DRAG chain detachB=true bRestoredSelection=true`
+  - `DRAG chain endA index=0 hosts=0 canvases=0 ok=true`
+  - In a second gesture, press Esc while the tab is attached to B: `DRAG chain-cancel restored=true index=<original> window=A`.
+- [ ] **Step 1:** Machine tests (red), then BUILD.
+- [ ] **Step 2:** Implement the machine. TEST TabDragMachineTests.
+- [ ] **Step 3:** Add the SNAP step (red), then implement the controller. BUILD, then SNAP `INKNOTE_SNAPSHOT_ONLY=drag`. The new lines must be as listed. The existing `DRAG`, `PROBE titlebar-drag tab=false empty=true` and `PROBE drag-merge-start … ok=true` lines stay unchanged, or are updated only where behavior 6 replaces them (list each one in the report).
+- [ ] **Step 4:** SNAP `INKNOTE_SNAPSHOT_ONLY=tabanim`: Task 2's lines are unchanged.
+- [ ] **Step 5:** Commit `feat(tabs): tear out, join another bar and keep sorting in one drag`.
