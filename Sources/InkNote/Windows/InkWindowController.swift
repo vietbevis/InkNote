@@ -58,6 +58,8 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     /// Cập nhật trước `strip` khi thêm tab và sau `strip` khi bớt tab, để `strip.selected` luôn có trong đây.
     private(set) var tabs: [UUID: TabModel]
     private var titleWatch: AnyCancellable?
+    /// `closeSavableTabs` đang chạy: tab được chọn thay tab vừa đóng chưa hiện (không dựng view cho tab sắp đóng).
+    private var isClosingTabs = false
 
     var selectedTab: TabModel? { strip.selected.flatMap { tabs[$0] } }
     /// View nội dung của tab đang chọn (gốc để dò cây view: view của tab nền ẩn nằm cạnh nó trong `tabLayer`).
@@ -195,7 +197,7 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
 
     /// Hiện view của tab đang chọn (dựng lần đầu nếu chưa có); cửa sổ chạy theo con trỏ thì vẫn ẩn sau ảnh chụp.
     private func showSelectedView() {
-        guard let tab = selectedTab else { return }
+        guard !isClosingTabs, let tab = selectedTab else { return }
         let view = tab.view ?? TabViewHost(tab: tab, manager: manager)
         tab.view = view
         if view.isDiscarding { view.revive() }
@@ -307,6 +309,7 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     /// `closeFailure` với `failureAction`. Trả các tab lỗi theo thứ tự trên dải.
     func closeSavableTabs(failureAction: TabModel.PendingClose) -> [TabModel] {
         var failed: [TabModel] = []
+        isClosingTabs = true
         for tab in orderedTabs {
             if tab.editor != nil, !manager.backToLibrary(tab, failureAction: failureAction) {
                 failed.append(tab)
@@ -314,6 +317,8 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
             }
             removeTab(tab.id)
         }
+        isClosingTabs = false
+        showSelectedView()   // còn tab lưu lỗi: hiện tab đang chọn (dựng view nếu chưa có)
         return failed
     }
 

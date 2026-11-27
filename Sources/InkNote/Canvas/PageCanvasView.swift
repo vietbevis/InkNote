@@ -211,6 +211,9 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         // Đang phóng to/thu nhỏ: chỉ giãn bitmap sẵn có; Debouncer vẽ lại khi yên 250 ms.
         if displayed != nil && !zoomDebounce.isIdle { return }
         guard fullToken == nil else { return }
+        #if DEBUG
+        if isHiddenOrHasHiddenAncestor { ViewBuildProbe.hiddenPDFRenders += 1 }
+        #endif
         let service = PDFRenderService.shared
         let epoch = renderEpoch
         // Chưa có gì và trang chưa được đọc trước: xin bản xem trước nhỏ để khỏi trắng trong lúc chờ.

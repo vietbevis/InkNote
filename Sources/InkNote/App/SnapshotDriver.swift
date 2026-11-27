@@ -14,7 +14,7 @@ import SwiftUI
 ///   cửa sổ khác, Esc khi đã kéo ra (log `DRAG …`, ảnh giữa lúc kéo, cửa sổ chạy theo, chỗ trống);
 /// - `keep`: view của tab được giữ khi chuyển tab, đổi cửa sổ trước, thu nhỏ, đóng tab nền; tab nền không giữ phím,
 ///   không trình bày thông báo, bảng trắng ẩn không xin tile; view nền bị bỏ khi rảnh, quá 6, áp lực bộ nhớ (log
-///   `PROBE keep-…`, ảnh `keep-board-after-hidden.png`);
+///   `PROBE keep-…`, ảnh `keep-board-after-hidden.png`, `keep-notebook-after-hidden.png`);
 /// - `lifecycle` (chỉ chạy khi chọn riêng): đóng cửa sổ / thoát app khi bận, khi lưu được, khi lưu lỗi (log `TABS`/`TERM`).
 @MainActor
 enum SnapshotDriver {
@@ -610,7 +610,9 @@ enum SnapshotDriver {
         await keepCap(k, manager: manager)
         await keepPressure(k, manager: manager)
         await keepMenu(k)
-        // (Bước mới chèn ở đây.)
+        await keepBusyIdle(k, manager: manager)
+        await keepHiddenNotebook(k, dir: dir)
+        await keepCloseWindow(manager: manager)
         await keepCloseHidden(k, manager: manager)
     }
 
@@ -947,6 +949,64 @@ enum SnapshotDriver {
         let libraryFront = await exportEnabled()
         emit("PROBE keep-menu editorFront=\(editorFront.map(String.init) ?? "none") "
              + "libraryFront=\(libraryFront.map(String.init) ?? "none")")
+    }
+
+    /// Giới hạn rảnh 1 s; A bận (như đang xuất) rồi về nền: chờ 2,5 s → view còn (`keptBusy`); hết bận, chờ 2,5 s →
+    /// view bị bỏ (`discardedAfter`): tab hết bận được xét lại dù lần xét trước không hẹn kiểm tra nào. Trả giới hạn
+    /// mặc định.
+    private static func keepBusyIdle(_ k: KeepTabs, manager: WindowManager) async {
+        manager.tabViews.retention = TabViewRetention(idleLimit: 1, maxLiveViews: 6)
+        k.c1.select(k.pdf.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        k.editorA.busyMessage = "x"
+        k.c1.select(k.library.id)
+        try? await Task.sleep(for: .seconds(2.5))
+        let keptBusy = k.pdf.view.map { !$0.isDiscarding } ?? false
+        k.editorA.busyMessage = nil
+        try? await Task.sleep(for: .seconds(2.5))
+        emit("PROBE keep-busy-idle keptBusy=\(keptBusy) discardedAfter=\(k.pdf.view == nil)")
+        manager.tabViews.retention = TabViewRetention()
+    }
+
+    /// L đang chọn, A (PDF 300 trang) ẩn: đổi cỡ cửa sổ (nhỏ, lớn) rồi trả lại → canvas sổ ẩn không dựng view trang
+    /// (`pages`), không xin render nền PDF (`renders`); chọn A → về đúng trang cũ (`restored`),
+    /// `keep-notebook-after-hidden.png`.
+    private static func keepHiddenNotebook(_ k: KeepTabs, dir: URL) async {
+        k.c1.window.makeKeyAndOrderFront(nil)
+        k.c1.select(k.pdf.id)
+        try? await Task.sleep(for: .seconds(1))
+        let before = canvasPage(of: k.editorA, in: k.c1)
+        k.c1.select(k.library.id)
+        try? await Task.sleep(for: .seconds(0.5))
+        ViewBuildProbe.reset()
+        // Nhỏ lại rồi cao hơn cỡ cũ: khung nhìn lớn hơn phủ thêm trang, nên canvas ẩn mà còn làm việc sẽ dựng view /
+        // xin render.
+        for size in [NSSize(width: 1100, height: 760), NSSize(width: 1440, height: 1000)] {
+            k.c1.window.setContentSize(size)
+            try? await Task.sleep(for: .seconds(0.3))
+        }
+        k.c1.window.setContentSize(NSSize(width: 1280, height: 800))
+        try? await Task.sleep(for: .seconds(1))
+        let pages = ViewBuildProbe.hiddenPageViews, renders = ViewBuildProbe.hiddenPDFRenders
+        k.c1.select(k.pdf.id)
+        try? await Task.sleep(for: .seconds(1))
+        let page = canvasPage(of: k.editorA, in: k.c1)
+        capture("keep-notebook-after-hidden.png", dir: dir, window: k.c1.window)
+        emit("PROBE keep-hidden-notebook pages=\(pages) renders=\(renders) page=\(page.map(String.init) ?? "none") "
+             + "before=\(before.map(String.init) ?? "none") restored=\(page != nil && page == before)")
+    }
+
+    /// Cửa sổ mới với ba tab thư viện (tab đầu đang chọn, hai tab sau chưa từng được chọn) → đóng cửa sổ: không dựng host
+    /// nào cho tab sắp đóng (`hosts`), cửa sổ đóng (`closed`).
+    private static func keepCloseWindow(manager: WindowManager) async {
+        let c = manager.newWindow(tabs: [TabModel(), TabModel(), TabModel()])
+        try? await Task.sleep(for: .seconds(0.5))
+        let count = manager.windows.count
+        ViewBuildProbe.reset()
+        c.window.performClose(nil)
+        try? await Task.sleep(for: .seconds(0.5))
+        let closed = manager.windows.count == count - 1 && !c.window.isVisible
+        emit("PROBE keep-close-window hosts=\(ViewBuildProbe.hosts) closed=\(closed)")
     }
 
     /// Bấm "OK" trên thông báo đang gắn ở `window` rồi chờ thông báo tắt hẳn (tối đa ~2 s).

@@ -4,17 +4,21 @@ import Darwin
 /// Chỉ trong bản debug: đếm số lần dựng view của tab, để cảnh `keep` của `SnapshotDriver` kiểm tra rằng chuyển tab,
 /// chuyển tab giữa các cửa sổ, đổi cửa sổ trước hay thu nhỏ cửa sổ không dựng lại gì.
 /// `hosts`: `TabViewHost` mới; `canvases`: `makeNSView` của canvas sổ tay / bảng trắng; `bodies`: `TabContentView.body`;
-/// `hiddenTileUpdates`: lần bảng trắng đang ẩn (tab nền) vẫn chạy cập nhật tile.
+/// `hiddenTileUpdates`: lần bảng trắng đang ẩn (tab nền) vẫn chạy cập nhật tile; `hiddenPageViews` / `hiddenPDFRenders`:
+/// view trang dựng thêm / yêu cầu render nền PDF của canvas sổ tay đang ẩn.
 @MainActor
 enum ViewBuildProbe {
     static var hosts = 0, canvases = 0, bodies = 0
     static var hiddenTileUpdates = 0
+    static var hiddenPageViews = 0, hiddenPDFRenders = 0
 
     static func reset() {
         hosts = 0
         canvases = 0
         bodies = 0
         hiddenTileUpdates = 0
+        hiddenPageViews = 0
+        hiddenPDFRenders = 0
     }
 
     /// Bộ nhớ của tiến trình (`phys_footprint`, như Activity Monitor), MiB; -1 nếu không đọc được.

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// Trạng thái mà view của một tab cần biết về chỗ nó đang được hiện: có phải tab đang chọn không, còn dựng nội dung
@@ -42,6 +43,7 @@ final class TabViewHost {
     private weak var tab: TabModel?
     /// View trong tab giữ tiêu điểm bàn phím lúc tab bị ẩn; hiện lại thì trả tiêu điểm cho nó.
     private weak var focusedView: NSView?
+    private var busyWatch: AnyCancellable?
 
     init(tab: TabModel, manager: WindowManager) {
         self.tab = tab
@@ -53,6 +55,9 @@ final class TabViewHost {
         hostingView = NSHostingView(rootView: TabHostRoot(tab: tab, manager: manager, context: context))
         hostingView.sizingOptions = []   // lớp tab đặt khung; không ghim kích thước cửa sổ theo nội dung
         hostingView.autoresizingMask = [.width, .height]
+        // Tab bận không bị bỏ và không được hẹn kiểm tra: hết bận thì xét lại (tab nền có thể đã rảnh quá giới hạn).
+        busyWatch = tab.$isBusy.removeDuplicates().dropFirst().filter { !$0 }
+            .sink { [weak manager] _ in manager?.tabViews.scheduleEvaluation() }
     }
 
     /// Đặt view vào lớp tab của `window` (chuyển từ cửa sổ khác nếu cần), lấp kín lớp đó.

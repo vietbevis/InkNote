@@ -21,7 +21,14 @@ final class PagesContainerView: NSView {
     /// Khoá PDF của từng trang (nil nếu nền không phải PDF) và các trang đang có view sống.
     var pdfKeys: [PDFPageKey?] = []
     var liveIndices: Set<Int> = []
+    /// Hiện lại (tab nền được chọn lại): canvas theo kịp khung nhìn đã đổi lúc ẩn.
+    var onUnhide: (() -> Void)?
     override var isFlipped: Bool { true }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        onUnhide?()
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
@@ -190,6 +197,7 @@ final class CanvasCoordinator: NSObject {
         NotificationCenter.default.addObserver(self, selector: #selector(magnifyEnded(_:)),
                                                name: NSScrollView.didEndLiveMagnifyNotification, object: sv)
         cancellable = editor.commands.sink { [weak self] cmd in self?.handle(cmd) }
+        container.onUnhide = { [weak self] in self?.didUnhide() }
         sync()
     }
 
@@ -201,6 +209,7 @@ final class CanvasCoordinator: NSObject {
         if !editor.isClosed { editor.endAllTextEditing() }   // chốt chữ đang nhập trước khi thu hồi view
         NotificationCenter.default.removeObserver(self)
         cancellable = nil
+        container?.onUnhide = nil
         for p in prefetches.values { PDFRenderService.shared.cancel(p.token) }
         prefetches.removeAll()
         container?.cancelPlaceholderPreviews()
@@ -277,8 +286,9 @@ final class CanvasCoordinator: NSObject {
     }
 
     /// Dựng/thu hồi view cho đúng các trang cần: giao với vùng nhìn mở rộng một khung nhìn mỗi phía, cộng trang bận.
+    /// Ẩn (tab nền, kể cả khi cửa sổ đổi cỡ): không dựng view trang, không đọc trước; hiện lại thì `didUnhide` chạy lại.
     private func updateVisibleViews() {
-        guard let sv = scrollView, let container, !order.isEmpty else { return }
+        guard let sv = scrollView, let container, !order.isEmpty, !sv.isHiddenOrHasHiddenAncestor else { return }
         let visible = sv.contentView.bounds
         let expanded = visible.insetBy(dx: 0, dy: -visible.height)
         let range = layout.indices(intersecting: expanded)
@@ -303,6 +313,9 @@ final class CanvasCoordinator: NSObject {
             } else {
                 v = PageCanvasView(pageID: id, editor: editor)
             }
+            #if DEBUG
+            if sv.isHiddenOrHasHiddenAncestor { ViewBuildProbe.hiddenPageViews += 1 }
+            #endif
             v.frame = layout.frames[i]
             v.isScrolling = isScrolling
             container.addSubview(v)
@@ -358,6 +371,9 @@ final class CanvasCoordinator: NSObject {
             guard prefetches[key] == nil, !prefetchFailed.contains(key), let w = wanted[key] else { continue }
             let best = service.bestAvailable(key, density: w.bucket)?.scale
             guard PDFRenderService.needsRender(displayed: best, needed: needed, target: w.bucket) else { continue }
+            #if DEBUG
+            if sv.isHiddenOrHasHiddenAncestor { ViewBuildProbe.hiddenPDFRenders += 1 }
+            #endif
             prefetchSerial += 1
             let serial = prefetchSerial
             let token = service.request(key, pageSize: w.size, assets: editor.assets, density: w.bucket,
@@ -384,7 +400,8 @@ final class CanvasCoordinator: NSObject {
     }
 
     private func scrollEnded() {
-        guard isScrolling else { return }
+        // Ẩn: chưa nâng bucket (xin render); hiện lại thì `didUnhide` hẹn lại.
+        guard isScrolling, scrollView?.isHiddenOrHasHiddenAncestor == false else { return }
         isScrolling = false
         for v in pageViews.values { v.scrollingEnded() }
         scheduleUpdate()
@@ -467,9 +484,26 @@ final class CanvasCoordinator: NSObject {
         updateVisibleViews()
     }
 
-    /// Theo dõi trang hiện tại khi cuộn (tìm nhị phân) + cập nhật tập view (gộp một lần mỗi vòng runloop).
+    /// Theo dõi trang hiện tại khi cuộn (tìm nhị phân) + cập nhật tập view (gộp một lần mỗi vòng runloop). Ẩn (cửa sổ
+    /// đổi cỡ khi tab ở nền): bỏ qua, `didUnhide` làm bù.
     @objc private func boundsChanged(_ n: Notification) {
-        guard let sv = scrollView, !order.isEmpty else { return }
+        guard let sv = scrollView, !order.isEmpty, !sv.isHiddenOrHasHiddenAncestor else { return }
+        trackCurrentPage()
+        noteScrolling()
+        scheduleUpdate()
+    }
+
+    /// Hiện lại sau khi ẩn: trang hiện tại và tập view theo khung nhìn hiện tại; lần cuộn dở lúc ẩn thì kết thúc
+    /// sau 150 ms.
+    private func didUnhide() {
+        guard scrollView != nil, !order.isEmpty else { return }
+        trackCurrentPage()
+        if isScrolling { scrollIdle.trigger() }
+        scheduleUpdate()
+    }
+
+    private func trackCurrentPage() {
+        guard let sv = scrollView else { return }
         let visible = sv.contentView.bounds
         let best = layout.pageIndex(atY: visible.minY + visible.height * 0.35)
         if best != editor.currentPageIndex {
@@ -478,7 +512,5 @@ final class CanvasCoordinator: NSObject {
                 self.editor.currentPageIndex = best
             }
         }
-        noteScrolling()
-        scheduleUpdate()
     }
 }
