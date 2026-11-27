@@ -2242,6 +2242,32 @@ enum SnapshotDriver {
             emit(String(format: "SNAP scale %@ factor=%.2f strokes=%d undo-steps=%d imgW=%.0f->%.0f font=%.1f", tag, factor,
                         after?.strokes.count ?? 0, steps, imgW0, imgW1, textFont))
             emit("SNAP scale \(tag) undo restored=\(restored)")
+            // Con trỏ góc không được tồn tại sau khi đổi công cụ / bỏ chọn.
+            e.selection = InkSelection(pageID: pid, strokeIDs: Set(e.page(pid)?.strokes.map(\.id) ?? []), elementIDs: Set(e.page(pid)?.elements.map(\.id) ?? []))
+            await wait(0.3)
+            if let vb2 = e.selectionVisualBounds() {
+                let hp = CGPoint(x: vb2.maxX + pad, y: vb2.maxY + pad)
+                func probe(_ h: CGPoint) {
+                    if let v = firstView(PageCanvasView.self, in: selectedContentView(of: window)) { v.debugHoverCorner(at: h) }
+                    if let w = firstView(WhiteboardView.self, in: selectedContentView(of: window)) { w.debugHoverCorner(at: h) }
+                }
+                func isScale() -> Bool {
+                    (firstView(PageCanvasView.self, in: selectedContentView(of: window))?.debugCursorIsScale)
+                        ?? (firstView(WhiteboardView.self, in: selectedContentView(of: window))?.debugCursorIsScale) ?? false
+                }
+                probe(hp)
+                let hovering = isScale()
+                e.tool = .pen
+                await wait(0.2)
+                let afterTool = isScale()
+                e.tool = .lasso
+                probe(hp)
+                let again = isScale()
+                e.selection = nil
+                await wait(0.2)
+                let afterDeselect = isScale()
+                emit("SNAP scale \(tag) cursor hover=\(hovering) afterPen=\(afterTool) rehover=\(again) afterDeselect=\(afterDeselect)")
+            }
         }
 
         c.select(tabA.id)

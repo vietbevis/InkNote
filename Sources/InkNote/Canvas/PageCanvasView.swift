@@ -448,6 +448,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     }
 
     override func mouseExited(with event: NSEvent) {
+        hoverCorner = nil
         redraw(interaction.hover(at: nil, tool: activeTool))
     }
 
@@ -461,7 +462,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     }()
 
     private func currentCursor() -> NSCursor {
-        if let c = hoverCorner { return ScaleCursor.cursor(for: c) }
+        if let c = liveHoverCorner() { return ScaleCursor.cursor(for: c) }
         switch activeTool {
         case .pen, .highlighter, .lasso: return .crosshair
         case .eraser: return Self.dotCursor
@@ -477,11 +478,33 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         applyCanvasCursor(currentCursor(), atWindowPoint: p)
     }
 
+    #if DEBUG || INKNOTE_PROBE
+    /// SNAP: đặt góc hover như khi chuột ở `p` (toạ độ trang/thế giới) và cho biết con trỏ hiện tại có phải con trỏ góc không.
+    func debugHoverCorner(at p: CGPoint) { hoverCorner = interaction.scaleCorner(at: p) }
+    var debugCursorIsScale: Bool { liveHoverCorner() != nil }
+    #endif
+
+    /// Góc phóng đang rê chuột lên, chỉ khi còn hợp lệ: công cụ lasso, vùng chọn còn trên trang/bảng này và ô góc còn đó.
+    private func liveHoverCorner() -> CanvasInteraction.Corner? {
+        guard activeTool == .lasso, let c = hoverCorner, let sel = editor?.selection, sel.pageID == pageID,
+              let b = interaction.selectionDisplayBounds(), interaction.scaleHandleRects(for: b)?[c] != nil else { return nil }
+        return c
+    }
+
+    /// Bỏ góc đã cũ (đổi công cụ, bỏ chọn, zoom...) và làm mới con trỏ không cần chờ chuột di chuyển.
+    private func refreshHoverCorner() {
+        guard hoverCorner != nil, liveHoverCorner() == nil else { return }
+        hoverCorner = nil
+        window?.invalidateCursorRects(for: self)
+    }
+
     func setNeedsRedraw(_ rect: CGRect?) {
+        refreshHoverCorner()
         if let rect { setNeedsDisplay(rect) } else { needsDisplay = true }
     }
 
     func toolChanged() {
+        hoverCorner = nil
         window?.invalidateCursorRects(for: self)
         redraw(interaction.hover(at: nil, tool: activeTool))
     }
