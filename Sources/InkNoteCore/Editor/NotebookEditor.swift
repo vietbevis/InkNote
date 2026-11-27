@@ -193,6 +193,10 @@ public final class NotebookEditor: ObservableObject {
     public func revision(of pageID: UUID) -> Int { revisions[pageID] ?? 0 }
     /// Bảng trắng: tâm khung nhìn hiện tại (toạ độ thế giới) — nơi đặt ảnh/chữ khi không có điểm cụ thể.
     public var viewportCenter: CGPoint? = nil
+    /// Clipboard dùng cho cắt/chép/dán (mặc định là clipboard hệ thống; test dùng pasteboard đặt tên riêng).
+    public var pasteboard: NSPasteboard = .general
+    /// Chuỗi dán lặp lại của cùng một lần chép: `changeCount` của pasteboard, trang đích và số lần đã dán lên trang đó.
+    private var pasteChain: (changeCount: Int, pageID: UUID, count: Int)? = nil
     /// Vị trí nhìn lúc canvas bị thu hồi (tab bị ẩn); canvas mới khôi phục. Không @Published: không cần vẽ lại chrome.
     public var viewPosition: NotebookViewPosition?
     public func register(_ host: PageCanvasHost) { hosts[host.pageID] = WeakHost(host) }
@@ -796,17 +800,110 @@ public final class NotebookEditor: ObservableObject {
         }
     }
 
-    /// Dán từ clipboard: file → như kéo thả, ảnh → phần tử ảnh, chữ → khung chữ.
+    // MARK: - Clipboard
+
+    public var canCopySelection: Bool {
+        guard let sel = selection, let p = page(sel.pageID) else { return false }
+        return p.strokes.contains { sel.strokeIDs.contains($0.id) } || p.elements.contains { sel.elementIDs.contains($0.id) }
+    }
+
+    @discardableResult
+    public func copySelection() -> Bool {
+        guard let sel = selection, let p = page(sel.pageID) else { return false }
+        let strokes = p.strokes.filter { sel.strokeIDs.contains($0.id) }
+        var elements: [PageElement] = []
+        var images: [String: Data] = [:]
+        for e in p.elements where sel.elementIDs.contains(e.id) {
+            if case .image(let name) = e.content {
+                guard let data = try? Data(contentsOf: assets.url(for: name)) else { continue }
+                images[name] = data
+            }
+            elements.append(e)
+        }
+        guard !strokes.isEmpty || !elements.isEmpty else { return false }
+        var bounds = CGRect.null
+        for s in strokes { bounds = bounds.union(s.bounds) }
+        for e in elements { bounds = bounds.union(e.frame) }
+        let payload = InkClipboard.Payload(sourceNotebook: notebook.id, sourcePage: sel.pageID, bounds: bounds,
+                                           strokes: strokes, elements: elements, images: images)
+        InkClipboard.write(payload, png: InkClipboard.png(of: payload, assets: assets), to: pasteboard)
+        pasteChain = nil
+        return true
+    }
+
+    @discardableResult
+    public func cutSelection() -> Bool {
+        guard copySelection() else { return false }
+        deleteSelection()
+        return true
+    }
+
+    public var pasteboardHasPastable: Bool {
+        let pb = pasteboard
+        if pb.data(forType: InkClipboard.type) != nil { return true }
+        if pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) { return true }
+        if let s = pb.string(forType: .string), !s.isEmpty { return true }
+        return pb.canReadObject(forClasses: [NSImage.self], options: nil)
+    }
+
+    private func pasteInkPayload(_ payload: InkClipboard.Payload, onto pid: UUID, page p: Page, at point: CGPoint?) -> Bool {
+        var rename: [String: String] = [:]
+        var imported: [String] = []
+        for (name, data) in payload.images {
+            let ext = (name as NSString).pathExtension
+            guard let new = try? assets.add(data: data, ext: ext.isEmpty ? "png" : ext) else {
+                for n in imported { assets.remove(n) }
+                errorMessage = "Không dán được ảnh."
+                return false
+            }
+            rename[name] = new
+            imported.append(new)
+        }
+        let board = notebook.isWhiteboard
+        let chainCount = (pasteChain?.changeCount == pasteboard.changeCount && pasteChain?.pageID == pid) ? pasteChain!.count : 0
+        let isSource = pid == payload.sourcePage
+        let samePage = isSource || chainCount > 0
+        let repeatCount = board ? chainCount : chainCount + (isSource ? 1 : 0)
+        let d = InkClipboard.placement(bounds: payload.bounds, targetPageSize: board ? nil : p.size,
+                                       viewportCenter: point ?? viewportCenter, samePage: samePage,
+                                       repeatCount: repeatCount)
+        let strokes = payload.strokes.map { $0.translated(by: d) }
+        var elements: [PageElement] = []
+        for var e in payload.elements {
+            if case .image(let name) = e.content {
+                guard let new = rename[name] else { continue }
+                e.content = .image(asset: new)
+            }
+            e.id = UUID()
+            e.frame = e.frame.offsetBy(dx: d.width, dy: d.height)
+            elements.append(e)
+        }
+        guard !strokes.isEmpty || !elements.isEmpty else {
+            for n in imported { assets.remove(n) }
+            return false
+        }
+        mutatePage(pid) { page in
+            page.strokes.append(contentsOf: strokes)
+            page.elements.append(contentsOf: elements)
+        }
+        pasteChain = (pasteboard.changeCount, pid, chainCount + 1)
+        tool = .lasso
+        selection = InkSelection(pageID: pid, strokeIDs: Set(strokes.map(\.id)), elementIDs: Set(elements.map(\.id)))
+        return true
+    }
+
+    /// Dán từ clipboard: vùng chọn InkNote → file (như kéo thả) → chữ → ảnh. Chữ thắng ảnh vì nhiều app
+    /// (Pages, Keynote, Preview...) ghi kèm PDF/TIFF cho đoạn chữ được chép.
     @discardableResult
     public func pasteFromClipboard(onto pageID: UUID?, at point: CGPoint? = nil) -> Bool {
         guard let pid = pageID ?? currentPage?.id, let p = page(pid) else { return false }
-        let pb = NSPasteboard.general
+        let pb = pasteboard
+        if let payload = InkClipboard.read(from: pb) { return pasteInkPayload(payload, onto: pid, page: p, at: point) }
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !urls.isEmpty {
             handleDrop(urls, on: pid, at: point)
             return true
         }
-        if let img = NSImage(pasteboard: pb) { return addImage(img, to: pid, at: point) }
         if let s = pb.string(forType: .string), !s.isEmpty {
             var tc = textDefaults; tc.string = s; tc = tc.normalized()
             let frame: CGRect
@@ -824,6 +921,7 @@ public final class NotebookEditor: ObservableObject {
             selection = InkSelection(pageID: pid, strokeIDs: [], elementIDs: [el.id])
             return true
         }
+        if let img = NSImage(pasteboard: pb) { return addImage(img, to: pid, at: point) }
         return false
     }
 
