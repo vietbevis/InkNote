@@ -227,7 +227,7 @@ final class ShapeInteractionTests: XCTestCase {
     }
 
     func testShapeToolOptionsAndKey() {
-        XCTAssertEqual(ToolOptionsModel.sections(for: .shape, hasSelection: false), [.shapeKind, .colors, .widths])
+        XCTAssertEqual(ToolOptionsModel.sections(for: .shape, hasSelection: false), [.shapeKind, .colors, .widths, .penStyle])
         XCTAssertEqual(ToolOptionsModel.widths(for: .shape), ToolOptionsModel.widths(for: .pen))
         XCTAssertEqual(Tool.shape.key, "s")
         XCTAssertEqual(Tool.shape.title, "Hình")
