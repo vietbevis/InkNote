@@ -38,12 +38,16 @@ struct TabBarView: View {
                 }
                 .onChange(of: controller.isFullScreen) { reveal(g) }
                 // Sau lượt cập nhật đã dựng xong bước đầu (kể cả các view con), mới chạy hoạt ảnh.
-                .onChange(of: motion.settleRequest) {
-                    let animation = Theme.animation(reduceMotion)
-                    DispatchQueue.main.async { [motion] in motion.settle(animation: animation) }
-                }
+                .onChange(of: motion.settleRequest) { settleNextTurn() }
+                // Dải đổi lúc thanh chưa cập nhật (vd. cửa sổ chưa hiện): bước hai chạy khi thanh hiện ra.
+                .onAppear { settleNextTurn() }
         }
         .frame(height: TabBarGeometry.height)
+    }
+
+    private func settleNextTurn() {
+        let animation = Theme.animation(reduceMotion)
+        DispatchQueue.main.async { [motion] in motion.settle(animation: animation) }
     }
 
     /// Hình học đang hiện: số chỗ theo `motion` (đổi cùng hoạt ảnh, không theo dải tab ngay lập tức).
@@ -154,7 +158,9 @@ struct TabBarView: View {
                 controller.newLibraryTab()
             }
             .frame(width: TabBarGeometry.plusButtonWidth, height: Self.rowHeight)
-            .offset(x: layout.contentWidth - TabBarGeometry.plusButtonWidth - layout.offset, y: TabBarGeometry.tabTopInset)
+            .offset(x: layout.plusX, y: TabBarGeometry.tabTopInset)
+            // Tab kéo vào / tới cuối dải: ＋ tới ngay sau nó, không trượt dưới tab kéo (tab chọn xoá phần nằm dưới nó).
+            .animation(layout.draggedIsLast ? nil : slide, value: layout.dragTarget)
             .zIndex(1)
         }
         .compositingGroup()   // tab chọn chỉ xoá các tab trong dải, không xoá nền thanh bên dưới
@@ -254,6 +260,10 @@ private struct StripLayout {
     let contentWidth: CGFloat
     let dragged: UUID?
     let dragTarget: Int?
+    /// Tab đang kéo là tab thật cuối dải.
+    let draggedIsLast: Bool
+    /// x của ＋ theo toạ độ khung nhìn: ngay sau tab cuối, không bao giờ nằm dưới tab đang kéo.
+    let plusX: CGFloat
     private let dragLeftX: CGFloat?
 
     init(geometry: TabBarGeometry, offset: CGFloat, entries: [TabBarMotion.Entry], drag: TabDragVisual?) {
@@ -275,6 +285,10 @@ private struct StripLayout {
         let xs = geometry.xPositions(widthFactors: factors)
         items = list.indices.map { Item(entry: list[$0], x: xs[$0], width: factors[$0] * geometry.tabWidth, factor: factors[$0]) }
         contentWidth = geometry.contentWidth(widthFactors: factors)
+        draggedIsLast = dragged != nil && list.last(where: { !$0.isGhost })?.id == dragged
+        var plus = contentWidth - TabBarGeometry.plusButtonWidth - offset
+        if draggedIsLast, let dragLeftX { plus = max(plus, dragLeftX + geometry.tabWidth) }
+        plusX = plus
     }
 
     /// Chỗ trong `list` của tab thật thứ `k` (tab đang co không tính); hết tab thật → cuối danh sách.
