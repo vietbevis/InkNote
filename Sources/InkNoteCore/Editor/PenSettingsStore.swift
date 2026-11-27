@@ -33,10 +33,15 @@ public final class PenSettingsStore: @unchecked Sendable {
     private enum Key {
         static let pen = "inknote.pen.current"
         static let highlighter = "inknote.pen.highlighter"
+        static let shape = "inknote.pen.shape"
+        static let lastStyle = "inknote.pen.last"
+        static func style(_ s: PenStyle) -> String { "inknote.pen.style.\(s.rawValue)" }
         static let recent = "inknote.pen.recentColors"
     }
 
     private struct PenRecord: Codable { var color: RGBA; var width: Double; var style: PenStyle }
+    private struct StyleRecord: Codable { var color: RGBA; var width: Double }
+    private struct ShapeRecord: Codable { var color: RGBA; var width: Double; var style: PenStyle }
     private struct HighlighterRecord: Codable { var color: RGBA; var width: Double }
 
     public init(defaults: UserDefaults) { self.defaults = defaults }
@@ -60,6 +65,40 @@ public final class PenSettingsStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         let base = pen ?? current
         pen = (color ?? base.color, width ?? base.width, style ?? base.style)
+    }
+
+    /// Màu và độ dày đã nhớ của riêng một kiểu bút. Chưa có bản ghi riêng mà bản `pen` cũ cùng kiểu → dùng bản cũ.
+    public func pen(for style: PenStyle) -> (color: RGBA, width: CGFloat)? {
+        if let r = read(StyleRecord.self, Key.style(style)) { return (r.color, CGFloat(r.width)) }
+        if let legacy = pen, legacy.style == style { return (legacy.color, legacy.width) }
+        return nil
+    }
+
+    /// Ghi riêng từng trường của một kiểu bút (gộp vào bản đã lưu, hoặc bản `pen` cũ cùng kiểu).
+    public func updatePen(_ style: PenStyle, color: RGBA? = nil, width: CGFloat? = nil,
+                          current: (color: RGBA, width: CGFloat)) {
+        lock.lock(); defer { lock.unlock() }
+        let base = pen(for: style) ?? current
+        write(StyleRecord(color: color ?? base.color, width: Double(width ?? base.width)), Key.style(style))
+    }
+
+    /// Bút vẽ hình (đường thẳng, hình học).
+    public var shape: (color: RGBA, width: CGFloat, style: PenStyle)? {
+        get { read(ShapeRecord.self, Key.shape).map { ($0.color, CGFloat($0.width), $0.style) } }
+        set { write(newValue.map { ShapeRecord(color: $0.color, width: Double($0.width), style: $0.style) }, Key.shape) }
+    }
+
+    public func updateShape(color: RGBA? = nil, width: CGFloat? = nil, style: PenStyle? = nil,
+                            current: (color: RGBA, width: CGFloat, style: PenStyle)) {
+        lock.lock(); defer { lock.unlock() }
+        let base = shape ?? current
+        shape = (color ?? base.color, width ?? base.width, style ?? base.style)
+    }
+
+    /// Kiểu bút dùng gần nhất; chưa có thì lấy kiểu của bản `pen` cũ.
+    public var lastPenStyle: PenStyle? {
+        get { read(PenStyle.self, Key.lastStyle) ?? pen?.style }
+        set { write(newValue, Key.lastStyle) }
     }
 
     public func updateHighlighter(color: RGBA? = nil, width: CGFloat? = nil, current: (color: RGBA, width: CGFloat)) {

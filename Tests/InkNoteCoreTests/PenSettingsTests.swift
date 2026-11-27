@@ -165,4 +165,49 @@ final class PenSettingsTests: XCTestCase {
         s.noteRecentColor(RGBA(c.r + 1e-9, c.g, c.b))
         XCTAssertEqual(s.recentColors.count, 1)
     }
+
+    func testPerPenRecordsAreIndependent() {
+        let s = makeStore()
+        let grey = RGBA(0.5, 0.5, 0.5)
+        s.updatePen(.pencil, color: grey, current: (.ink, 2))
+        s.updatePen(.fountain, width: 3.2, current: (.ink, 2))
+        XCTAssertEqual(s.pen(for: .pencil)?.color, grey)
+        XCTAssertEqual(s.pen(for: .pencil)?.width, 2)
+        XCTAssertEqual(s.pen(for: .fountain)?.color, .ink)
+        XCTAssertEqual(s.pen(for: .fountain)?.width, 3.2)
+        XCTAssertNil(s.pen(for: .dashed))
+        let again = PenSettingsStore(defaults: s.defaults)
+        XCTAssertEqual(again.pen(for: .pencil)?.color, grey)
+        XCTAssertEqual(again.pen(for: .fountain)?.width, 3.2)
+    }
+
+    func testShapeRecordRoundTrips() {
+        let s = makeStore()
+        let red = RGBA(1, 0, 0)
+        s.updateShape(color: red, current: (.ink, 2, .ballpoint))
+        s.updateShape(style: .dashed, current: (.ink, 2, .ballpoint))
+        XCTAssertEqual(s.shape?.color, red)
+        XCTAssertEqual(s.shape?.width, 2)
+        XCTAssertEqual(s.shape?.style, .dashed)
+    }
+
+    func testLegacyPenMigratesToItsStyle() {
+        let s = makeStore()
+        let blue = RGBA(0.1, 0.2, 0.8)
+        s.pen = (blue, 3.2, .fountain)
+        XCTAssertEqual(s.pen(for: .fountain)?.color, blue)
+        XCTAssertEqual(s.pen(for: .fountain)?.width, 3.2)
+        XCTAssertNil(s.pen(for: .ballpoint))
+        XCTAssertEqual(s.lastPenStyle, .fountain)
+        s.updatePen(.fountain, width: 5, current: (.ink, 2))
+        XCTAssertEqual(s.pen(for: .fountain)?.width, 5)
+        XCTAssertEqual(s.pen(for: .fountain)?.color, blue)
+    }
+
+    func testLastPenStylePersists() {
+        let s = makeStore()
+        XCTAssertNil(s.lastPenStyle)
+        s.lastPenStyle = .pencil
+        XCTAssertEqual(PenSettingsStore(defaults: s.defaults).lastPenStyle, .pencil)
+    }
 }
