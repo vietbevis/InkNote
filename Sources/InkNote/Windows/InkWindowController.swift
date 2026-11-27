@@ -44,6 +44,8 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     @Published var scrollOffset: CGFloat = 0
     /// Tab đang kéo trong thanh tab của cửa sổ này (`TabDragController` đặt; `nil` khi không kéo).
     @Published var dragVisual: TabDragVisual?
+    /// Bề rộng tab giữ nguyên sau khi đóng tab bằng ✕ / chuột giữa (`closeTabFromPointer`); `nil` = bề rộng thường.
+    @Published private(set) var frozenTabWidth: CGFloat?
     /// Chỗ trống trên thanh tab chờ tab kéo từ cửa sổ khác thả vào (`TabDragController` đặt; thanh có thêm 1 chỗ).
     @Published var gapIndex: Int?
     /// Cửa sổ đang chạy theo con trỏ khi kéo tab: hiện ảnh chụp nội dung thay cho nội dung thật (`nil` = nội dung thật,
@@ -163,6 +165,23 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
         closeTab(tabID)
     }
 
+    /// ✕ của tab hoặc bấm chuột giữa: như `closeTab`, rồi giữ nguyên bề rộng tab như trước khi đóng (để ✕ của tab kế
+    /// tiếp nằm ngay dưới con trỏ, như Chrome) tới khi `unfreezeTabWidth`. Bề rộng cũ làm tràn thanh thì không giữ.
+    func closeTabFromPointer(_ tabID: UUID) {
+        let width = tabBarGeometry.tabWidth
+        guard closeTab(tabID), strip.count > 0 else { return }
+        frozenTabWidth = width
+        if !tabBarGeometry.isFrozen { frozenTabWidth = nil }
+    }
+
+    /// Bỏ giữ bề rộng tab (con trỏ rời thanh tab, có tab mới, đổi cỡ cửa sổ, bắt đầu kéo tab), có hoạt ảnh.
+    func unfreezeTabWidth() {
+        guard frozenTabWidth != nil else { return }
+        withAnimation(Theme.animation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) { frozenTabWidth = nil }
+    }
+
+    func tabBarPointerExited() { unfreezeTabWidth() }
+
     /// Đóng tab: tab đang mở sổ phải lưu được (lỗi → `closeFailure` "Đóng không lưu", chọn tab đó để thấy thông báo),
     /// rồi nhả khỏi bảng sổ đang mở và gỡ khỏi dải; hết tab thì đóng cửa sổ. Tab đang bận (nhập/xuất) không đóng.
     @discardableResult
@@ -260,12 +279,13 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate {
     // MARK: - Hình học thanh tab
 
     /// Hình học thanh tab ở bề rộng `barWidth` (thanh trải hết chiều ngang cửa sổ). `slots` mặc định: số tab, thêm 1
-    /// khi đang mở chỗ trống (`gapIndex`).
+    /// khi đang mở chỗ trống (`gapIndex`). Có `frozenTabWidth` (vừa thanh) thì tab rộng đúng chừng đó.
     func tabBarGeometry(barWidth: CGFloat, slots: Int? = nil) -> TabBarGeometry {
         TabBarGeometry(barWidth: barWidth,
                        leadingInset: TabBarGeometry.leadingInset(isFullScreen: isFullScreen,
                                                                  trafficLightInset: Theme.Chrome.trafficLightInset),
-                       slots: slots ?? strip.count + (gapIndex == nil ? 0 : 1))
+                       slots: slots ?? strip.count + (gapIndex == nil ? 0 : 1),
+                       frozenTabWidth: frozenTabWidth)
     }
 
     /// Bề rộng hiện tại của thanh tab (= bề rộng nội dung cửa sổ).

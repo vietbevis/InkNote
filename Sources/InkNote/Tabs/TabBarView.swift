@@ -1,33 +1,53 @@
 import AppKit
+import Combine
 import InkNoteCore
 import SwiftUI
 
 /// Thanh tab tự vẽ (36 pt, hết chiều ngang cửa sổ, luôn hiện). Từ sau ra trước: vùng kéo cửa sổ (vùng trống, bấm
 /// đúp theo hệ thống, cuộn dải tab) → nền chìm khoét hình tab đang chọn → các tab (đặt tuyệt đối, cắt theo khung
-/// nhìn) + ＋ ngay sau tab cuối → ⌄ (chỉ khi tràn). Khi kéo đổi thứ tự (`controller.dragVisual`), tab kéo bám theo
-/// con trỏ, các tab khác trượt sang nhường chỗ (`SlotLayout`). Khi tab từ cửa sổ khác rê tới (`controller.gapIndex`),
-/// thanh có thêm 1 chỗ trống ở chỗ chèn.
+/// nhìn) + ＋ ngay sau tab cuối → ⌄ (chỉ khi tràn).
+/// Vị trí của mọi thứ trong dải (tab, chỗ khoét, vạch ngăn, ＋) tính từ hệ số bề rộng của từng tab
+/// (`TabBarMotion`, `TabBarGeometry.xPositions`), nên chúng chạy cùng một hoạt ảnh (`Theme.animation`): tab mới mọc
+/// từ bề rộng 0, tab đóng co về 0 rồi mới mất, bề rộng giữ nguyên sau khi đóng bằng ✕ tới khi con trỏ rời thanh
+/// (`InkWindowController.frozenTabWidth`). Khi kéo đổi thứ tự (`controller.dragVisual`), tab kéo bám theo con trỏ,
+/// các tab khác trượt sang nhường chỗ. Khi tab từ cửa sổ khác rê tới (`controller.gapIndex`), thanh có thêm 1 chỗ
+/// trống ở chỗ chèn.
 struct TabBarView: View {
     @ObservedObject var controller: InkWindowController
+    @StateObject private var motion: TabBarMotion
     @State private var hovered: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let rowHeight = TabItemView.height
     private static let rowMidY = TabBarGeometry.tabTopInset + TabItemView.height / 2
 
+    init(controller: InkWindowController) {
+        self.controller = controller
+        _motion = StateObject(wrappedValue: TabBarMotion(controller: controller))
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let g = geometry(width: proxy.size.width)
             bar(g)
                 .onChange(of: controller.strip, initial: true) { reveal(g) }
-                .onChange(of: proxy.size.width) { reveal(g) }
+                .onChange(of: proxy.size.width) {
+                    controller.unfreezeTabWidth()
+                    reveal(g)
+                }
                 .onChange(of: controller.isFullScreen) { reveal(g) }
+                // Sau lượt cập nhật đã dựng xong bước đầu (kể cả các view con), mới chạy hoạt ảnh.
+                .onChange(of: motion.settleRequest) {
+                    let animation = Theme.animation(reduceMotion)
+                    DispatchQueue.main.async { [motion] in motion.settle(animation: animation) }
+                }
         }
         .frame(height: TabBarGeometry.height)
     }
 
+    /// Hình học đang hiện: số chỗ theo `motion` (đổi cùng hoạt ảnh, không theo dải tab ngay lập tức), thêm chỗ trống.
     private func geometry(width: CGFloat) -> TabBarGeometry {
-        controller.tabBarGeometry(barWidth: width)
+        controller.tabBarGeometry(barWidth: width, slots: motion.slots + (controller.gapIndex == nil ? 0 : 1))
     }
 
     private func reveal(_ g: TabBarGeometry) {
@@ -45,18 +65,24 @@ struct TabBarView: View {
     }
 
     private func bar(_ g: TabBarGeometry) -> some View {
-        let tabs = controller.orderedTabs
         let offset = g.clampedOffset(controller.scrollOffset)
-        let selectedIndex = controller.strip.selectedIndex
-        let layout = SlotLayout(geometry: g, offset: offset, drag: controller.dragVisual, gap: controller.gapIndex, tabs: tabs)
-        let selectedRect = selectedIndex.map {
-            CGRect(x: g.leadingInset + layout.x($0), y: TabBarGeometry.tabTopInset,
-                   width: g.tabWidth, height: Self.rowHeight)
+        let layout = StripLayout(geometry: g, offset: offset, entries: motion.entries, drag: controller.dragVisual,
+                                 gap: controller.gapIndex)
+        let selected = controller.strip.selected
+        let selectedRect = selected.flatMap(layout.item).map {
+            CGRect(x: g.leadingInset + layout.x(of: $0), y: TabBarGeometry.tabTopInset, width: $0.width,
+                   height: Self.rowHeight)
         }
+        let slide = Theme.animation(reduceMotion)
         return ZStack(alignment: .topLeading) {
             WindowDragArea(onScroll: { scroll(by: $0, g) })
             TabBarBackground(selectedRect: selectedRect, viewport: g.leadingInset...(g.leadingInset + g.viewportWidth))
-            strip(tabs, selectedIndex: selectedIndex, layout)
+                .tabAnimProbe(probeKey(nil), x: (selectedRect?.minX ?? 0) - g.leadingInset, tag: selected.map(probeKey))
+                // Đổi tab chọn: nhảy (không trượt) sang tab mới, kể cả khi lượt đó có hoạt ảnh (modifier trong cùng thắng).
+                .animation(nil, value: selected)
+                // Như tab đang chọn: không hoạt ảnh khi nó bám con trỏ.
+                .animation(selected != nil && selected == layout.dragged ? nil : slide, value: layout.dragTarget)
+            strip(layout, selected: selected, slide: slide)
                 .frame(width: g.viewportWidth, height: TabBarGeometry.height, alignment: .topLeading)
                 .clipped()
                 .mask { edgeFade(leading: offset > 0.5, trailing: offset < g.clampedOffset(.greatestFiniteMagnitude) - 0.5) }
@@ -69,11 +95,12 @@ struct TabBarView: View {
                 .frame(height: TabBarGeometry.height)
                 .padding(.leading, g.leadingInset + g.viewportWidth)
             if g.overflows {
-                overflowMenu(tabs)
+                overflowMenu(controller.orderedTabs)
                     .position(x: g.leadingInset + g.viewportWidth + TabBarGeometry.overflowButtonWidth / 2,
                               y: Self.rowMidY)
             }
         }
+        .background { PointerExitTracker { controller.tabBarPointerExited() } }
     }
 
     /// Khi dải tab cuộn: mờ dần nhãn ở mép bị cắt thay vì cắt ngang chữ.
@@ -88,33 +115,34 @@ struct TabBarView: View {
     }
 
     /// Các tab, vạch ngăn và ＋, theo toạ độ của khung nhìn (x = 0 ở đầu dải tab).
-    private func strip(_ tabs: [TabModel], selectedIndex: Int?, _ layout: SlotLayout) -> some View {
-        let g = layout.geometry, offset = layout.offset
-        // Chỗ (slot) đang hiện tab chọn / tab rê / tab kéo, và chỗ trống: vạch ngăn bên phải chỗ `k` ẩn khi chỗ `k`
-        // hoặc `k + 1` nằm trong đây.
-        var emphasized = Set(tabs.indices.filter { i in
-            i == selectedIndex || tabs[i].id == hovered || i == layout.draggedIndex
-        }.map(layout.slot))
-        if let gap = layout.gap { emphasized.insert(gap) }
-        // Tab khác trượt nhường chỗ khi chỗ thả đổi; tab kéo bám con trỏ, không hoạt ảnh.
-        let slide = Theme.animation(reduceMotion)
+    private func strip(_ layout: StripLayout, selected: UUID?, slide: Animation?) -> some View {
+        // Chỗ đang hiện tab chọn / tab rê / tab kéo, và chỗ trống: vạch ngăn bên phải chỗ `k` ẩn khi chỗ `k` hoặc chỗ
+        // kế tiếp (bỏ qua tab đang co) nằm trong đây.
+        func emphasized(_ item: StripLayout.Item) -> Bool {
+            guard let entry = item.entry else { return true }
+            return !entry.isGhost && (entry.id == selected || entry.id == hovered || entry.id == layout.dragged)
+        }
+        let items = layout.items
+        let tabs = items.filter { $0.entry != nil }
         return ZStack(alignment: .topLeading) {
-            ForEach(Array(tabs.enumerated()), id: \.element.id) { i, tab in
-                TabItemView(tab: tab, selected: i == selectedIndex, width: g.tabWidth,
-                            onClose: { controller.closeTab(tab.id) },
-                            mouse: mouse(for: tab, g))
-                    .offset(x: layout.x(i), y: TabBarGeometry.tabTopInset)
-                    .animation(i == layout.draggedIndex ? nil : slide, value: layout.drag?.targetIndex)
-                    .animation(slide, value: layout.gap)
+            ForEach(tabs, id: \.id) { item in
+                let entry = item.entry!
+                let x = layout.x(of: item)
+                // Tab kéo bám con trỏ, không hoạt ảnh; tab khác trượt nhường chỗ khi chỗ thả đổi.
+                tabView(entry, selected: entry.id == selected && !entry.isGhost, width: item.width, layout.geometry)
+                    .offset(x: x, y: TabBarGeometry.tabTopInset)
+                    .tabAnimProbe(probeKey(entry.id), x: x)
+                    .animation(entry.id == layout.dragged ? nil : slide, value: layout.dragTarget)
                     // Tab chọn (cũng là tab đang kéo) vẽ sau cùng: nó xoá phần tab khác nằm dưới nó.
-                    .zIndex(i == selectedIndex ? 2 : 0)
+                    .zIndex(entry.id == selected ? 2 : 0)
             }
-            ForEach(0..<g.slots, id: \.self) { k in
+            ForEach(separators(items, emphasized: emphasized), id: \.id) { sep in
                 Rectangle()
                     .fill(Theme.hairline)
                     .frame(width: 1, height: 16)
-                    .opacity(emphasized.contains(k) || emphasized.contains(k + 1) ? 0 : 1)
-                    .offset(x: g.slotX(k + 1) - offset - 0.5, y: Self.rowMidY - 8)
+                    .opacity(sep.opacity)
+                    .offset(x: sep.x - layout.offset - 0.5, y: Self.rowMidY - 8)
+                    .animation(slide, value: layout.dragTarget)
                     .allowsHitTesting(false)
                     .zIndex(1)
             }
@@ -122,11 +150,51 @@ struct TabBarView: View {
                 controller.newLibraryTab()
             }
             .frame(width: TabBarGeometry.plusButtonWidth, height: Self.rowHeight)
-            .offset(x: g.slotX(g.slots) - offset, y: TabBarGeometry.tabTopInset)
-            .animation(slide, value: layout.gap)
+            .offset(x: layout.contentWidth - TabBarGeometry.plusButtonWidth - layout.offset, y: TabBarGeometry.tabTopInset)
             .zIndex(1)
         }
         .compositingGroup()   // tab chọn chỉ xoá các tab trong dải, không xoá nền thanh bên dưới
+    }
+
+    /// Vạch ngăn ở mép phải mỗi mục (đi theo mục đó); ẩn cạnh mục được nhấn mạnh, mờ theo hệ số của tab đang mọc / co.
+    private func separators(_ items: [StripLayout.Item],
+                            emphasized: (StripLayout.Item) -> Bool) -> [Separator] {
+        items.indices.map { k in
+            let next = items[(k + 1)...].first { $0.entry?.isGhost != true }
+            let hidden = emphasized(items[k]) || next.map(emphasized) == true
+            return Separator(id: items[k].id, x: items[k].x + items[k].width, opacity: hidden ? 0 : items[k].factor)
+        }
+    }
+
+    private struct Separator {
+        let id: UUID
+        let x: CGFloat
+        let opacity: CGFloat
+    }
+
+    /// Tab đang co sau khi đóng / chuyển đi (`isGhost`): vẫn vẽ (mờ dần theo hệ số), không nhận chuột.
+    @ViewBuilder
+    private func tabView(_ entry: TabBarMotion.Entry, selected: Bool, width: CGFloat, _ g: TabBarGeometry) -> some View {
+        let tab = entry.tab
+        if entry.isGhost {
+            TabItemView(tab: tab, selected: false, width: width, fullWidth: g.tabWidth, onClose: {},
+                        mouse: Self.inertMouse)
+                .opacity(entry.factor)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        } else {
+            TabItemView(tab: tab, selected: selected, width: width, fullWidth: g.tabWidth,
+                        onClose: { controller.closeTabFromPointer(tab.id) },
+                        mouse: mouse(for: tab, g))
+        }
+    }
+
+    private static let inertMouse = TabMouseView(onPress: { _ in }, onMiddleClick: {}, onHover: { _ in },
+                                                 onScroll: { _ in }, menu: { nil })
+
+    /// Khoá của `TabAnimRecorder` (debug): tab `id`, hoặc chỗ khoét khi `nil`.
+    private func probeKey(_ id: UUID?) -> String {
+        "\(controller.id.uuidString):\(id?.uuidString ?? "cutout")"
     }
 
     private func mouse(for tab: TabModel, _ g: TabBarGeometry) -> TabMouseView {
@@ -134,7 +202,7 @@ struct TabBarView: View {
                          controller.select(tab.id)
                          controller.manager.drag.begin(tab: tab, in: controller, event: event)
                      },
-                     onMiddleClick: { controller.closeTab(tab.id) },
+                     onMiddleClick: { controller.closeTabFromPointer(tab.id) },
                      onHover: { inside in
                          if inside { hovered = tab.id } else if hovered == tab.id { hovered = nil }
                      },
@@ -171,33 +239,218 @@ struct TabBarView: View {
     }
 }
 
-/// Chỗ hiện của từng tab, theo toạ độ khung nhìn. Không kéo: tab `i` ở chỗ `i`. Đang kéo: tab kéo ở `drag.leftX`
-/// (bám con trỏ), tab khác ở `TabBarGeometry.displaySlot` (dồn chỗ cho chỗ thả `drag.targetIndex`). Có chỗ trống
-/// (`gap`, tab từ cửa sổ khác rê tới): tab từ chỗ trống trở đi lùi 1 chỗ (`TabBarGeometry.gapSlot`).
-private struct SlotLayout {
+/// Chỗ hiện của từng tab theo thứ tự trên dải, kể cả tab đang co (`isGhost`) và chỗ trống (`entry == nil`). Mỗi mục
+/// rộng `factor × tabWidth`; x tính bằng `TabBarGeometry.xPositions` (toạ độ dải, chưa trừ độ cuộn). Đang kéo: tab kéo
+/// nằm ở chỗ thả (`drag.targetIndex`, tính trên các tab thật) nhưng hiện ở `drag.leftX` (bám con trỏ). Có chỗ trống
+/// (`gap`, tab từ cửa sổ khác rê tới): chèn trước tab thật thứ `gap`.
+private struct StripLayout {
+    struct Item {
+        let entry: TabBarMotion.Entry?
+        let x: CGFloat
+        let width: CGFloat
+        let factor: CGFloat
+        var id: UUID { entry?.id ?? StripLayout.gapID }
+    }
+
+    static let gapID = UUID()
+
     let geometry: TabBarGeometry
     let offset: CGFloat
-    let drag: TabDragVisual?
-    let draggedIndex: Int?
-    let gap: Int?
+    let items: [Item]
+    let contentWidth: CGFloat
+    let dragged: UUID?
+    let dragTarget: Int?
+    private let dragLeftX: CGFloat?
 
-    init(geometry: TabBarGeometry, offset: CGFloat, drag: TabDragVisual?, gap: Int?, tabs: [TabModel]) {
+    init(geometry: TabBarGeometry, offset: CGFloat, entries: [TabBarMotion.Entry], drag: TabDragVisual?, gap: Int?) {
         self.geometry = geometry
         self.offset = offset
-        self.gap = gap
-        let index = drag.flatMap { d in tabs.firstIndex { $0.id == d.tab } }
-        self.drag = index == nil ? nil : drag
-        draggedIndex = index
+        var list: [TabBarMotion.Entry?] = entries
+        if let drag, let d = list.firstIndex(where: { $0?.id == drag.tab && $0?.isGhost == false }) {
+            let entry = list.remove(at: d)
+            list.insert(entry, at: Self.position(ofTab: drag.targetIndex, in: list))
+            dragged = drag.tab
+            dragTarget = drag.targetIndex
+            dragLeftX = drag.leftX
+        } else {
+            dragged = nil
+            dragTarget = nil
+            dragLeftX = nil
+        }
+        if let gap { list.insert(nil, at: Self.position(ofTab: gap, in: list)) }
+        let factors = list.map { $0?.factor ?? 1 }
+        let xs = geometry.xPositions(widthFactors: factors)
+        items = list.indices.map { Item(entry: list[$0], x: xs[$0], width: factors[$0] * geometry.tabWidth, factor: factors[$0]) }
+        contentWidth = geometry.contentWidth(widthFactors: factors)
     }
 
-    func slot(_ i: Int) -> Int {
-        guard let drag, let d = draggedIndex else { return TabBarGeometry.gapSlot(index: i, gap: gap) }
-        return i == d ? drag.targetIndex : TabBarGeometry.displaySlot(index: i, dragged: d, target: drag.targetIndex)
+    /// Chỗ trong `list` của tab thật thứ `k` (tab đang co không tính); hết tab thật → cuối danh sách.
+    private static func position(ofTab k: Int, in list: [TabBarMotion.Entry?]) -> Int {
+        var seen = 0
+        for (i, entry) in list.enumerated() where entry?.isGhost != true {
+            if seen == k { return i }
+            seen += 1
+        }
+        return list.count
     }
 
-    func x(_ i: Int) -> CGFloat {
-        if let drag, i == draggedIndex { return drag.leftX }
-        return geometry.slotX(slot(i)) - offset
+    func item(_ id: UUID) -> Item? { items.first { $0.entry?.id == id && $0.entry?.isGhost == false } }
+
+    /// x của mục theo toạ độ khung nhìn (đã trừ độ cuộn); tab đang kéo: theo con trỏ.
+    func x(of item: Item) -> CGFloat {
+        if let dragLeftX, item.entry?.id == dragged { return dragLeftX }
+        return item.x - offset
+    }
+}
+
+/// Hệ số bề rộng của từng tab trên thanh của một cửa sổ, để mọi thay đổi của dải tab thành hoạt ảnh. Theo dõi
+/// `controller.$strip` (phát trước khi dải đổi, nên tab vừa gỡ vẫn còn trong `controller.tabs`), cập nhật ngay trong
+/// cùng lượt vẽ mà không xê dịch gì: tab mới có hệ số 0, tab vừa gỡ thành "bóng" (`isGhost`) giữ hệ số 1, `slots`
+/// (số chỗ để tính bề rộng tab) giữ nguyên. Sau khi lượt cập nhật view đó xong (`settle`), trong một `withAnimation`: tab mới lên 1,
+/// bóng về 0, `slots` theo số tab thật, bỏ giữ bề rộng nếu có tab mới; hoạt ảnh xong thì bỏ bóng. Ngoại lệ: tab chèn
+/// đúng vào chỗ trống đang mở (gộp từ cửa sổ khác) hiện đủ rộng ngay, vì chỗ trống đã nhường sẵn chỗ cho nó.
+@MainActor
+final class TabBarMotion: ObservableObject {
+    struct Entry {
+        let tab: TabModel
+        /// Hệ số bề rộng đích (0 hoặc 1); view nội suy từ giá trị cũ tới đây.
+        var factor: CGFloat
+        var isGhost: Bool
+        /// Lượt `settle` bắt đầu co bóng này (bỏ bóng khi hoạt ảnh của lượt đó xong).
+        var shrinkingSince: Int?
+        var id: UUID { tab.id }
+    }
+
+    @Published private(set) var entries: [Entry]
+    @Published private(set) var slots: Int
+    /// Tăng khi có thay đổi chờ `settle`.
+    @Published private(set) var settleRequest = 0
+    private weak var controller: InkWindowController?
+    private var watch: AnyCancellable?
+    private var settleScheduled = false
+    private var tabAdded = false
+    private var generation = 0
+
+    init(controller: InkWindowController) {
+        self.controller = controller
+        entries = controller.orderedTabs.map { Entry(tab: $0, factor: 1, isGhost: false) }
+        slots = controller.strip.count
+        watch = controller.$strip.dropFirst().sink { [weak self] strip in self?.stripWillChange(to: strip.ids) }
+    }
+
+    private func stripWillChange(to ids: [UUID]) {
+        guard let controller else { return }
+        let live = Set(ids)
+        var kept: [UUID: Entry] = [:]
+        // Bóng (cũ và mới) đi theo tab thật còn lại đứng trước nó (`nil` = đầu dải).
+        var ghosts: [UUID?: [Entry]] = [:]
+        var anchor: UUID?
+        for var entry in entries {
+            if live.contains(entry.id) {
+                entry.isGhost = false
+                entry.shrinkingSince = nil
+                kept[entry.id] = entry
+                anchor = entry.id
+            } else {
+                entry.isGhost = true
+                ghosts[anchor, default: []].append(entry)
+            }
+        }
+        var result = ghosts[nil] ?? []
+        for (i, id) in ids.enumerated() {
+            var entry = kept[id]
+            if entry == nil, let tab = controller.tabs[id] {
+                entry = Entry(tab: tab, factor: 0, isGhost: false)
+                tabAdded = true
+            }
+            guard var entry else { continue }
+            if i == controller.gapIndex && entry.factor == 0 {
+                entry.factor = 1
+                slots += 1
+            }
+            result.append(entry)
+            result += ghosts[id] ?? []
+        }
+        entries = result
+        scheduleSettle()
+    }
+
+    /// Xin `TabBarView` gọi `settle` khi lượt cập nhật view có thay đổi vừa rồi đã xong. Không gọi thẳng
+    /// `DispatchQueue.main.async` từ đây: khối đó có thể chạy trước khi SwiftUI dựng lại, gộp hai bước làm một và mất
+    /// điểm xuất phát của hoạt ảnh (tab mới hiện đủ rộng ngay, chỗ khoét tới đích trước tab của nó).
+    private func scheduleSettle() {
+        guard !settleScheduled else { return }
+        settleScheduled = true
+        settleRequest &+= 1
+    }
+
+    func settle(animation: Animation?) {
+        guard settleScheduled else { return }
+        settleScheduled = false
+        generation += 1
+        let gen = generation
+        let unfreeze = tabAdded
+        tabAdded = false
+        withAnimation(animation, completionCriteria: .removed) {
+            for i in entries.indices {
+                entries[i].factor = entries[i].isGhost ? 0 : 1
+                if entries[i].isGhost && entries[i].shrinkingSince == nil { entries[i].shrinkingSince = gen }
+            }
+            let count = entries.filter { !$0.isGhost }.count
+            if slots != count { slots = count }
+            if unfreeze { controller?.unfreezeTabWidth() }
+        } completion: { [weak self] in
+            self?.dropGhosts(upTo: gen)
+        }
+        if animation == nil { dropGhosts(upTo: gen) }
+    }
+
+    private func dropGhosts(upTo gen: Int) {
+        let remaining = entries.filter { !$0.isGhost || ($0.shrinkingSince ?? .max) > gen }
+        if remaining.count != entries.count { entries = remaining }
+    }
+}
+
+/// Báo khi con trỏ rời thanh tab (bỏ giữ bề rộng tab sau khi đóng bằng ✕). Không nhận chuột.
+private struct PointerExitTracker: NSViewRepresentable {
+    let onExit: () -> Void
+
+    func makeNSView(context: Context) -> TrackingView {
+        let view = TrackingView()
+        view.onExit = onExit
+        return view
+    }
+
+    func updateNSView(_ view: TrackingView, context: Context) { view.onExit = onExit }
+
+    final class TrackingView: NSView {
+        var onExit: (() -> Void)?
+        private var tracking: NSTrackingArea?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                      owner: self, userInfo: nil)
+            addTrackingArea(area)
+            tracking = area
+        }
+
+        override func mouseExited(with event: NSEvent) { onExit?() }
+    }
+}
+
+extension View {
+    /// Debug: ghi x nội suy mỗi khung hình (`TabAnimRecorder`, cảnh `tabanim`). Bản release không gắn gì.
+    func tabAnimProbe(_ key: String, x: CGFloat, tag: String? = nil) -> some View {
+        #if DEBUG
+        modifier(TabAnimProbe(key: key, x: x, tag: tag))
+            .onDisappear { TabAnimRecorder.forget(key) }
+        #else
+        self
+        #endif
     }
 }
 

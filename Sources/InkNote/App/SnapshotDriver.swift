@@ -15,6 +15,8 @@ import SwiftUI
 /// - `keep`: view của tab được giữ khi chuyển tab, đổi cửa sổ trước, thu nhỏ, đóng tab nền; tab nền không giữ phím,
 ///   không trình bày thông báo, bảng trắng ẩn không xin tile; view nền bị bỏ khi rảnh, quá 6, áp lực bộ nhớ (log
 ///   `PROBE keep-…`, ảnh `keep-board-after-hidden.png`, `keep-notebook-after-hidden.png`);
+/// - `tabanim`: hoạt ảnh thanh tab khi mở, đóng (✕ / ⌘W), bỏ giữ bề rộng, chọn, đổi tên, thả, kéo ra, gộp vào đầu
+///   thanh (log `TABANIM …`, ảnh `tabanim-<bước>.png`: 6 khung của thanh cách nhau ~50 ms);
 /// - `lifecycle` (chỉ chạy khi chọn riêng): đóng cửa sổ / thoát app khi bận, khi lưu được, khi lưu lỗi (log `TABS`/`TERM`).
 @MainActor
 enum SnapshotDriver {
@@ -76,6 +78,7 @@ enum SnapshotDriver {
             if shouldRun("windows") { await windowsScene(manager: manager, dir: dir) }
             if shouldRun("drag") { await dragScene(manager: manager, dir: dir) }
             if shouldRun("keep") { await keepScene(manager: manager, dir: dir) }
+            if shouldRun("tabanim") { await tabanimScene(manager: manager, dir: dir) }
             // `lifecycle` đóng mọi editor (`.terminateNow`): không nằm trong lượt chạy mặc định.
             if ProcessInfo.processInfo.environment[onlyVariable] == "lifecycle" { await lifecycleScene(manager: manager) }
             NSApp.terminate(nil)
@@ -393,6 +396,39 @@ enum SnapshotDriver {
         return !unsafeBitCast(region.method(for: containsSel), to: ContainsFn.self)(region, containsSel, p)
     }
 
+    // MARK: - Sự kiện chuột tổng hợp (cảnh `drag`, `tabanim`)
+
+    private static func pause() async { try? await Task.sleep(for: .milliseconds(30)) }
+    private static func post(_ event: NSEvent?) { if let event { NSApp.postEvent(event, atStart: false) } }
+
+    /// Sự kiện kéo, thả, phím không gắn cửa sổ (`windowNumber` 0): `locationInWindow` là toạ độ màn hình (cửa sổ chạy
+    /// theo con trỏ di chuyển, toạ độ theo cửa sổ sẽ lệch). Riêng cú bấm (`press`) phải gắn cửa sổ có tab (sự kiện
+    /// không gắn cửa sổ không tới view nào), toạ độ theo cửa sổ đó.
+    private static func screenMouse(_ type: NSEvent.EventType, _ p: NSPoint) -> NSEvent? {
+        NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1,
+                           pressure: type == .leftMouseUp ? 0 : 1)
+    }
+    private static func press(_ w: InkWindowController, _ p: NSPoint) {
+        post(NSEvent.mouseEvent(with: .leftMouseDown, location: w.window.convertPoint(fromScreen: p), modifierFlags: [],
+                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.window.windowNumber,
+                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+    /// Tâm tab `i` của cửa sổ `w`, toạ độ màn hình; `slots`: tính trên thanh có ngần ấy chỗ (thanh có chỗ trống).
+    private static func tabCenter(_ w: InkWindowController, _ i: Int, slots: Int? = nil) -> NSPoint {
+        let g = w.tabBarGeometry(barWidth: w.tabBarWidth, slots: slots)
+        let f = w.window.frame
+        return NSPoint(x: f.minX + g.leadingInset + g.slotX(i) - g.clampedOffset(w.scrollOffset) + g.tabWidth / 2,
+                       y: f.maxY - (TabBarGeometry.tabTopInset + TabItemView.height / 2))
+    }
+    private static func dragPath(_ a: NSPoint, _ b: NSPoint, steps: Int) async {
+        for i in 1...steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            post(screenMouse(.leftMouseDragged, NSPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)))
+            await pause()
+        }
+    }
+
     /// Ba tab (thư viện, sổ tay, bảng trắng): kéo tab đầu sang phải 400 pt (tâm tab rơi vào chỗ 2) rồi thả → thứ tự
     /// mới; kéo lại như thế nhưng bấm Esc trước khi thả → thứ tự giữ nguyên. Sự kiện đi qua hàng đợi của app
     /// (`postEvent`), cách nhau 30 ms, như chuột thật. Sau đó: kéo tab 1 xuống 120 pt → cửa sổ mới; kéo cửa sổ 1 tab đó
@@ -414,8 +450,6 @@ enum SnapshotDriver {
         try? await Task.sleep(for: .seconds(1.5))
 
         func order() -> String { c.orderedTabs.map(\.title).joined(separator: ",") }
-        func pause() async { try? await Task.sleep(for: .milliseconds(30)) }
-        func post(_ event: NSEvent?) { if let event { NSApp.postEvent(event, atStart: false) } }
         func mouse(_ type: NSEvent.EventType, _ p: NSPoint) -> NSEvent? {
             NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
@@ -462,33 +496,6 @@ enum SnapshotDriver {
         await drag(escape: true, captureMid: false)
         emit("DRAG esc order=\(order()) unchanged=\(order() == before)")
 
-        // Kéo ra / gộp / Esc. Sự kiện kéo, thả, phím không gắn cửa sổ (`windowNumber` 0): `locationInWindow` là toạ độ
-        // màn hình (cửa sổ chạy theo con trỏ di chuyển, toạ độ theo cửa sổ sẽ lệch). Riêng cú bấm phải gắn cửa sổ có
-        // tab (sự kiện không gắn cửa sổ không tới view nào), toạ độ theo cửa sổ đó.
-        func screenMouse(_ type: NSEvent.EventType, _ p: NSPoint) -> NSEvent? {
-            NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                               windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1,
-                               pressure: type == .leftMouseUp ? 0 : 1)
-        }
-        func press(_ w: InkWindowController, _ p: NSPoint) {
-            post(NSEvent.mouseEvent(with: .leftMouseDown, location: w.window.convertPoint(fromScreen: p), modifierFlags: [],
-                                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.window.windowNumber,
-                                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        }
-        /// Tâm tab `i` của cửa sổ `w`, toạ độ màn hình; `slots`: tính trên thanh có ngần ấy chỗ (thanh có chỗ trống).
-        func tabCenter(_ w: InkWindowController, _ i: Int, slots: Int? = nil) -> NSPoint {
-            let g = w.tabBarGeometry(barWidth: w.tabBarWidth, slots: slots)
-            let f = w.window.frame
-            return NSPoint(x: f.minX + g.leadingInset + g.slotX(i) - g.clampedOffset(w.scrollOffset) + g.tabWidth / 2,
-                           y: f.maxY - (TabBarGeometry.tabTopInset + TabItemView.height / 2))
-        }
-        func dragPath(_ a: NSPoint, _ b: NSPoint, steps: Int) async {
-            for i in 1...steps {
-                let t = CGFloat(i) / CGFloat(steps)
-                post(screenMouse(.leftMouseDragged, NSPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)))
-                await pause()
-            }
-        }
         func escape() {
             post(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0,
@@ -685,6 +692,121 @@ enum SnapshotDriver {
         try? await Task.sleep(for: .milliseconds(400))
         emit("DRAG solo-esc moved=\(moved) restored=\(solo.window.frame == frame0) snapshot=\(solo.floatingSnapshot != nil) "
              + "windows=\(manager.windows.count) active=\(manager.drag.isActive)")
+    }
+
+    /// Hoạt ảnh thanh tab (`TabAnimRecorder`): cửa sổ 980 pt (bề rộng tab dưới mức tối đa, nên thêm/bớt tab đổi bề
+    /// rộng) với 4 tab thư viện. Mỗi bước: xoá bản ghi, làm thao tác, chờ 0,6 s, log
+    /// `TABANIM <bước> frames=… maxJump=… cutoutLag=… moved=… frozen=… cutoutSwitch=…` và lưu `tabanim-<bước>.png`
+    /// (6 ảnh của thanh, chụp ở luồng nền cách nhau ~50 ms từ lúc hoạt ảnh bắt đầu, xếp chồng).
+    private static func tabanimScene(manager: WindowManager, dir: URL) async {
+        guard let c = manager.windows.first else { emit("TABANIM no window"); return }
+        let window = c.window
+        window.setContentSize(NSSize(width: 980, height: 700))
+        while c.strip.count < 4 { c.insertTab(TabModel(), at: c.strip.count, select: false) }
+        c.select(c.orderedTabs[2].id)
+        TabAnimRecorder.isRecording = true
+        defer { TabAnimRecorder.isRecording = false }
+        try? await Task.sleep(for: .seconds(1))
+
+        func px(_ v: CGFloat) -> String { String(format: "%.1f", v) }
+        /// `action` nhận hàm bắt đầu chụp ảnh thanh (gọi lúc hoạt ảnh bắt đầu; không gọi thì chụp ngay sau thao tác).
+        func step(_ event: String, extra: () -> String = { "" }, _ action: (_ startCapture: () -> Void) async -> Void) async {
+            TabAnimRecorder.reset()
+            var capture: Task<[CGImage], Never>?
+            await action { if capture == nil { capture = barFrames(of: window) } }
+            if capture == nil { capture = barFrames(of: window) }
+            try? await Task.sleep(for: .milliseconds(600))
+            let s = TabAnimRecorder.summary(window: c.id)
+            emit("TABANIM \(event) frames=\(s.frames) maxJump=\(px(s.maxJump)) cutoutLag=\(px(s.cutoutLag)) moved=\(s.moved) "
+                 + "frozen=\(c.tabBarGeometry.isFrozen) cutoutSwitch=\(px(s.cutoutSwitch))\(extra())")
+            if let frames = await capture?.value { saveStacked(frames, name: "tabanim-\(event).png", dir: dir) }
+        }
+
+        await step("open") { _ in c.newLibraryTab() }
+        await step("close-x") { _ in c.closeTabFromPointer(c.orderedTabs[1].id) }
+        await step("unfreeze") { _ in c.tabBarPointerExited() }
+        await step("close-menu") { _ in if let id = c.strip.selected { c.closeTabFromCommand(id) } }
+        await step("select") { _ in c.select(c.orderedTabs[0].id) }
+        let renamed = c.orderedTabs[c.strip.count - 1]
+        await step("rename") { _ in renamed.setOpening(UUID(), title: "Renamed tab with a longer title") }
+        renamed.setLibrary()
+        try? await Task.sleep(for: .milliseconds(300))
+
+        // Thả: kéo tab 0 sang phải 1,6 tab (các tab khác trượt nhường chỗ), chờ, rồi mới ghi từ lúc nhả chuột.
+        var from = tabCenter(c, 0)
+        var to = NSPoint(x: from.x + c.tabBarGeometry.tabWidth * 1.6, y: from.y)
+        press(c, from)
+        await pause()
+        await dragPath(from, to, steps: 8)
+        try? await Task.sleep(for: .milliseconds(400))
+        await step("drop") { _ in post(screenMouse(.leftMouseUp, to)) }
+
+        // Kéo tab 1 xuống 120 pt rồi thả → cửa sổ mới; ghi thanh của cửa sổ nguồn.
+        let moving = c.orderedTabs[1]
+        await step("tearout") { _ in
+            from = tabCenter(c, 1)
+            to = NSPoint(x: from.x, y: from.y - 120)
+            press(c, from)
+            await pause()
+            await dragPath(from, to, steps: 8)
+            try? await Task.sleep(for: .milliseconds(300))
+            post(screenMouse(.leftMouseUp, to))
+        }
+        guard let w2 = manager.controller(containing: moving.id), w2 !== c else { emit("TABANIM tearout failed"); return }
+        try? await Task.sleep(for: .milliseconds(300))
+
+        // Kéo tab của cửa sổ mới vào đầu thanh cửa sổ 1 (vùng nút đèn giao thông) rồi thả → gộp ở chỗ 0.
+        await step("merge-start", extra: { " index=\(c.strip.index(of: moving.id).map(String.init) ?? "nil")" }) { startCapture in
+            from = tabCenter(w2, 0)
+            to = NSPoint(x: window.frame.minX + c.tabBarGeometry.leadingInset / 2, y: tabCenter(c, 0).y)
+            press(w2, from)
+            await pause()
+            for i in 1...10 {
+                let t = CGFloat(i) / 10
+                post(screenMouse(.leftMouseDragged, NSPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)))
+                await pause()
+                if c.gapIndex != nil { startCapture() }
+            }
+            try? await Task.sleep(for: .milliseconds(400))
+            post(screenMouse(.leftMouseUp, to))
+        }
+    }
+
+    /// 6 ảnh dải thanh tab của `window`, chụp ở luồng nền (không chặn luồng chính, không làm rớt khung hình) cách nhau
+    /// ~50 ms.
+    private static func barFrames(of window: NSWindow) -> Task<[CGImage], Never> {
+        let number = window.windowNumber
+        let f = window.frame
+        let top = NSScreen.screens.first?.frame.maxY ?? f.maxY
+        let rect = CGRect(x: f.minX, y: top - f.maxY, width: f.width, height: TabBarGeometry.height)
+        return Task.detached {
+            var frames: [CGImage] = []
+            for _ in 0..<6 {
+                if let image = WindowImage.capture(windowNumber: number, rect: rect) { frames.append(image) }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            return frames
+        }
+    }
+
+    /// Xếp các ảnh chồng từ trên xuống (vạch xám 2 px giữa các ảnh) rồi lưu PNG.
+    private static func saveStacked(_ frames: [CGImage], name: String, dir: URL) {
+        guard let first = frames.first else { NSLog("Snapshot: không chụp được \(name)"); return }
+        let w = first.width, h = first.height, gap = 2
+        let height = frames.count * h + (frames.count - 1) * gap
+        guard let ctx = CGContext(data: nil, width: w, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        ctx.setFillColor(CGColor(gray: 0.5, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: height))
+        for (i, image) in frames.enumerated() {
+            ctx.draw(image, in: CGRect(x: 0, y: height - (i + 1) * h - i * gap, width: w, height: h))
+        }
+        guard let stacked = ctx.makeImage(),
+              let dest = CGImageDestinationCreateWithURL(dir.appendingPathComponent(name) as CFURL, "public.png" as CFString, 1, nil)
+        else { return }
+        CGImageDestinationAddImage(dest, stacked, nil)
+        CGImageDestinationFinalize(dest)
     }
 
     /// Các tab của cảnh `keep` (cửa sổ 1): thư viện L, sổ PDF 300 trang A (`editorA`), bảng trắng B; `w2` mở ở bước
@@ -1578,13 +1700,14 @@ enum SnapshotDriver {
 enum WindowImage {
     private typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
 
-    static func capture(windowNumber: Int) -> CGImage? {
+    /// `rect`: vùng cần chụp theo toạ độ màn hình (gốc trên-trái màn hình chính); `.null` = cả cửa sổ.
+    static func capture(windowNumber: Int, rect: CGRect = .null) -> CGImage? {
         guard let handle = dlopen(nil, RTLD_NOW), let sym = dlsym(handle, "CGWindowListCreateImage") else { return nil }
         let fn = unsafeBitCast(sym, to: CreateImage.self)
         let optionIncludingWindow: UInt32 = 1 << 3
         let boundsIgnoreFraming: UInt32 = 1 << 0
         let bestResolution: UInt32 = 1 << 3
-        return fn(.null, optionIncludingWindow, UInt32(windowNumber), boundsIgnoreFraming | bestResolution)?.takeRetainedValue()
+        return fn(rect, optionIncludingWindow, UInt32(windowNumber), boundsIgnoreFraming | bestResolution)?.takeRetainedValue()
     }
 
     /// Ảnh trống (một màu hoặc trong suốt) → coi như thất bại.

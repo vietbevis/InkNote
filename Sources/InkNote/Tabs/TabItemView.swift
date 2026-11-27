@@ -8,7 +8,10 @@ import SwiftUI
 struct TabItemView: View {
     @ObservedObject var tab: TabModel
     let selected: Bool
+    /// Bề rộng đang hiện (tab đang mọc / co: nhỏ hơn `fullWidth`).
     let width: CGFloat
+    /// Bề rộng đủ của tab, theo đó xếp nhãn và ✕; `nil` = `width`.
+    var fullWidth: CGFloat? = nil
     let onClose: () -> Void
     let mouse: TabMouseView
     @State private var hovering = false
@@ -23,24 +26,30 @@ struct TabItemView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .trailing) {
+        // Nội dung xếp theo bề rộng đủ (`fullWidth`) rồi cắt theo bề rộng đang hiện: tab đang mọc / co lộ dần / khuất dần
+        // từ mép phải, nhãn không xếp lại theo từng khung hình. Lớp chuột chỉ rộng bằng phần đang hiện.
+        ZStack(alignment: .leading) {
             mouseLayer
-            if hovering && !selected {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Theme.tabHover)
-                    .padding(.horizontal, 3)
-                    .padding(.vertical, 3)
+            ZStack(alignment: .trailing) {
+                if hovering && !selected {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Theme.tabHover)
+                        .padding(.horizontal, 3)
+                        .padding(.vertical, 3)
+                        .allowsHitTesting(false)
+                }
+                label
+                    .padding(.leading, 12)
+                    .padding(.trailing, 8 + 16 + 4)
                     .allowsHitTesting(false)
+                accessory
+                    .frame(width: 16, height: 16)
+                    .padding(.trailing, 8)
             }
-            label
-                .padding(.leading, 12)
-                .padding(.trailing, 8 + 16 + 4)
-                .allowsHitTesting(false)
-            accessory
-                .frame(width: 16, height: 16)
-                .padding(.trailing, 8)
+            .frame(width: fullWidth ?? width, height: Self.height)
         }
-        .frame(width: width, height: Self.height)
+        .frame(width: width, height: Self.height, alignment: .leading)
+        .clipped()
         .background {
             if selected {
                 SelectedTabShape(flare: 0).fill(.black).blendMode(.destinationOut).allowsHitTesting(false)

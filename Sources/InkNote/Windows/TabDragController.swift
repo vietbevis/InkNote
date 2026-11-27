@@ -134,7 +134,9 @@ final class TabDragController {
         for effect in effects {
             switch effect {
             case .reorder(let index):
-                // Lần đầu: tab đang ở đúng chỗ của nó; `move` đặt `leftX` theo con trỏ ngay sau đó.
+                // Lần đầu (bắt đầu kéo): bỏ giữ bề rộng tab; tab đang ở đúng chỗ của nó, `move` đặt `leftX` theo con
+                // trỏ ngay sau đó.
+                if source.dragVisual == nil { source.unfreezeTabWidth() }
                 var visual = source.dragVisual ?? TabDragVisual(tab: tab, leftX: Self.viewportX(of: tab, in: source),
                                                                 targetIndex: index)
                 visual.targetIndex = index
@@ -179,6 +181,7 @@ final class TabDragController {
     /// theo.
     private func detach(_ tab: UUID, from source: InkWindowController, cursor: CGPoint) {
         source.dragVisual = nil
+        source.unfreezeTabWidth()
         let snapshot = source.contentSnapshot()
         if source.strip.count == 1 {
             originalFrame = source.window.frame

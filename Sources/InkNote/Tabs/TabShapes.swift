@@ -35,15 +35,18 @@ struct SelectedTabShape: Shape {
 /// Nền chìm của thanh tab: tô `Theme.tabBar` trên cả dải, khoét đúng hình tab đang chọn để lộ nền nội dung bên dưới
 /// (nội dung kéo dài lên sau thanh tab), vạch mảnh ở đáy trừ dưới tab đang chọn.
 /// `selectedRect` và `viewport` (khoảng x nhìn thấy của dải tab) tính theo toạ độ của thanh. Chỗ khoét bị cắt theo
-/// `viewport`; chân loe chỉ vẽ khi tab nằm trọn trong đó. Vị trí x của chỗ khoét nội suy được (thả tab đang kéo:
-/// chỗ khoét trượt về chỗ cùng với tab).
+/// `viewport`; chân loe chỉ vẽ khi tab nằm trọn trong đó. Vị trí x và bề rộng của chỗ khoét nội suy được, cùng hoạt
+/// ảnh với tab của nó (thả tab đang kéo, tab mọc / co, tab trượt nhường chỗ).
 struct TabBarBackground: View, Animatable {
     var selectedRect: CGRect?
     let viewport: ClosedRange<CGFloat>
 
-    var animatableData: CGFloat {
-        get { selectedRect?.minX ?? 0 }
-        set { selectedRect?.origin.x = newValue }
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(selectedRect?.minX ?? 0, selectedRect?.width ?? 0) }
+        set {
+            selectedRect?.origin.x = newValue.first
+            selectedRect?.size.width = newValue.second
+        }
     }
 
     var body: some View {
