@@ -58,15 +58,6 @@ public final class PenSettingsStore: @unchecked Sendable {
         set { write(newValue.map { PenRecord(color: $0.color, width: Double($0.width), style: $0.style) }, Key.pen) }
     }
 
-    /// Ghi riêng từng trường (gộp vào bản đã lưu) để editor khác không bị đè giá trị mới hơn.
-    /// `current`: giá trị của editor, dùng làm nền khi chưa có gì được lưu.
-    public func updatePen(color: RGBA? = nil, width: CGFloat? = nil, style: PenStyle? = nil,
-                          current: (color: RGBA, width: CGFloat, style: PenStyle)) {
-        lock.lock(); defer { lock.unlock() }
-        let base = pen ?? current
-        pen = (color ?? base.color, width ?? base.width, style ?? base.style)
-    }
-
     /// Màu và độ dày đã nhớ của riêng một kiểu bút. Chưa có bản ghi riêng mà bản `pen` cũ cùng kiểu → dùng bản cũ.
     public func pen(for style: PenStyle) -> (color: RGBA, width: CGFloat)? {
         if let r = read(StyleRecord.self, Key.style(style)) { return (r.color, CGFloat(r.width)) }

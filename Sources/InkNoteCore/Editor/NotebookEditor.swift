@@ -27,11 +27,24 @@ public final class NotebookEditor: ObservableObject {
     @Published public var tool: Tool = .pen {
         didSet { if oldValue != tool { toolDidChange(from: oldValue) } }
     }
-    @Published public var penColor: RGBA = .ink { didSet { if oldValue != penColor { penSettings.updatePen(color: penColor, current: (penColor, penWidth, penStyle)) } } }
+    /// Màu/độ dày/kiểu đang vẽ: là giá trị của "ô" đang chọn — công cụ Hình có ô riêng, còn lại là ô của `penStyle`.
+    @Published public var penColor: RGBA = .ink { didSet { if oldValue != penColor, !isLoadingSlot { saveSlot(color: penColor) } } }
     @Published public var shapeKind: ShapeKind = .rectangle
-    @Published public var penWidth: CGFloat = 2.0 { didSet { if oldValue != penWidth { penSettings.updatePen(width: penWidth, current: (penColor, penWidth, penStyle)) } } }
+    @Published public var penWidth: CGFloat = 2.0 { didSet { if oldValue != penWidth, !isLoadingSlot { saveSlot(width: penWidth) } } }
     /// Kiểu nét của bút và công cụ Hình (bút dạ quang không có kiểu).
-    @Published public var penStyle: PenStyle = .ballpoint { didSet { if oldValue != penStyle { penSettings.updatePen(style: penStyle, current: (penColor, penWidth, penStyle)) } } }
+    @Published public var penStyle: PenStyle = .ballpoint {
+        didSet {
+            guard oldValue != penStyle, !isLoadingSlot else { return }
+            if tool == .shape {
+                penSettings.updateShape(style: penStyle, current: (penColor, penWidth, penStyle))
+            } else {
+                penSettings.lastPenStyle = penStyle
+                loadPenSlot(penStyle)
+            }
+        }
+    }
+    /// Đang nạp giá trị của một ô vào `penColor/penWidth/penStyle` — không được ghi ngược xuống store.
+    private var isLoadingSlot = false
     @Published public var highlighterColor: RGBA = RGBA.highlighterPalette[0] { didSet { if oldValue != highlighterColor { penSettings.updateHighlighter(color: highlighterColor, current: (highlighterColor, highlighterWidth)) } } }
     @Published public var highlighterWidth: CGFloat = 14 { didSet { if oldValue != highlighterWidth { penSettings.updateHighlighter(width: highlighterWidth, current: (highlighterColor, highlighterWidth)) } } }
     /// Nơi nhớ bút/dạ quang và màu gần đây (mặc định dùng chung toàn app; test truyền store riêng).
@@ -165,7 +178,9 @@ public final class NotebookEditor: ObservableObject {
 
     init(id: UUID, folder: URL, loaded: LoadedNotebook, penSettings: PenSettingsStore = .shared) {
         self.penSettings = penSettings
-        if let p = penSettings.pen { penColor = p.color; penWidth = p.width; penStyle = p.style }
+        let style = penSettings.lastPenStyle ?? .ballpoint
+        penStyle = style
+        if let p = penSettings.pen(for: style) { penColor = p.color; penWidth = p.width }
         if let h = penSettings.highlighter { highlighterColor = h.color; highlighterWidth = h.width }
         self.id = id
         self.folder = folder
@@ -220,7 +235,56 @@ public final class NotebookEditor: ObservableObject {
         for h in hosts.values { h.host?.commitTextEditing() }
     }
 
+    /// Ghi riêng trường vừa đổi vào ô đang chọn (Hình hoặc kiểu bút hiện tại).
+    private func saveSlot(color: RGBA? = nil, width: CGFloat? = nil) {
+        if tool == .shape {
+            penSettings.updateShape(color: color, width: width, current: (penColor, penWidth, penStyle))
+        } else {
+            penSettings.updatePen(penStyle, color: color, width: width, current: (penColor, penWidth))
+        }
+    }
+
+    /// Nạp màu/độ dày đã nhớ của một kiểu bút (chưa có thì mặc định) mà không ghi ngược.
+    private func loadPenSlot(_ style: PenStyle) {
+        isLoadingSlot = true
+        defer { isLoadingSlot = false }
+        penStyle = style
+        let r = penSettings.pen(for: style)
+        penColor = r?.color ?? .ink
+        penWidth = r?.width ?? 2.0
+    }
+
+    /// Nạp ô của công cụ Hình (chưa có thì mặc định) mà không ghi ngược.
+    private func loadShapeSlot() {
+        isLoadingSlot = true
+        defer { isLoadingSlot = false }
+        let r = penSettings.shape
+        penColor = r?.color ?? .ink
+        penWidth = r?.width ?? 2.0
+        penStyle = r?.style ?? .ballpoint
+    }
+
+    /// Chọn một nút trên thanh công cụ dọc.
+    public func select(_ item: RailItem) {
+        switch item {
+        case .pen(let s): tool = .pen; penStyle = s
+        case .highlighter: tool = .highlighter
+        case .tool(let t): tool = t
+        }
+    }
+
+    public func isSelected(_ item: RailItem) -> Bool {
+        switch item {
+        case .pen(let s): return tool == .pen && penStyle == s
+        case .highlighter: return tool == .highlighter
+        case .tool(let t): return tool == t
+        }
+    }
+
     private func toolDidChange(from old: Tool) {
+        // Vào Hình: nạp ô Hình; rời Hình: nạp lại ô của kiểu bút gần nhất.
+        if tool == .shape { loadShapeSlot() }
+        else if old == .shape { loadPenSlot(penSettings.lastPenStyle ?? .ballpoint) }
         endAllTextEditing()
         if old == .lasso { selection = nil }
         for h in hosts.values { h.host?.toolChanged() }

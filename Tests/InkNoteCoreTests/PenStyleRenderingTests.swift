@@ -207,8 +207,8 @@ final class PenStyleRenderingTests: XCTestCase {
         XCTAssertEqual(ed.page(pid)?.strokes.last?.style, .pencil)
 
         // Công cụ Hình.
-        ed.penStyle = .fountain
-        ed.tool = .shape; ed.shapeKind = .ellipse
+        // Hình có ô kiểu riêng: đổi công cụ trước rồi mới đặt kiểu.
+        ed.tool = .shape; ed.penStyle = .fountain; ed.shapeKind = .ellipse
         ci.down(at: P(10, 200), pressure: 0.5, modifiers: [], clickCount: 1)
         ci.dragged(to: P(120, 260), pressure: 0.5)
         XCTAssertEqual(ci.live?.style, .fountain, "shape preview uses pen style")
@@ -216,8 +216,8 @@ final class PenStyleRenderingTests: XCTestCase {
         XCTAssertEqual(ed.page(pid)?.strokes.last?.style, .fountain)
 
         // Giữ để nắn hình.
-        ed.penStyle = .dashed
         ed.tool = .pen
+        ed.penStyle = .dashed
         let corners = [P(0, 400), P(200, 400), P(200, 520), P(0, 520), P(0, 410)]
         ci.down(at: corners[0], pressure: 0.5, modifiers: [], clickCount: 1)
         var k = 0

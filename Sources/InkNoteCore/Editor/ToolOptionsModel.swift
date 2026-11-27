@@ -9,7 +9,7 @@ public enum ToolOptionSection: String, Sendable, Equatable {
 public enum ToolOptionsModel {
     public static func sections(for tool: Tool, hasSelection: Bool, selectionHasText: Bool = false) -> [ToolOptionSection] {
         switch tool {
-        case .pen: return [.colors, .widths, .penStyle, .pressure]
+        case .pen: return [.colors, .widths, .pressure]
         case .highlighter: return [.colors, .widths, .straighten]
         case .shape: return [.shapeKind, .colors, .widths, .penStyle]
         case .eraser: return [.eraserMode, .eraserSize]

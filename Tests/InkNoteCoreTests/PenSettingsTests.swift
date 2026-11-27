@@ -61,9 +61,9 @@ final class PenSettingsTests: XCTestCase {
     func testEditorChangeIsSavedAndSeenByNextEditor() throws {
         let s = makeStore()
         let a = try makeEditor(s)
+        a.penStyle = .pencil
         a.penColor = RGBA(0.9, 0.2, 0.2)
         a.penWidth = 5
-        a.penStyle = .pencil
         a.highlighterColor = RGBA(0.3, 0.3, 0.9, 0.4)
         a.highlighterWidth = 22
         let b = try makeEditor(s)
@@ -75,7 +75,7 @@ final class PenSettingsTests: XCTestCase {
     }
 
     func testSectionsForPenAndShape() {
-        XCTAssertEqual(ToolOptionsModel.sections(for: .pen, hasSelection: false), [.colors, .widths, .penStyle, .pressure])
+        XCTAssertEqual(ToolOptionsModel.sections(for: .pen, hasSelection: false), [.colors, .widths, .pressure])
         XCTAssertEqual(ToolOptionsModel.sections(for: .shape, hasSelection: false), [.shapeKind, .colors, .widths, .penStyle])
     }
 
@@ -99,8 +99,8 @@ final class PenSettingsTests: XCTestCase {
         let b = try makeEditor(s)   // tạo trước khi A đổi màu
         a.penColor = RGBA(0.9, 0.1, 0.1)
         b.penWidth = 5
-        XCTAssertEqual(s.pen?.color, RGBA(0.9, 0.1, 0.1))
-        XCTAssertEqual(s.pen?.width, 5)
+        XCTAssertEqual(s.pen(for: .ballpoint)?.color, RGBA(0.9, 0.1, 0.1))
+        XCTAssertEqual(s.pen(for: .ballpoint)?.width, 5)
         a.highlighterColor = RGBA(0.2, 0.2, 0.9, 0.4)
         b.highlighterWidth = 22
         XCTAssertEqual(s.highlighter?.color, RGBA(0.2, 0.2, 0.9, 0.4))
@@ -209,5 +209,76 @@ final class PenSettingsTests: XCTestCase {
         XCTAssertNil(s.lastPenStyle)
         s.lastPenStyle = .pencil
         XCTAssertEqual(PenSettingsStore(defaults: s.defaults).lastPenStyle, .pencil)
+    }
+
+    // MARK: - Mỗi bút nhớ màu/độ dày riêng
+
+    func testEachPenRemembersColourAndWidth() throws {
+        let ed = try makeEditor(makeStore())
+        let blue = RGBA(0.1, 0.2, 0.8)
+        ed.select(.pen(.ballpoint)); ed.penColor = .ink; ed.penWidth = 2
+        ed.select(.pen(.fountain)); ed.penColor = blue; ed.penWidth = 3.2
+        ed.select(.pen(.ballpoint))
+        XCTAssertEqual(ed.penColor, .ink); XCTAssertEqual(ed.penWidth, 2)
+        ed.select(.pen(.fountain))
+        XCTAssertEqual(ed.penColor, blue); XCTAssertEqual(ed.penWidth, 3.2)
+    }
+
+    func testSwitchingPenDoesNotLeak() throws {
+        let s = makeStore()
+        let ed = try makeEditor(s)
+        ed.select(.pen(.ballpoint))
+        ed.penColor = RGBA(0, 0, 0.9); ed.penWidth = 5
+        ed.select(.pen(.pencil))
+        XCTAssertNil(s.pen(for: .pencil))
+        XCTAssertEqual(ed.penColor, .ink)
+        XCTAssertEqual(ed.penWidth, 2)
+    }
+
+    func testShapeHasOwnSettings() throws {
+        let s = makeStore()
+        let ed = try makeEditor(s)
+        let blue = RGBA(0.1, 0.2, 0.8), red = RGBA(1, 0, 0)
+        ed.penStyle = .fountain; ed.penColor = blue
+        ed.tool = .shape
+        ed.penColor = red; ed.penStyle = .dashed
+        ed.tool = .pen
+        XCTAssertEqual(ed.penStyle, .fountain)
+        XCTAssertEqual(ed.penColor, blue)
+        ed.tool = .shape
+        XCTAssertEqual(ed.penColor, red)
+        XCTAssertEqual(ed.penStyle, .dashed)
+        XCTAssertEqual(s.lastPenStyle, .fountain)
+    }
+
+    func testSecondEditorPicksUpOtherWindowsPen() throws {
+        let s = makeStore()
+        let a = try makeEditor(s), b = try makeEditor(s)
+        let green = RGBA(0.1, 0.7, 0.2)
+        a.select(.pen(.fountain)); a.penColor = green
+        b.select(.pen(.fountain))
+        XCTAssertEqual(b.penColor, green)
+    }
+
+    func testNewEditorRestoresLastPen() throws {
+        let s = makeStore()
+        let a = try makeEditor(s)
+        let grey = RGBA(0.5, 0.5, 0.5)
+        a.select(.pen(.pencil)); a.penColor = grey
+        let b = try makeEditor(s)
+        XCTAssertEqual(b.tool, .pen)
+        XCTAssertEqual(b.penStyle, .pencil)
+        XCTAssertEqual(b.penColor, grey)
+    }
+
+    func testIsSelected() throws {
+        let ed = try makeEditor(makeStore())
+        let all = RailItem.pens + RailItem.tools
+        ed.select(.pen(.dashed))
+        XCTAssertEqual(all.filter { ed.isSelected($0) }, [.pen(.dashed)])
+        ed.tool = .eraser
+        XCTAssertEqual(all.filter { ed.isSelected($0) }, [.tool(.eraser)])
+        ed.select(.highlighter)
+        XCTAssertEqual(all.filter { ed.isSelected($0) }, [.highlighter])
     }
 }
