@@ -20,7 +20,7 @@ Roadmap group 2, part 1. Lasso can already select strokes, images and text boxes
 - **Where pasted content goes:**
   - **Notebook page, different page from the source:** same coordinates as in the source.
   - **Notebook page, same page:** offset by 16 pt × the number of consecutive pastes, like ⌘D.
-  - **Whiteboard:** centred in the current viewport. Exception: on the same board, when the source position is visible, it is offset like the page case.
+  - **Whiteboard:** centred in the current viewport. Repeated pastes are offset by 16 pt × n, so they don't stack exactly. (Builder's call: the editor knows only the viewport centre, not its rect, so "source still visible" can't be tested reliably.)
   - **On a page,** the pasted group is shifted inside the page bounds when it would spill out. It is not scaled.
 - **After paste:** the tool switches to lasso and the pasted items are selected. All pasted items carry new ids. The paste is one undo step.
 - **Works across** pages, notebooks and whiteboards, in both directions, including when the source notebook has been closed or trashed. That is why the image bytes travel in the pasteboard.
