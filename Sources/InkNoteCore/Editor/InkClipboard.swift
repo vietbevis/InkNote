@@ -32,10 +32,14 @@ public enum InkClipboard {
         }
     }
 
-    public static func write(_ p: Payload, png: Data?, to pb: NSPasteboard) {
+    /// Mã hoá trước, rồi mới xoá clipboard; trả `true` chỉ khi JSON đã vào pasteboard.
+    @discardableResult
+    public static func write(_ p: Payload, png: Data?, to pb: NSPasteboard) -> Bool {
+        guard let json = try? JSONEncoder().encode(p) else { return false }
         pb.clearContents()
-        if let json = try? JSONEncoder().encode(p) { pb.setData(json, forType: type) }
+        let ok = pb.setData(json, forType: type)
         if let png { pb.setData(png, forType: .png) }
+        return ok
     }
 
     public static func read(from pb: NSPasteboard) -> Payload? {
@@ -69,7 +73,7 @@ public enum InkClipboard {
         var o = RenderOptions()
         o.scale = scale
         o.drawBackground = false
-        o.fullResolutionImages = true
+        o.fullResolutionImages = false
         PageRenderer.drawPage(page, in: ctx, assets: assets, options: o)
         guard let img = ctx.makeImage() else { return nil }
         return NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])

@@ -312,9 +312,9 @@ final class CanvasInteractionTests: XCTestCase {
 
     func testPasteTextOnBoardGoesToGivenPoint() throws {
         let (ed, pid, _) = try board()
-        let pb = NSPasteboard.general
-        let saved = pb.string(forType: .string)
-        defer { pb.clearContents(); if let saved { pb.setString(saved, forType: .string) } }
+        let pb = NSPasteboard(name: .init("inknote-test-\(UUID())"))
+        addTeardownBlock { pb.releaseGlobally() }
+        ed.pasteboard = pb
         pb.clearContents()
         pb.setString("ghi chú", forType: .string)
         XCTAssertTrue(ed.pasteFromClipboard(onto: pid, at: CGPoint(x: -700, y: 300)))

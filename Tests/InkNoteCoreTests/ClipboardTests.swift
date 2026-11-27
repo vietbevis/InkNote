@@ -209,6 +209,18 @@ final class ClipboardTests: XCTestCase {
         XCTAssertEqual(tc.string, "xin chào")
     }
 
+    func testPasteImageWithURLStringMakesImage() throws {
+        let ed = try makeEditor()
+        let pid = ed.notebook.pages[0].id
+        pb.clearContents()
+        pb.setString("https://example.com/a.png", forType: .string)
+        pb.setData(pngData(), forType: .png)
+        XCTAssertTrue(ed.pasteFromClipboard(onto: pid))
+        let els = try XCTUnwrap(ed.page(pid)).elements
+        XCTAssertEqual(els.count, 1)
+        guard case .image = els[0].content else { return XCTFail("expected image element") }
+    }
+
     func testPasteImageOnlyStillMakesImage() throws {
         let ed = try makeEditor()
         let pid = ed.notebook.pages[0].id

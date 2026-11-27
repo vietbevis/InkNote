@@ -177,9 +177,9 @@ final class BoardViewSupportTests: XCTestCase {
         let ed = try board()
         let pid = ed.notebook.pages[0].id
         ed.viewportCenter = CGPoint(x: -800, y: 1200)
-        let pb = NSPasteboard.general
-        let saved = pb.string(forType: .string)
-        defer { pb.clearContents(); if let saved { pb.setString(saved, forType: .string) } }
+        let pb = NSPasteboard(name: .init("inknote-test-\(UUID())"))
+        addTeardownBlock { pb.releaseGlobally() }
+        ed.pasteboard = pb
         pb.clearContents()
         pb.setString("xin chào", forType: .string)
         XCTAssertTrue(ed.pasteFromClipboard(onto: pid))

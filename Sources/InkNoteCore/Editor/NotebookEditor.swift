@@ -829,7 +829,7 @@ public final class NotebookEditor: ObservableObject {
         for e in elements { bounds = bounds.union(e.frame) }
         let payload = InkClipboard.Payload(sourceNotebook: notebook.id, sourcePage: sel.pageID, bounds: bounds,
                                            strokes: strokes, elements: elements, images: images)
-        InkClipboard.write(payload, png: InkClipboard.png(of: payload, assets: assets), to: pasteboard)
+        guard InkClipboard.write(payload, png: InkClipboard.png(of: payload, assets: assets), to: pasteboard) else { return nil }
         pasteChain = nil
         return payload
     }
@@ -849,9 +849,9 @@ public final class NotebookEditor: ObservableObject {
 
     public var pasteboardHasPastable: Bool {
         let pb = pasteboard
-        if pb.data(forType: InkClipboard.type) != nil { return true }
+        guard let types = pb.types else { return false }
+        if types.contains(InkClipboard.type) || types.contains(.string) { return true }
         if pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) { return true }
-        if let s = pb.string(forType: .string), !s.isEmpty { return true }
         return pb.canReadObject(forClasses: [NSImage.self], options: nil)
     }
 
@@ -914,6 +914,13 @@ public final class NotebookEditor: ObservableObject {
             return true
         }
         if let s = pb.string(forType: .string), !s.isEmpty {
+            // "Copy Image" của trình duyệt ghi kèm URL ảnh dạng chữ: chuỗi chỉ là một URL mà có ảnh đọc được thì dán ảnh.
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            let loneURL = !trimmed.contains(where: \.isWhitespace)
+                && URL(string: trimmed)?.scheme.map { ["http", "https", "file"].contains($0.lowercased()) } == true
+            if loneURL, pb.canReadObject(forClasses: [NSImage.self], options: nil), let img = NSImage(pasteboard: pb) {
+                return addImage(img, to: pid, at: point)
+            }
             var tc = textDefaults; tc.string = s; tc = tc.normalized()
             let frame: CGRect
             if notebook.isWhiteboard {

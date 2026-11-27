@@ -406,7 +406,7 @@ final class InkWindowController: NSObject, ObservableObject, NSWindowDelegate, N
     /// nên ⌘X / ⌘C / ⌘V và menu Sửa chạy dù canvas chưa là first responder. Ô chữ đang soạn nằm trước trong chuỗi: giữ
     /// cách xử lý riêng của nó.
     private var clipboardEditor: NotebookEditor? {
-        guard let e = selectedTab?.editor, e.busyMessage == nil else { return nil }
+        guard window.attachedSheet == nil, let e = selectedTab?.editor, e.busyMessage == nil else { return nil }
         return e
     }
 
