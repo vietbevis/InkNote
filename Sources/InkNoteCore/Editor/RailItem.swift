@@ -40,4 +40,13 @@ public enum RailItem: Hashable, Sendable {
         guard let shortcut else { return title }
         return "\(title)  \(shortcut.uppercased())"
     }
+
+    /// Nút tương ứng với công cụ đang chọn của trình soạn thảo.
+    public static func current(tool: Tool, penStyle: PenStyle) -> RailItem {
+        switch tool {
+        case .pen: return .pen(penStyle)
+        case .highlighter: return .highlighter
+        default: return .tool(tool)
+        }
+    }
 }
