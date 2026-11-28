@@ -6,6 +6,8 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Tệp thả vào Dock / mở từ Finder trước khi cửa sổ đầu tiên dựng xong; xử lý ngay sau khi khởi động.
     private var pendingOpen: [URL] = []
+    /// Đã dựng xong cửa sổ đầu tiên; trước đó `application(_:open:)` chỉ xếp hàng vào `pendingOpen`.
+    private var didFinishLaunching = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Cần khi chạy trực tiếp bằng `swift run` (chưa đóng gói .app).
@@ -18,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let manager = WindowManager.shared
         manager.startTrashPurgeSchedule()   // trước khi dựng thư viện: lần vẽ đầu không còn mục quá hạn
         manager.newWindow()
+        didFinishLaunching = true
         if !pendingOpen.isEmpty {
             let urls = pendingOpen
             pendingOpen = []
@@ -43,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Thả tệp lên biểu tượng Dock (hoặc `open -a`): tạo sổ / bảng trắng trong tab mới của cửa sổ trước.
     func application(_ application: NSApplication, open urls: [URL]) {
         NSApp.activate(ignoringOtherApps: true)
-        if WindowManager.shared.windows.isEmpty {
+        if !didFinishLaunching {
             pendingOpen.append(contentsOf: urls)   // khởi động chưa xong
         } else {
             WindowManager.shared.importDroppedFiles(urls, from: nil)
