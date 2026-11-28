@@ -57,11 +57,11 @@ final class ScreenOverlayController: ObservableObject {
         sync()
     }
 
-    /// Thoát app: ghi sổ ẩn ngay (đồng bộ).
-    func flush() {
-        guard let editor else { return }
-        editor.endAllTextEditing()
-        editor.saveNow(sync: true)
+    /// Thoát app: ghi sổ ẩn ngay (đồng bộ). `false` = ghi lỗi, sổ vẫn còn thay đổi chưa lưu. Chưa từng bật → `true`.
+    @discardableResult
+    func flush() -> Bool {
+        guard let editor else { return true }
+        return editor.flushAll()
     }
 
     private func currentItem(_ editor: NotebookEditor) -> RailItem {

@@ -59,6 +59,21 @@ final class ScreenOverlayStoreTests: XCTestCase {
         e.close()
     }
 
+    /// Thoát app dựa vào `flushAll()` của sổ ẩn để huỷ thoát khi ghi lỗi (nét chưa lưu không được mất lặng lẽ).
+    func testOverlayFlushReportsFailedSave() async throws {
+        let root = tempDir()
+        let (e, pages) = try await open(root, [a])
+        e.addStroke(stroke(), to: try XCTUnwrap(pages["A"]))
+        let fm = FileManager.default
+        try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: e.folder.path)
+        addTeardownBlock { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: e.folder.path) }
+        XCTAssertFalse(e.flushAll(), "ghi lỗi → flush báo thất bại")
+        XCTAssertTrue(e.isDirty)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: e.folder.path)
+        XCTAssertTrue(e.flushAll())
+        e.close()
+    }
+
     func testDisconnectedDisplayPageSurvives() async throws {
         let root = tempDir()
         var (e, pages) = try await open(root, [a, b])

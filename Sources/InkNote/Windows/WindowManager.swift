@@ -638,7 +638,6 @@ final class WindowManager: ObservableObject {
     func shouldTerminate() -> NSApplication.TerminateReply {
         let all = windows.flatMap(\.orderedTabs)
         guard !refuseCloseIfBusy(all, quitting: true) else { return .terminateCancel }
-        ScreenOverlayController.shared.flush()   // sổ ẩn của lớp vẽ màn hình
         var failed: [TabModel] = []
         for tab in all {
             guard let editor = tab.editor, !editor.flushAll() else { continue }
@@ -649,7 +648,23 @@ final class WindowManager: ObservableObject {
             presentCloseFailure(failed)
             return .terminateCancel
         }
+        // Sổ ẩn của lớp vẽ màn hình: lưu lỗi → báo như tab (OK = không thoát, "Đóng không lưu" = vẫn thoát).
+        let overlay = ScreenOverlayController.shared
+        if !overlay.flush(), let editor = overlay.editor, !confirmQuitDiscardingOverlay(editor) { return .terminateCancel }
         for tab in all { tab.editor?.close() }
         return .terminateNow
+    }
+
+    /// Lớp vẽ màn hình không có tab để gắn thông báo: cùng nội dung và nút như thông báo lưu lỗi của tab, dạng `NSAlert`.
+    /// `true` = người dùng chọn "Đóng không lưu".
+    private func confirmQuitDiscardingOverlay(_ editor: NotebookEditor) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Có lỗi"
+        alert.informativeText = Self.saveFailureMessage(editor)
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Đóng không lưu").hasDestructiveAction = true
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn
     }
 }
