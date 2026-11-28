@@ -45,6 +45,7 @@ final class TabViewHost {
     private weak var focusedView: NSView?
     private var busyWatch: AnyCancellable?
     private var contentWatch: AnyCancellable?
+    private var focusRequestWatch: AnyCancellable?
 
     init(tab: TabModel, manager: WindowManager) {
         self.tab = tab
@@ -63,6 +64,12 @@ final class TabViewHost {
         contentWatch = tab.$content.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.focusCanvasIfUnfocused() } }
         }
+        // Ô chữ nổi (vd. số trang) kết thúc soạn → yêu cầu trả tiêu điểm cho canvas của chính sổ này.
+        focusRequestWatch = NotificationCenter.default.publisher(for: .inkNoteFocusCanvasRequest)
+            .sink { [weak self] note in
+                guard let self, let editor = self.tab?.editor, note.object as AnyObject? === editor else { return }
+                MainActor.assumeIsolated { self.focusCanvasIfUnfocused() }
+            }
     }
 
     /// Đặt view vào lớp tab của `window` (chuyển từ cửa sổ khác nếu cần), lấp kín lớp đó.
@@ -178,4 +185,9 @@ struct TabHostRoot: View {
                 .environment(\.tabIsSelected, context.isSelected)
         }
     }
+}
+
+extension Notification.Name {
+    /// `object` = `NotebookEditor` cần trả tiêu điểm bàn phím về canvas (xem `TabViewHost.focusCanvasIfUnfocused`).
+    static let inkNoteFocusCanvasRequest = Notification.Name("InkNoteFocusCanvasRequest")
 }

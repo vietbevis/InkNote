@@ -58,7 +58,15 @@ struct PagePill: View {
 
     private func commit() {
         if let target = PageNumberInput.target(from: text, pageCount: count) { editor.goToPage(target) }
+        endEditing()
+    }
+
+    /// Hết soạn: ô chữ biến mất rồi trả tiêu điểm cho canvas để phím tắt công cụ dùng được ngay.
+    private func endEditing() {
         editing = false
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .inkNoteFocusCanvasRequest, object: editor)
+        }
     }
 
     var body: some View {
@@ -79,8 +87,8 @@ struct PagePill: View {
                                     if clean != new { text = clean }
                                 }
                                 .onSubmit { commit() }
-                                .onExitCommand { editing = false }
-                                .onChange(of: focused) { _, now in if !now { editing = false } }
+                                .onExitCommand { endEditing() }
+                                .onChange(of: focused) { _, now in if !now, editing { endEditing() } }
                         } else {
                             Text("\(index + 1)")
                                 .frame(maxWidth: .infinity, alignment: .trailing)

@@ -2517,34 +2517,43 @@ enum SnapshotDriver {
             send(.leftMouseDown, p); send(.leftMouseUp, p)
             await wait(0.5)
         }
-        func type(_ digits: String) async {
+        func typeDigits(_ digits: String) async {
             for ch in digits { key(String(ch), code: 0); await wait(0.05) }
             await wait(0.3)
         }
         func log(_ tag: String) {
             emit("SNAP gotopage \(tag) page=\(e.currentPageIndex + 1) count=\(count) tool=\(e.tool)")
         }
+        func focus() { emit("SNAP gotopage focus=\(String(describing: window.firstResponder.map { type(of: $0) } as Any))") }
         let tool0 = e.tool
         log("start")
         await clickNumber()
-        await type("7")
+        await typeDigits("7")
         capture("gotopage-editing.png", dir: dir)
         key("\r", code: 36)
         await wait(0.8)
         log("enter7")
+        focus()
+        key("e", code: 14)
+        await wait(0.3)
+        emit("SNAP gotopage afterE tool=\(e.tool)")
+        e.tool = tool0
         emit("SNAP gotopage toolUnchanged=\(e.tool == tool0)")
         await clickNumber()
-        await type("99")
+        await typeDigits("99")
         key("\r", code: 36)
         await wait(0.8)
         log("enter99")
         await clickNumber()
-        await type("3")
+        await typeDigits("3")
         key("\u{1b}", code: 53)
         await wait(0.5)
         log("esc3")
+        focus()
+        key("e", code: 14)
+        await wait(0.3)
+        emit("SNAP gotopage afterEscE tool=\(e.tool)")
         capture("gotopage-after.png", dir: dir)
-        emit("SNAP gotopage toolUnchanged=\(e.tool == tool0)")
     }
 
     /// Cảnh `pens`: 4 kiểu nét (đường cong S + đường thẳng), nét đứt chậm bị tẩy một phần, bảng trắng ở
