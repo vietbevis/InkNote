@@ -164,12 +164,13 @@ public final class LibraryStore: ObservableObject {
                 var title: String?
                 var y: CGFloat = 0
                 for url in urls {
-                    guard let img = NSImage(contentsOf: url), img.size.width > 0, img.size.height > 0 else {
+                    // Cùng đường đọc với bộ vẽ và imagePage (CGImageSource, tính EXIF, đơn vị pixel — không phụ thuộc DPI).
+                    guard let size = AssetStore.pixelSize(of: url), size.width > 0, size.height > 0 else {
                         bad.append(url); continue
                     }
                     let name = try assets.importFile(url)
-                    let k = min(1, 800 / img.size.width, 800 / img.size.height)
-                    let frame = CGRect(x: 0, y: y, width: img.size.width * k, height: img.size.height * k)
+                    let k = min(1, 800 / size.width, 800 / size.height)
+                    let frame = CGRect(x: 0, y: y, width: size.width * k, height: size.height * k)
                     elements.append(PageElement(frame: frame, content: .image(asset: name)))
                     y = frame.maxY + 24
                     if title == nil { title = url.deletingPathExtension().lastPathComponent }

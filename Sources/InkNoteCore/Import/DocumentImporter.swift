@@ -41,10 +41,22 @@ public enum DocumentImporter {
     public static func classifyDrop(_ urls: [URL]) -> DropClassification {
         var result = DropClassification(documents: [], images: [], unsupported: [])
         for url in urls {
+            // URL web (http/https…) không phải file cục bộ: không được tải về (tránh treo UI do NSAttributedString(url:)).
+            guard url.isFileURL, let type = UTType(filenameExtension: url.pathExtension.lowercased()) else {
+                result.unsupported.append(url)
+                continue
+            }
             let isDir = url.hasDirectoryPath
                 || (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-            guard !isDir, let type = UTType(filenameExtension: url.pathExtension.lowercased()) else {
-                result.unsupported.append(url)
+            // Thư mục thường → không hỗ trợ; riêng gói .rtfd (thực chất là thư mục) vẫn là tài liệu.
+            // (Tra theo đuôi thuần cho "rtfd" chỉ ra kiểu động, nên với thư mục phải tra kèm conformingTo: .package.)
+            if isDir {
+                let pkg = UTType(filenameExtension: url.pathExtension.lowercased(), conformingTo: .package)
+                if pkg?.conforms(to: .rtfd) == true {
+                    result.documents.append(url)
+                } else {
+                    result.unsupported.append(url)
+                }
                 continue
             }
             if type.conforms(to: .image) {

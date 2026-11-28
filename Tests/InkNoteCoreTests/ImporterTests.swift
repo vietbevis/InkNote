@@ -135,6 +135,22 @@ final class ImporterClassifyTests: XCTestCase {
         XCTAssertEqual(r.unsupported, [u[3]])
     }
 
+    func testClassifyRemoteURLIsUnsupported() {
+        let u = [URL(string: "https://example.com/a.pdf")!, URL(string: "https://example.com/b.png")!]
+        let r = DocumentImporter.classifyDrop(u)
+        XCTAssertEqual(r.unsupported, u)
+        XCTAssertTrue(r.documents.isEmpty && r.images.isEmpty)
+    }
+
+    func testClassifyRTFDPackageDirectoryIsDocument() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)/x.rtfd")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent()) }
+        let r = DocumentImporter.classifyDrop([dir])
+        XCTAssertEqual(r.documents, [dir])
+        XCTAssertTrue(r.unsupported.isEmpty)
+    }
+
     func testClassifyDirectoryIsUnsupported() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

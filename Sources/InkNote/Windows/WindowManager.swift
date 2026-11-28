@@ -555,7 +555,7 @@ final class WindowManager: ObservableObject {
     func importDroppedFiles(_ urls: [URL], from tab: TabModel?) {
         let source = tab ?? ensureFront().selectedTab ?? TabModel()
         let drop = DocumentImporter.classifyDrop(urls)
-        let unsupportedLines = drop.unsupported.map { Self.failureLine($0, ImportError.unsupported($0.lastPathComponent)) }
+        let unsupportedLines = drop.unsupported.map { Self.unsupportedLine($0) }
         guard !drop.documents.isEmpty || !drop.images.isEmpty else {
             if !unsupportedLines.isEmpty { source.errorMessage = Self.dropFailureMessage(unsupportedLines) }
             return
@@ -601,6 +601,11 @@ final class WindowManager: ObservableObject {
             let errorTab = last ?? (controller(containing: source.id) != nil ? source : ensureFront().selectedTab ?? source)
             errorTab.errorMessage = Self.dropFailureMessage(failures)
         }
+    }
+
+    /// Dòng cho file không hỗ trợ: tên file đã nằm ở đầu dòng nên không lặp lại trong lý do.
+    private static func unsupportedLine(_ url: URL) -> String {
+        "• \(url.lastPathComponent): Định dạng chưa hỗ trợ"
     }
 
     private static func failureLine(_ url: URL, _ error: Error) -> String {
