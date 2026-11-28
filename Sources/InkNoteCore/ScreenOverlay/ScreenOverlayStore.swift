@@ -40,7 +40,7 @@ extension NotebookEditor {
     /// Mở (hoặc tạo) sổ ẩn của lớp vẽ màn hình. Sổ có sẵn mà không giải mã được thì báo lỗi và không ghi gì.
     public static func openScreenOverlay(
         libraryRoot: URL, displays: [ScreenDisplay], penSettings: PenSettingsStore = .shared,
-        appSettings: AppSettingsStore = .shared
+        appSettings: AppSettingsStore? = nil
     ) async throws -> (editor: NotebookEditor, pages: [String: UUID]) {
         let folder = ScreenOverlayStore.folder(libraryRoot: libraryRoot)
         let file = folder.appendingPathComponent("notebook.json")

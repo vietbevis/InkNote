@@ -180,7 +180,7 @@ public final class NotebookEditor: ObservableObject {
 
     /// Mở đồng bộ (đọc đĩa trên main) — dùng cho test/công cụ; UI dùng `open(id:library:)`.
     public convenience init(id: UUID, library: LibraryStore, penSettings: PenSettingsStore = .shared,
-                            appSettings: AppSettingsStore = .shared) throws {
+                            appSettings: AppSettingsStore? = nil) throws {
         let folder = library.folder(for: id)
         self.init(id: id, folder: folder, loaded: try Self.loadFromDisk(folder: folder), penSettings: penSettings,
                   appSettings: appSettings)
@@ -188,16 +188,17 @@ public final class NotebookEditor: ObservableObject {
 
     /// Mở sổ: đọc + giải mã trên luồng nền, chỉ dựng editor trên main.
     public static func open(id: UUID, library: LibraryStore, penSettings: PenSettingsStore = .shared,
-                            appSettings: AppSettingsStore = .shared) async throws -> NotebookEditor {
+                            appSettings: AppSettingsStore? = nil) async throws -> NotebookEditor {
         let folder = library.folder(for: id)
         let loaded = try await Task.detached(priority: .userInitiated) { try loadFromDisk(folder: folder) }.value
         return NotebookEditor(id: id, folder: folder, loaded: loaded, penSettings: penSettings, appSettings: appSettings)
     }
 
     init(id: UUID, folder: URL, loaded: LoadedNotebook, penSettings: PenSettingsStore = .shared,
-         appSettings: AppSettingsStore = .shared) {
+         appSettings: AppSettingsStore? = nil) {
         self.penSettings = penSettings
-        textDefaults = appSettings.defaultText
+        // `nil` = `.shared`, đọc trong thân (đã trên main actor), không ở tham số mặc định (ngữ cảnh nonisolated).
+        textDefaults = (appSettings ?? .shared).defaultText
         let style = penSettings.lastPenStyle ?? Self.defaultPen.style
         penStyle = style
         if let p = penSettings.pen(for: style) { penColor = p.color; penWidth = p.width }

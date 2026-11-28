@@ -55,7 +55,7 @@ final class LibraryMoverTests: XCTestCase {
         let events = Events()
         let src = source!, dst = dest
         let names = try FileManager.default.contentsOfDirectory(atPath: src.path).filter { $0 != ".DS_Store" }
-        try LibraryMover().move(from: src, to: dst, commit: {
+        _ = try LibraryMover().move(from: src, to: dst, commit: {
             let left = (try? FileManager.default.contentsOfDirectory(atPath: src.path).filter { $0 != ".DS_Store" }) ?? []
             let copied = (try? FileManager.default.contentsOfDirectory(atPath: dst.path)) ?? []
             events.add("commit originals=\(left.count) copies=\(copied.count)")
