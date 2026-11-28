@@ -202,10 +202,7 @@ final class CanvasCoordinator: NSObject {
     }
 
     func detach() {
-        if initialViewApplied, !layout.frames.isEmpty, let sv = scrollView {
-            editor.viewPosition = NotebookViewPosition(layout: layout, visibleOrigin: sv.contentView.bounds.origin,
-                                                       magnification: sv.magnification)
-        }
+        recordViewPosition()
         if !editor.isClosed { editor.endAllTextEditing() }   // chốt chữ đang nhập trước khi thu hồi view
         NotificationCenter.default.removeObserver(self)
         cancellable = nil
@@ -471,6 +468,7 @@ final class CanvasCoordinator: NSObject {
 
     @objc private func magnifyEnded(_ n: Notification) {
         magnificationChanged()
+        recordViewPosition()
     }
 
     private func scroll(toPage i: Int) {
@@ -492,6 +490,15 @@ final class CanvasCoordinator: NSObject {
         trackCurrentPage()
         noteScrolling()
         scheduleUpdate()
+        recordViewPosition()
+    }
+
+    /// Ghi vị trí nhìn hiện tại vào editor (editor tự gộp lần ghi `view.json`). Chỉ sau khi đã khôi phục/fit lần đầu,
+    /// để lần cuộn tạm lúc dựng không đè vị trí đã lưu.
+    private func recordViewPosition() {
+        guard initialViewApplied, !layout.frames.isEmpty, let sv = scrollView, !editor.isClosed else { return }
+        editor.setViewPosition(NotebookViewPosition(layout: layout, visibleOrigin: sv.contentView.bounds.origin,
+                                                    magnification: sv.magnification))
     }
 
     /// Hiện lại sau khi ẩn: trang hiện tại và tập view theo khung nhìn hiện tại; lần cuộn dở lúc ẩn thì kết thúc

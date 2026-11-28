@@ -109,6 +109,7 @@ enum SnapshotDriver {
             if shouldRun("pens") { await pensScene(manager: manager, dir: dir) }
             if shouldRun("textmove") { await textmoveScene(manager: manager, dir: dir) }
             if shouldRun("gotopage") { await gotopageScene(manager: manager, dir: dir) }
+            if shouldRun("viewpos") { await viewposScene(manager: manager, dir: dir) }
             // `lifecycle` đóng mọi editor (`.terminateNow`): không nằm trong lượt chạy mặc định.
             if ProcessInfo.processInfo.environment[onlyVariable] == "lifecycle" { await lifecycleScene(manager: manager) }
             NSApp.terminate(nil)
@@ -2555,6 +2556,81 @@ enum SnapshotDriver {
         await wait(0.3)
         emit("SNAP gotopage afterEscE tool=\(e.tool)")
         capture("gotopage-after.png", dir: dir)
+    }
+
+    /// Cảnh `viewpos`: cuộn + phóng sổ tay 12 trang và kéo + phóng bảng trắng, đóng tab (editor đóng, vị trí ghi xuống
+    /// `view.json` / `camera.json`), mở lại ở tab mới (editor mới đọc từ đĩa) → về đúng chỗ (log `SNAP viewpos …`).
+    private static func viewposScene(manager: WindowManager, dir: URL) async {
+        guard let c = manager.windows.first else { emit("SNAP viewpos no window"); return }
+        c.window.setContentSize(NSSize(width: 1280, height: 800))
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        func openTab(_ id: UUID) async -> NotebookEditor? {
+            let tab = TabModel()
+            c.insertTabAfterSelected(tab)
+            manager.open(id, in: tab)
+            for _ in 0..<80 where tab.editor == nil { await wait(0.1) }
+            c.select(tab.id)
+            await wait(1.5)
+            return tab.editor
+        }
+        func scrollView(_ e: NotebookEditor) -> NSScrollView? {
+            let h = PageLayout(sizes: e.notebook.pages.map(\.size)).documentSize.height
+            return firstView(NSScrollView.self, in: c.selectedContentView) {
+                ($0.documentView as? PagesContainerView).map { abs($0.frame.height - h) < 1 } ?? false
+            }
+        }
+        func position(_ e: NotebookEditor) -> NotebookViewPosition? {
+            guard let sv = scrollView(e) else { return nil }
+            return NotebookViewPosition(layout: PageLayout(sizes: e.notebook.pages.map(\.size)),
+                                        visibleOrigin: sv.contentView.bounds.origin, magnification: sv.magnification)
+        }
+
+        // Sổ tay
+        guard let nid = try? manager.library.createNotebook(title: "ViewPos — Sổ", style: .lined, size: .a4Portrait, paperColor: .white),
+              let e = await openTab(nid) else { emit("SNAP viewpos notebook setup ok=false"); return }
+        for _ in 0..<11 { e.addPage() }
+        await wait(1)
+        let fresh = position(e)
+        emit("SNAP viewpos notebook fresh page=\(fresh?.pageIndex ?? -1)")
+        guard let sv = scrollView(e) else { emit("SNAP viewpos notebook noScroll"); return }
+        sv.magnification = 1.5
+        let layout = PageLayout(sizes: e.notebook.pages.map(\.size))
+        let clip = sv.contentView
+        clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: CGPoint(x: clip.bounds.minX, y: layout.frames[6].minY + 250),
+                                                        size: clip.bounds.size)).origin)
+        sv.reflectScrolledClipView(clip)
+        await wait(1.2)
+        let before = position(e)
+        capture("viewpos-notebook-before.png", dir: dir)
+        emit("SNAP viewpos notebook before page=\(before?.pageIndex ?? -1) off=\(Int(before?.offsetInPage ?? -1)) mag=\(before?.magnification ?? -1)")
+        emit("SNAP viewpos notebook closed=\(closeOwnerTab(of: nid, manager: manager)) editorClosed=\(e.isClosed)")
+        await wait(0.5)
+        let file = ViewPositionFile.read(from: manager.library.folder(for: nid))
+        emit("SNAP viewpos notebook file page=\(file?.pageIndex ?? -1) off=\(Int(file?.offsetInPage ?? -1))")
+        guard let e2 = await openTab(nid) else { emit("SNAP viewpos notebook reopen ok=false"); return }
+        let after = position(e2)
+        capture("viewpos-notebook-after.png", dir: dir)
+        let ok = before != nil && after != nil && before!.pageIndex == after!.pageIndex
+            && abs(before!.offsetInPage - after!.offsetInPage) < 2 && abs(before!.magnification - after!.magnification) < 0.01
+        emit("SNAP viewpos notebook after page=\(after?.pageIndex ?? -1) off=\(Int(after?.offsetInPage ?? -1)) mag=\(after?.magnification ?? -1) newEditor=\(e2 !== e) ok=\(ok)")
+
+        // Bảng trắng
+        guard let bid = try? manager.library.createWhiteboard(title: "ViewPos — Bảng"), await openTab(bid) != nil,
+              let board = firstView(WhiteboardView.self, in: c.selectedContentView) else {
+            emit("SNAP viewpos board setup ok=false"); return
+        }
+        board.debugCenter(CGPoint(x: 2400, y: 1800), zoom: 2)
+        await wait(1.5)
+        let camBefore = board.debugCamera
+        emit("SNAP viewpos board closed=\(closeOwnerTab(of: bid, manager: manager))")
+        await wait(0.5)
+        guard await openTab(bid) != nil, let board2 = firstView(WhiteboardView.self, in: c.selectedContentView) else {
+            emit("SNAP viewpos board reopen ok=false"); return
+        }
+        let camAfter = board2.debugCamera
+        let bok = abs(camBefore.zoom - camAfter.zoom) < 0.001 && abs(camBefore.offset.x - camAfter.offset.x) < 1
+            && abs(camBefore.offset.y - camAfter.offset.y) < 1
+        emit("SNAP viewpos board before=\(camBefore) after=\(camAfter) newView=\(board2 !== board) ok=\(bok)")
     }
 
     /// Cảnh `pens`: 4 kiểu nét (đường cong S + đường thẳng), nét đứt chậm bị tẩy một phần, bảng trắng ở

@@ -146,6 +146,7 @@ public final class NotebookEditor: ObservableObject {
     struct LoadedNotebook: Sendable {
         var notebook: Notebook
         var camera: Camera?
+        var viewPosition: NotebookViewPosition? = nil
     }
 
     /// Đọc + giải mã sổ và camera từ `folder` (nặng với bảng 50k nét → gọi nền qua `open`). Có di chuyển camera cũ.
@@ -165,7 +166,8 @@ public final class NotebookEditor: ObservableObject {
             try? CameraFile.write(legacy, to: folder)
         }
         nb.boardCamera = nil
-        return LoadedNotebook(notebook: nb, camera: camera)
+        let view = nb.isWhiteboard ? nil : ViewPositionFile.read(from: folder)
+        return LoadedNotebook(notebook: nb, camera: camera, viewPosition: view)
     }
 
     /// Mở đồng bộ (đọc đĩa trên main) — dùng cho test/công cụ; UI dùng `open(id:library:)`.
@@ -190,6 +192,7 @@ public final class NotebookEditor: ObservableObject {
         self.id = id
         self.folder = folder
         self.boardCamera = loaded.camera
+        self.viewPosition = loaded.viewPosition
         self.notebook = loaded.notebook
         self.assets = AssetStore(notebookFolder: folder)
         self.ioQueue = Self.ioQueue(for: folder)
@@ -225,8 +228,11 @@ public final class NotebookEditor: ObservableObject {
     public var pasteboard: NSPasteboard = .general
     /// Chuỗi dán lặp lại của cùng một lần chép: `changeCount` của pasteboard, trang đích và số lần đã dán lên trang đó.
     private var pasteChain: (changeCount: Int, pageID: UUID, count: Int)? = nil
-    /// Vị trí nhìn lúc canvas bị thu hồi (tab bị ẩn); canvas mới khôi phục. Không @Published: không cần vẽ lại chrome.
-    public var viewPosition: NotebookViewPosition?
+    /// Vị trí nhìn gần nhất của sổ tay (đọc từ `view.json` khi mở; canvas cập nhật khi cuộn/phóng/bị thu hồi);
+    /// canvas mới dựng khôi phục từ đây. Không @Published: không cần vẽ lại chrome.
+    public private(set) var viewPosition: NotebookViewPosition?
+    private var viewPositionDirty = false
+    private var viewPositionTask: Task<Void, Never>?
     public func register(_ host: PageCanvasHost) { hosts[host.pageID] = WeakHost(host) }
     public func unregister(pageID: UUID) { hosts[pageID] = nil }
     public func refresh(_ pageID: UUID) { hosts[pageID]?.host?.setNeedsRedraw(nil) }
@@ -1180,6 +1186,38 @@ public final class NotebookEditor: ObservableObject {
         }
     }
 
+    /// Ghi nhớ vị trí nhìn của sổ tay; không đánh dấu sổ dirty. Gọi được ở mỗi sự kiện cuộn: chỉ so sánh rồi hẹn
+    /// một lần ghi `view.json` (không huỷ hẹn cũ → cuộn liên tục vẫn ghi đều mỗi `cameraSaveDelay`).
+    public func setViewPosition(_ position: NotebookViewPosition) {
+        guard !isClosed, let p = position.sanitized, p != viewPosition else { return }
+        viewPosition = p
+        viewPositionDirty = true
+        guard viewPositionTask == nil else { return }
+        let delay = cameraSaveDelay
+        viewPositionTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delay)
+            guard !Task.isCancelled else { return }
+            self?.viewPositionTask = nil
+            self?.flushViewPosition()
+        }
+    }
+
+    /// Ghi `view.json` nếu có thay đổi chưa ghi (nguyên tử, trên hàng đợi I/O của sổ).
+    public func flushViewPosition(sync: Bool = false) {
+        viewPositionTask?.cancel()
+        viewPositionTask = nil
+        guard viewPositionDirty, let pos = viewPosition else {
+            if sync { ioQueue.sync {} }
+            return
+        }
+        viewPositionDirty = false
+        let dir = folder
+        let work: @Sendable () -> Void = {
+            do { try ViewPositionFile.write(pos, to: dir) } catch { NSLog("InkNote: view position save failed: \(error)") }
+        }
+        if sync { ioQueue.sync(execute: work) } else { ioQueue.async(execute: work) }
+    }
+
     /// Ghi `camera.json` nếu có thay đổi chưa ghi (nguyên tử, trên hàng đợi I/O của sổ).
     public func flushBoardCamera(sync: Bool = false) {
         cameraTask?.cancel()
@@ -1203,6 +1241,7 @@ public final class NotebookEditor: ObservableObject {
         guard !isClosed else { return !isDirty }
         endAllTextEditing()
         flushBoardCamera(sync: true)
+        flushViewPosition(sync: true)
         saveNow(sync: true)
         if isDirty { NSLog("InkNote: sổ \(id) chưa lưu được (còn thay đổi chưa ghi).") }
         return !isDirty

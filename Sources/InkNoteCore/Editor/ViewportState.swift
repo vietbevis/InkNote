@@ -1,5 +1,6 @@
 import Combine
 import CoreGraphics
+import Foundation
 
 /// Mức thu phóng hiện tại — đổi theo từng bước pinch nên tách khỏi `NotebookEditor`:
 /// chỉ ZoomPill quan sát nó, phần còn lại của chrome không vẽ lại.
@@ -28,9 +29,10 @@ public final class SaveStatus: ObservableObject {
     func set(_ new: SaveState) { if state != new { state = new } }
 }
 
-/// Vị trí nhìn của sổ (trang + độ lệch trong trang + thu phóng) — canvas lưu khi bị thu hồi (tab bị ẩn)
-/// và khôi phục khi dựng lại, để người dùng quay lại đúng chỗ đang xem.
-public struct NotebookViewPosition: Equatable, Sendable {
+/// Vị trí nhìn của sổ (trang + độ lệch trong trang + thu phóng) — canvas ghi lại khi cuộn/phóng và khi bị thu hồi,
+/// lưu ở `view.json` (xem `ViewPositionFile`) và khôi phục khi dựng lại, để người dùng quay lại đúng chỗ đang xem
+/// kể cả sau khi đóng tab hoặc thoát app.
+public struct NotebookViewPosition: Equatable, Codable, Sendable {
     public var pageIndex: Int, offsetInPage: CGFloat, originX: CGFloat, magnification: CGFloat
 
     public init(pageIndex: Int, offsetInPage: CGFloat, originX: CGFloat, magnification: CGFloat) {
@@ -53,5 +55,31 @@ public struct NotebookViewPosition: Equatable, Sendable {
         guard !layout.frames.isEmpty else { return .zero }
         let i = min(max(pageIndex, 0), layout.frames.count - 1)
         return CGPoint(x: originX, y: layout.frames[i].minY + offsetInPage)
+    }
+
+    /// nil nếu có số không hữu hạn hoặc thu phóng ≤ 0 (file hỏng); pageIndex âm → 0.
+    public var sanitized: NotebookViewPosition? {
+        guard offsetInPage.isFinite, originX.isFinite, magnification.isFinite, magnification > 0 else { return nil }
+        return NotebookViewPosition(pageIndex: max(pageIndex, 0), offsetInPage: offsetInPage,
+                                    originX: originX, magnification: magnification)
+    }
+}
+
+/// Vị trí nhìn của sổ tay lưu riêng trong `view.json` của thư mục sổ (nhỏ, ghi nguyên tử): cuộn/phóng không đụng
+/// tới `notebook.json` và không đánh dấu sổ chưa lưu.
+public enum ViewPositionFile {
+    public static let name = "view.json"
+
+    /// nil nếu không có file hoặc file hỏng; giá trị được làm sạch.
+    public static func read(from folder: URL) -> NotebookViewPosition? {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(name)),
+              let pos = try? JSONDecoder().decode(NotebookViewPosition.self, from: data) else { return nil }
+        return pos.sanitized
+    }
+
+    public static func write(_ position: NotebookViewPosition, to folder: URL) throws {
+        guard let pos = position.sanitized else { return }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSONEncoder().encode(pos).write(to: folder.appendingPathComponent(name), options: .atomic)
     }
 }
