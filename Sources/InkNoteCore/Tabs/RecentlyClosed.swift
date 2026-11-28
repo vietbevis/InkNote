@@ -51,13 +51,23 @@ public final class RecentlyClosedStore: ObservableObject {
 
     /// Most recently closed first, unique by `notebook`, at most `limit`.
     @Published public private(set) var items: [ClosedTab]
-    private let storage: RecentlyClosedStorage
+    private var storage: RecentlyClosedStorage
 
     /// Decodes `storage.load()` (JSON `[ClosedTab]`); nil or undecodable → []. Extra items beyond `limit` are dropped.
     public init(storage: RecentlyClosedStorage) {
         self.storage = storage
+        items = Self.decode(storage)
+    }
+
+    private static func decode(_ storage: RecentlyClosedStorage) -> [ClosedTab] {
         let decoded = storage.load().flatMap { try? JSONDecoder().decode([ClosedTab].self, from: $0) } ?? []
-        items = Array(decoded.prefix(Self.limit))
+        return Array(decoded.prefix(limit))
+    }
+
+    /// Đổi nơi lưu (thư viện đã chuyển) và đọc lại danh sách từ đó.
+    public func relocate(to storage: RecentlyClosedStorage) {
+        self.storage = storage
+        items = Self.decode(storage)
     }
 
     /// Removes any item with the same notebook, inserts at 0, truncates to `limit`, saves.

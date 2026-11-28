@@ -15,7 +15,7 @@ public final class LibraryStore: ObservableObject {
     /// Sổ đã xoá còn trong `.trash`, xoá gần nhất đứng đầu (bằng nhau thì theo id).
     @Published public private(set) var trashed: [TrashedNotebook] = []
     @Published public private(set) var thumbnailVersion = 0
-    public let root: URL
+    @Published public private(set) var root: URL
     private let moveToTrash: Bool
 
     /// - Parameters:
@@ -49,15 +49,31 @@ public final class LibraryStore: ObservableObject {
     /// Đường dẫn tương đối tính từ `currentDirectory`; đường dẫn không ghi được → cảnh báo (NSLog) và dùng mặc định.
     public nonisolated static func defaultRoot(environment: [String: String] = ProcessInfo.processInfo.environment,
                                                currentDirectory: String = FileManager.default.currentDirectoryPath) -> URL {
-        if let raw = environment[libraryRootVariable]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-            let expanded = (raw as NSString).expandingTildeInPath
-            let path = expanded.hasPrefix("/") ? expanded : (currentDirectory as NSString).appendingPathComponent(expanded)
-            let url = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
-            if canUseAsRoot(url) { return url }
-            NSLog("InkNote: \(libraryRootVariable)=\(raw) không dùng được (không ghi được hoặc không phải thư mục); dùng thư viện mặc định.")
-        }
+        environmentRoot(environment: environment, currentDirectory: currentDirectory) ?? applicationSupportRoot()
+    }
+
+    /// `…/Application Support/InkNote/Notebooks`, thư viện mặc định của người dùng.
+    public nonisolated static func applicationSupportRoot() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("InkNote/Notebooks", isDirectory: true)
+    }
+
+    /// Thư mục từ `$INKNOTE_LIBRARY_ROOT` nếu biến có giá trị dùng được; không dùng được thì cảnh báo (NSLog) và trả nil.
+    nonisolated static func environmentRoot(environment: [String: String], currentDirectory: String) -> URL? {
+        guard let raw = environment[libraryRootVariable]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        let expanded = (raw as NSString).expandingTildeInPath
+        let path = expanded.hasPrefix("/") ? expanded : (currentDirectory as NSString).appendingPathComponent(expanded)
+        let url = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+        if canUseAsRoot(url) { return url }
+        NSLog("InkNote: \(libraryRootVariable)=\(raw) không dùng được (không ghi được hoặc không phải thư mục); dùng thư viện mặc định.")
+        return nil
+    }
+
+    /// Đổi sang thư mục thư viện khác: tạo thư mục nếu chưa có rồi đọc lại danh sách.
+    public func relocate(to newRoot: URL) {
+        root = newRoot
+        try? FileManager.default.createDirectory(at: newRoot, withIntermediateDirectories: true)
+        reload()
     }
 
     /// Thư mục đã có và ghi được, hoặc có thể tạo được (tổ tiên gần nhất đang tồn tại là thư mục ghi được). Không tạo gì.
