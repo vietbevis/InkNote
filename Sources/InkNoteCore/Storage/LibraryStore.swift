@@ -2,6 +2,12 @@ import AppKit
 import Combine
 import Foundation
 
+/// Kết quả tạo bảng trắng từ ảnh: id bảng mới và các ảnh không đọc được (đã bị bỏ qua).
+public struct ImageBoardImport: Sendable {
+    public let id: UUID
+    public let unreadable: [URL]
+}
+
 /// Thư viện sổ tay: ~/Library/Application Support/InkNote/Notebooks/<uuid>/
 @MainActor
 public final class LibraryStore: ObservableObject {
@@ -140,6 +146,48 @@ public final class LibraryStore: ObservableObject {
         }
         reload()
         return id
+    }
+
+    /// Tạo bảng trắng từ các ảnh thả vào: một cột x = 0, y từ 0, cách nhau 24 pt, mỗi ảnh thu về tối đa 800 pt.
+    /// Ảnh không đọc được bị bỏ qua và trả về trong `unreadable`; không ảnh nào đọc được thì ném `ImportError.unreadable`.
+    public func createWhiteboard(fromImages urls: [URL]) async throws -> ImageBoardImport {
+        guard !urls.isEmpty else { throw ImportError.empty }
+        let id = UUID()
+        let dir = folder(for: id)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var unreadable: [URL] = []
+        do {
+            let assets = AssetStore(notebookFolder: dir)
+            let (_, bad) = try await Task.detached(priority: .userInitiated) { () throws -> (Notebook, [URL]) in
+                var elements: [PageElement] = []
+                var bad: [URL] = []
+                var title: String?
+                var y: CGFloat = 0
+                for url in urls {
+                    guard let img = NSImage(contentsOf: url), img.size.width > 0, img.size.height > 0 else {
+                        bad.append(url); continue
+                    }
+                    let name = try assets.importFile(url)
+                    let k = min(1, 800 / img.size.width, 800 / img.size.height)
+                    let frame = CGRect(x: 0, y: y, width: img.size.width * k, height: img.size.height * k)
+                    elements.append(PageElement(frame: frame, content: .image(asset: name)))
+                    y = frame.maxY + 24
+                    if title == nil { title = url.deletingPathExtension().lastPathComponent }
+                }
+                guard let title else { throw ImportError.unreadable }
+                let page = Page(size: Page.whiteboardNominalSize, background: .paper(.dotted),
+                                paperColor: .white, elements: elements)
+                let nb = Notebook(id: id, title: title, created: Date(), modified: Date(), pages: [page], kind: .whiteboard)
+                try NotebookIO.write(nb, to: dir, thumbnail: PageRenderer.thumbnailPNG(for: nb, assets: assets, width: 320))
+                return (nb, bad)
+            }.value
+            unreadable = bad
+        } catch {
+            try? FileManager.default.removeItem(at: dir)
+            throw error
+        }
+        reload()
+        return ImageBoardImport(id: id, unreadable: unreadable)
     }
 
     /// Đổi tên (giải mã/ghi lại JSON chạy nền, rồi nạp lại danh sách). Tên rỗng bị bỏ qua.

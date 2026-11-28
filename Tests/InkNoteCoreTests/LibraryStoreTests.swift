@@ -301,4 +301,67 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertTrue(b!.contains(CGRect(x: 100, y: 100, width: 50, height: 50)))
         XCTAssertTrue(b!.contains(CGPoint(x: 0, y: 0)))
     }
+
+    // MARK: - createWhiteboard(fromImages:)
+
+    private func dirEntries(_ url: URL) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).sorted()
+    }
+
+    func testWhiteboardFromImagesLayout() async throws {
+        let src = tempDir("src")
+        let a = src.appendingPathComponent("Ảnh 1.png"), b = src.appendingPathComponent("b.png")
+        try Fixtures.png(width: 400, height: 300).write(to: a)
+        try Fixtures.png(width: 4000, height: 3000).write(to: b)
+        let lib = makeStore()
+        let r = try await lib.createWhiteboard(fromImages: [a, b])
+        XCTAssertTrue(r.unreadable.isEmpty)
+        XCTAssertTrue(lib.notebooks.contains { $0.id == r.id })
+        let nb = try lib.load(r.id)
+        XCTAssertEqual(nb.kind, .whiteboard)
+        XCTAssertEqual(nb.title, "Ảnh 1")
+        XCTAssertEqual(nb.pages.count, 1)
+        let els = nb.pages[0].elements
+        XCTAssertEqual(els.count, 2)
+        XCTAssertEqual(els[0].frame, CGRect(x: 0, y: 0, width: 400, height: 300))
+        XCTAssertEqual(els[1].frame, CGRect(x: 0, y: 324, width: 800, height: 600))
+        let assets = AssetStore(notebookFolder: lib.folder(for: r.id))
+        for e in els {
+            guard case .image(let name) = e.content else { return XCTFail("image expected") }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: assets.url(for: name).path))
+        }
+    }
+
+    func testWhiteboardFromImagesSkipsUnreadable() async throws {
+        let src = tempDir("src")
+        let bad = src.appendingPathComponent("bad.png"), ok = src.appendingPathComponent("ok.png")
+        try Data((0..<64).map { _ in UInt8.random(in: 0...255) }).write(to: bad)
+        try Fixtures.png(width: 50, height: 40).write(to: ok)
+        let lib = makeStore()
+        let r = try await lib.createWhiteboard(fromImages: [bad, ok])
+        XCTAssertEqual(r.unreadable, [bad])
+        let nb = try lib.load(r.id)
+        XCTAssertEqual(nb.title, "ok")
+        XCTAssertEqual(nb.pages[0].elements.count, 1)
+        XCTAssertEqual(dirEntries(lib.folder(for: r.id).appendingPathComponent("assets")).count, 1)
+    }
+
+    func testWhiteboardFromImagesAllUnreadableLeavesNothing() async throws {
+        let src = tempDir("src")
+        let bad = src.appendingPathComponent("bad.png")
+        try Data([1, 2, 3, 4]).write(to: bad)
+        let lib = makeStore()
+        let before = dirEntries(lib.root)
+        do {
+            _ = try await lib.createWhiteboard(fromImages: [bad])
+            XCTFail("phải ném lỗi")
+        } catch ImportError.unreadable {
+        } catch { XCTFail("sai lỗi: \(error)") }
+        XCTAssertEqual(dirEntries(lib.root), before)
+        do {
+            _ = try await lib.createWhiteboard(fromImages: [])
+            XCTFail("phải ném lỗi")
+        } catch ImportError.empty {
+        } catch { XCTFail("sai lỗi: \(error)") }
+    }
 }
