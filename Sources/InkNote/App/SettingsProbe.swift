@@ -145,6 +145,45 @@ enum SettingsProbe {
 
         await runFolderChecks(manager: manager, controller: controller, tabA: tabA, notebookA: a,
                               outDir: shots.deletingLastPathComponent(), into: &results)
+        await runLifecycleChecks(manager: manager, into: &results)
+    }
+
+    /// Chạy nền: luật thoát, đóng cửa sổ cuối vào nền, menu thanh trạng thái, Cài đặt và mở lại từ nền.
+    private static func runLifecycleChecks(manager: WindowManager, into results: inout [(String, Bool)]) async {
+        let settings = AppSettingsStore.shared
+        settings.keepRunningAfterLastWindowClosed = false
+        settings.overlayReadyAtLogin = false
+        let quitsByDefault = ScreenOverlayController.shared.isOn == false && AppDelegate.shouldQuitAfterLastWindowClosed()
+        settings.keepRunningAfterLastWindowClosed = true
+        let keepStays = !AppDelegate.shouldQuitAfterLastWindowClosed()
+        settings.keepRunningAfterLastWindowClosed = false
+        settings.overlayReadyAtLogin = true
+        let readyStays = !AppDelegate.shouldQuitAfterLastWindowClosed()
+        settings.overlayReadyAtLogin = false
+        results.append(("lastWindowQuitsByDefault", quitsByDefault && keepStays && readyStays))
+
+        settings.keepRunningAfterLastWindowClosed = true
+        for c in manager.windows { c.window.performClose(nil) }
+        try? await Task.sleep(for: .milliseconds(500))
+        results.append(("closingLastWindowEntersBackground", BackgroundMode.isActive && manager.windows.isEmpty))
+
+        let titles = ScreenOverlayStatusItem.items(mode: .off, hotKeyRegistered: true, target: nil).map(\.title)
+        results.append(("statusMenuHasAppItems", ["Mở InkNote", "Cài đặt…", "Thoát InkNote"].allSatisfy(titles.contains)))
+
+        BackgroundMode.openSettings()
+        try? await Task.sleep(for: .milliseconds(500))
+        let settingsWindow = manager.windows.first
+        results.append(("settingsFromBackground", !BackgroundMode.isActive && manager.windows.count == 1
+            && manager.isSettingsOpen && settingsWindow?.window.isVisible == true))
+
+        settingsWindow?.window.performClose(nil)
+        try? await Task.sleep(for: .milliseconds(500))
+        results.append(("settingsCloseReturnsToBackground", BackgroundMode.isActive && manager.windows.isEmpty))
+
+        BackgroundMode.openInkNote()
+        try? await Task.sleep(for: .milliseconds(500))
+        results.append(("reopenLeavesBackground", !BackgroundMode.isActive && manager.windows.count == 1))
+        settings.keepRunningAfterLastWindowClosed = false
     }
 
     private struct InjectedCopyFailure: LocalizedError {

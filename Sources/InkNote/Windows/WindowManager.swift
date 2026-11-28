@@ -266,6 +266,7 @@ final class WindowManager: ObservableObject {
     @discardableResult
     func newWindow(tabs: [TabModel] = [], frame: NSRect? = nil, cascadeFrom: InkWindowController? = nil,
                    activate: Bool = true) -> InkWindowController {
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }   // đang chạy nền
         _ = library    // nạp thư viện (và bắt đầu lịch tự xoá thùng rác) trước khi dựng view
         _ = tabViews   // nguồn áp lực bộ nhớ chạy từ cửa sổ đầu tiên
         let source = frame == nil ? (cascadeFrom ?? front) : nil

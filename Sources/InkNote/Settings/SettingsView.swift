@@ -42,6 +42,14 @@ struct SettingsView: View {
 
     private var appSection: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xl) {
+            SettingsCard {
+                SettingsRow(title: "Đóng cửa sổ cuối cùng không thoát InkNote",
+                            subtitle: "InkNote vẫn chạy trên thanh menu.") {
+                    Toggle("Đóng cửa sổ cuối cùng không thoát InkNote", isOn: $settings.keepRunningAfterLastWindowClosed)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
+            }
             SettingsSection(title: "Bút mặc định") { DefaultPenControls(settings: settings) }
             SettingsSection(title: "Chữ mặc định") { DefaultTextControls(settings: settings) }
             SettingsSection(title: "Thư mục lưu sổ") {

@@ -58,13 +58,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Lớp vẽ màn hình đang bật: đóng cửa sổ cuối cùng không thoát app (nét vẽ vẫn ở trên màn hình).
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        !ScreenOverlayController.shared.isOn
+        let quit = Self.shouldQuitAfterLastWindowClosed()
+        if !quit {
+            // Sau khi cửa sổ đóng xong: chỉ vào nền nếu thật sự không còn cửa sổ InkNote nào.
+            DispatchQueue.main.async { BackgroundMode.enterIfIdle() }
+        }
+        return quit
+    }
+
+    static func shouldQuitAfterLastWindowClosed() -> Bool {
+        let settings = AppSettingsStore.shared
+        return AppLifecycleRules.shouldQuitAfterLastWindowClosed(
+            keepRunning: settings.keepRunningAfterLastWindowClosed,
+            overlayOn: ScreenOverlayController.shared.isOn,
+            overlayReadyAtLogin: settings.overlayReadyAtLogin)
     }
 
     /// Bấm biểu tượng Dock khi không còn cửa sổ InkNote (lớp vẽ giữ app chạy): mở cửa sổ mới như lúc khởi động.
     /// Bỏ qua `hasVisibleWindows`: panel và thanh công cụ của lớp vẽ cũng tính là cửa sổ hiện.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if WindowManager.shared.windows.isEmpty { WindowManager.shared.newWindow() }
+        BackgroundMode.openInkNote()
         return true
     }
 

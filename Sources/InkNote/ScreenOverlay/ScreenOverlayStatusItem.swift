@@ -23,37 +23,52 @@ final class ScreenOverlayStatusItem: NSObject, NSMenuDelegate {
 
     private func rebuild(_ menu: NSMenu) {
         menu.removeAllItems()
-        let mode = controller.mode
+        for i in Self.items(mode: controller.mode, hotKeyRegistered: hotKeyRegistered, target: self,
+                            toggleBlocked: controller.isBlockedByLibraryChange) { menu.addItem(i) }
+    }
+
+    /// Các mục menu theo chế độ lớp vẽ, rồi mục của app (mở InkNote, Cài đặt, Thoát).
+    static func items(mode: ScreenOverlayMode, hotKeyRegistered: Bool, target: AnyObject?,
+                      toggleBlocked: Bool = false) -> [NSMenuItem] {
+        func action(_ title: String, _ selector: Selector) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: selector, keyEquivalent: "")
+            i.target = target
+            return i
+        }
+        func disabled(_ title: String) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            i.isEnabled = false
+            return i
+        }
+        var items: [NSMenuItem] = []
         let toggleTitle = mode == .off ? "Bật vẽ trên màn hình" : "Tắt vẽ trên màn hình"
         // Đang đổi thư mục lưu sổ: không bật được (mục không có action thì luôn mờ).
-        menu.addItem(controller.isBlockedByLibraryChange ? disabled(toggleTitle) : action(toggleTitle, #selector(toggleOn)))
+        items.append(toggleBlocked ? disabled(toggleTitle) : action(toggleTitle, #selector(toggleOn)))
         let draw = action("Vẽ", #selector(selectDraw))
         draw.state = mode == .draw ? .on : .off
         draw.isEnabled = mode != .off
         let use = action("Dùng máy", #selector(selectUseComputer))
         use.state = mode == .useComputer ? .on : .off
         use.isEnabled = mode != .off
-        menu.addItem(draw)
-        menu.addItem(use)
-        menu.addItem(.separator())
-        menu.addItem(disabled("Phím tắt: \(ScreenOverlayHotKey.display)"))
-        if !hotKeyRegistered {
-            menu.addItem(disabled("Không đăng ký được phím tắt \(ScreenOverlayHotKey.display) — có thể ứng dụng khác đang dùng."))
-        }
+        items.append(draw)
+        items.append(use)
+        items.append(.separator())
+        items.append(disabled("Phím tắt: \(ScreenOverlayHotKey.display)"))
+        if !hotKeyRegistered { items.append(disabled(ScreenOverlayHotKey.registrationFailedMessage)) }
+        items.append(.separator())
+        let open = NSMenuItem(title: "Mở InkNote", action: #selector(openInkNote), keyEquivalent: "")
+        open.target = target
+        let settings = NSMenuItem(title: "Cài đặt…", action: #selector(openSettings), keyEquivalent: "")
+        settings.target = target
+        items.append(open)
+        items.append(settings)
+        items.append(.separator())
+        items.append(NSMenuItem(title: "Thoát InkNote", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
+        return items
     }
 
-    private func action(_ title: String, _ selector: Selector) -> NSMenuItem {
-        let i = NSMenuItem(title: title, action: selector, keyEquivalent: "")
-        i.target = self
-        return i
-    }
-
-    private func disabled(_ title: String) -> NSMenuItem {
-        let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        i.isEnabled = false
-        return i
-    }
-
+    @objc private func openInkNote() { BackgroundMode.openInkNote() }
+    @objc private func openSettings() { BackgroundMode.openSettings() }
     @objc private func toggleOn() { controller.request(controller.isOn ? .off : .draw) }
     @objc private func selectDraw() { controller.request(.draw) }
     @objc private func selectUseComputer() { controller.request(.useComputer) }
