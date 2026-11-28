@@ -128,6 +128,8 @@ public final class NotebookEditor: ObservableObject {
     private var saveTask: Task<Void, Never>?
     /// Hàng đợi I/O dùng chung theo thư mục sổ: editor đã đóng và editor mở lại cùng một sổ được ghi nối tiếp nhau.
     private let ioQueue: DispatchQueue
+    /// Ghi sổ qua journal (chỉ chạy trên `ioQueue`): nối phần đổi so với lần lưu tốt gần nhất, nén khi journal lớn.
+    let journalWriter: NotebookJournalWriter
     /// Tăng mỗi khi có thay đổi chưa lưu; chỉ xoá `isDirty` khi bản ghi của đúng thế hệ này thành công.
     private var dirtyGeneration = 0
     private var busyCount = 0
@@ -147,11 +149,14 @@ public final class NotebookEditor: ObservableObject {
         var notebook: Notebook
         var camera: Camera?
         var viewPosition: NotebookViewPosition? = nil
+        /// Trạng thái trên đĩa (base + journal) lúc đọc — để lần lưu đầu chỉ nối phần đổi.
+        var persisted: PersistedNotebook? = nil
     }
 
     /// Đọc + giải mã sổ và camera từ `folder` (nặng với bảng 50k nét → gọi nền qua `open`). Có di chuyển camera cũ.
     nonisolated static func loadFromDisk(folder: URL) throws -> LoadedNotebook {
-        var nb = try NotebookIO.read(from: folder)
+        let persisted = try NotebookIO.readPersisted(from: folder)
+        var nb = persisted.notebook
         if nb.pages.isEmpty {
             nb.pages = nb.isWhiteboard
                 ? [Page(size: Page.whiteboardNominalSize, background: .paper(.dotted))]
@@ -167,7 +172,7 @@ public final class NotebookEditor: ObservableObject {
         }
         nb.boardCamera = nil
         let view = nb.isWhiteboard ? nil : ViewPositionFile.read(from: folder)
-        return LoadedNotebook(notebook: nb, camera: camera, viewPosition: view)
+        return LoadedNotebook(notebook: nb, camera: camera, viewPosition: view, persisted: persisted)
     }
 
     /// Mở đồng bộ (đọc đĩa trên main) — dùng cho test/công cụ; UI dùng `open(id:library:)`.
@@ -196,6 +201,7 @@ public final class NotebookEditor: ObservableObject {
         self.notebook = loaded.notebook
         self.assets = AssetStore(notebookFolder: folder)
         self.ioQueue = Self.ioQueue(for: folder)
+        self.journalWriter = NotebookJournalWriter(folder: folder, persisted: loaded.persisted)
     }
 
     private nonisolated(unsafe) static var ioQueues: [String: DispatchQueue] = [:]
@@ -1286,7 +1292,8 @@ public final class NotebookEditor: ObservableObject {
         }
     }
 
-    /// Chụp snapshot rồi dựng thumbnail + mã hoá JSON + ghi đĩa trên hàng đợi I/O (không chặn main).
+    /// Chụp snapshot rồi dựng thumbnail + ghi đĩa trên hàng đợi I/O (không chặn main). Sổ được ghi qua
+    /// `journalWriter`: thường chỉ nối một bản ghi nhỏ vào `journal.bin`, đôi khi ghi lại cả `notebook.json` (nén).
     /// `isDirty` chỉ được xoá khi ghi thành công; ghi lỗi thì vẫn dirty để lần lưu/đóng sau thử lại.
     /// `sync: true` luôn chờ mọi lần ghi đang chạy trên hàng đợi (kể cả khi không còn dirty) — dùng khi đóng/thoát.
     public func saveNow(sync: Bool = false) {
@@ -1298,16 +1305,16 @@ public final class NotebookEditor: ObservableObject {
         }
         notebook.modified = Date()
         let nb = notebook
-        let dir = folder
         let assets = self.assets
         let generation = dirtyGeneration
         let hook = beforeWriteHook
+        let writer = journalWriter
         saveStatus.set(.saving)
         let work: @Sendable () -> Bool = {
             hook?()
             do {
                 let thumb = PageRenderer.thumbnailPNG(for: nb, assets: assets, width: 320)
-                try NotebookIO.write(nb, to: dir, thumbnail: thumb)
+                _ = try writer.save(nb, thumbnail: thumb)
                 return true
             } catch {
                 NSLog("InkNote: save failed: \(error)")
