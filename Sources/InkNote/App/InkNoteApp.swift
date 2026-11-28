@@ -4,6 +4,9 @@ import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Tệp thả vào Dock / mở từ Finder trước khi cửa sổ đầu tiên dựng xong; xử lý ngay sau khi khởi động.
+    private var pendingOpen: [URL] = []
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Cần khi chạy trực tiếp bằng `swift run` (chưa đóng gói .app).
         NSApp.setActivationPolicy(.regular)
@@ -15,6 +18,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let manager = WindowManager.shared
         manager.startTrashPurgeSchedule()   // trước khi dựng thư viện: lần vẽ đầu không còn mục quá hạn
         manager.newWindow()
+        if !pendingOpen.isEmpty {
+            let urls = pendingOpen
+            pendingOpen = []
+            manager.importDroppedFiles(urls, from: nil)
+        }
         #if DEBUG
         SnapshotDriver.runIfRequested(manager: manager)
         MenuProbe.runIfRequested(manager: manager)
@@ -31,6 +39,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// Thả tệp lên biểu tượng Dock (hoặc `open -a`): tạo sổ / bảng trắng trong tab mới của cửa sổ trước.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        NSApp.activate(ignoringOtherApps: true)
+        if WindowManager.shared.windows.isEmpty {
+            pendingOpen.append(contentsOf: urls)   // khởi động chưa xong
+        } else {
+            WindowManager.shared.importDroppedFiles(urls, from: nil)
+        }
+    }
+
+    /// Menu chuột phải trên biểu tượng Dock.
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        let item = NSMenuItem(title: "Cửa sổ mới", action: #selector(dockNewWindow(_:)), keyEquivalent: "")
+        item.target = self
+        menu.addItem(item)
+        return menu
+    }
+
+    @objc private func dockNewWindow(_ sender: Any?) {
+        let manager = WindowManager.shared
+        manager.newWindow(cascadeFrom: manager.front)   // `newWindow` tự đưa cửa sổ lên trước
+        NSApp.activate(ignoringOtherApps: true)
+    }
 }
 
 @main
