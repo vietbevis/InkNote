@@ -22,7 +22,8 @@ struct ScreenOverlayToolbar: View {
         .frame(height: Self.rowHeight)
         .fixedSize()
         // Panel đổi cỡ sau lượt layout này: trong lúc đó vẫn bám góc trên-trái thay vì căn giữa khung cũ.
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // Cần cả min 0: chỉ có max thì khung phình theo nội dung dài hơn panel và `NSHostingView` căn giữa nó.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var header: some View {

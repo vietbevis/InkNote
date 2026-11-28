@@ -124,6 +124,33 @@ enum ScreenOverlayProbe {
         }
         results.append(("toolbarStableAcrossTools", stable))
 
+        // Trong lúc chuyển (chụp liên tục ngay sau khi chọn): phần đầu thanh không được xê dịch dù chỉ một khung hình.
+        var still = bar != nil
+        if let bar {
+            let scale = bar.backingScaleFactor
+            let crop = CGRect(x: 0, y: 0, width: 120 * scale, height: bar.frame.height * scale)
+            bar.displayIfNeeded()
+            let reference = WindowImage.capture(windowNumber: bar.windowNumber).flatMap { $0.cropping(to: crop) }
+            let order: [RailItem] = [.tool(.eraser), .tool(.text), .tool(.eraser), .pen(.ballpoint), .tool(.text),
+                                     .tool(.lasso), .tool(.shape), .tool(.text), .pen(.fountain)]
+            for item in order {
+                editor.select(item)
+                for frame in 0..<20 {
+                    try? await Task.sleep(for: .milliseconds(4))
+                    guard let ref = reference, let img = WindowImage.capture(windowNumber: bar.windowNumber),
+                          let part = img.cropping(to: crop) else { continue }
+                    if differs(ref, part) {
+                        NSLog("ScreenOverlayProbe: header moved switching to \(item) at frame \(frame), window \(bar.frame)")
+                        savePNG(img, to: shots.appendingPathComponent("jump-\(item)-\(frame).png"))
+                        still = false
+                    }
+                }
+            }
+            editor.select(.tool(.lasso))
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        results.append(("toolbarStillWhileSwitching", still))
+
         editor.select(.tool(.hand))
         try? await Task.sleep(for: .milliseconds(300))
         let useVisible = c.toolbarPanel?.isVisible == true
@@ -166,6 +193,24 @@ enum ScreenOverlayProbe {
         let rect = CGRect(x: onScreen.x - 20, y: mainHeight - onScreen.y - 20, width: 40, height: 40)
         guard let image = WindowImage.capture(windowNumber: panel.windowNumber, rect: rect) else { return false }
         return !WindowImage.isBlank(image)
+    }
+
+    /// Hai ảnh cùng cỡ khác nhau rõ (trung bình chênh mỗi kênh > 6 / 255)?
+    private static func differs(_ a: CGImage, _ b: CGImage) -> Bool {
+        guard a.width == b.width, a.height == b.height else { return true }
+        func pixels(_ i: CGImage) -> [UInt8] {
+            var px = [UInt8](repeating: 0, count: i.width * i.height * 4)
+            if let ctx = CGContext(data: &px, width: i.width, height: i.height, bitsPerComponent: 8,
+                                   bytesPerRow: i.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                ctx.draw(i, in: CGRect(x: 0, y: 0, width: i.width, height: i.height))
+            }
+            return px
+        }
+        let pa = pixels(a), pb = pixels(b)
+        var total = 0
+        for k in 0..<pa.count { total += abs(Int(pa[k]) - Int(pb[k])) }
+        return Double(total) / Double(pa.count) > 6
     }
 
     private static func savePNG(_ image: CGImage, to url: URL) {
