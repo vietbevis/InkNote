@@ -53,8 +53,8 @@ struct PagePill: View {
     @State private var text = ""
     @FocusState private var focused: Bool
 
-    /// Bề ngang vùng số trang: đủ cho số trang lớn nhất, để viên không đổi kích thước khi gõ.
-    private var numberWidth: CGFloat { CGFloat(max(String(count).count, 2)) * 9 + 4 }
+    /// Mẫu rộng nhất ("88 / 12"): viên giữ một bề ngang cố định, không đổi kích thước khi đổi trang hay khi gõ.
+    private var widestLabel: String { "\(String(repeating: "8", count: String(count).count)) / \(count)" }
 
     private func commit() {
         if let target = PageNumberInput.target(from: text, pageCount: count) { editor.goToPage(target) }
@@ -75,37 +75,46 @@ struct PagePill: View {
             HStack(spacing: 0) {
                 IconButton(symbol: "chevron.up", size: 28, help: "Trang trước") { editor.goToPage(index - 1) }
                     .disabled(index <= 0)
-                HStack(spacing: 4) {
-                    Group {
+                // Cụm "N / M" luôn căn giữa trong khung rộng bằng mẫu rộng nhất, nên số không lệch sang một bên.
+                ZStack {
+                    Text(widestLabel).hidden()
+                    HStack(spacing: 4) {
                         if editing {
-                            TextField("", text: $text)
-                                .textFieldStyle(.plain)
-                                .multilineTextAlignment(.trailing)
-                                .focused($focused)
-                                .onChange(of: text) { _, new in
-                                    let clean = PageNumberInput.sanitized(new)
-                                    if clean != new { text = clean }
+                            // Ô nhập ôm vừa số đang gõ (đo bằng Text ẩn) để cụm vẫn ở giữa.
+                            Text(text.isEmpty ? "0" : text)
+                                .hidden()
+                                .padding(.horizontal, 2)
+                                .overlay {
+                                    TextField("", text: $text)
+                                        .textFieldStyle(.plain)
+                                        .multilineTextAlignment(.center)
+                                        .focused($focused)
+                                        .onChange(of: text) { _, new in
+                                            let clean = PageNumberInput.sanitized(new)
+                                            if clean != new { text = clean }
+                                        }
+                                        .onSubmit { commit() }
+                                        .onExitCommand { endEditing() }
+                                        .onChange(of: focused) { _, now in if !now, editing { endEditing() } }
                                 }
-                                .onSubmit { commit() }
-                                .onExitCommand { endEditing() }
-                                .onChange(of: focused) { _, now in if !now, editing { endEditing() } }
                         } else {
                             Text("\(index + 1)")
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    text = "\(index + 1)"
-                                    editing = true
-                                    focused = true
-                                    DispatchQueue.main.async { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil) }
-                                }
-                                .help("Bấm để tới trang…")
-                                .accessibilityAddTraits(.isButton)
+                                .padding(.horizontal, 2)
                         }
+                        Text("/ \(count)")
                     }
-                    .frame(width: numberWidth)
-                    Text("/ \(count)")
                 }
+                // Cả nhãn là vùng bấm (không chỉ con số) để dễ trúng.
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard !editing else { return }
+                    text = "\(index + 1)"
+                    editing = true
+                    focused = true
+                    DispatchQueue.main.async { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil) }
+                }
+                .help(editing ? "" : "Bấm để tới trang…")
+                .accessibilityAddTraits(.isButton)
                 .font(Theme.Fonts.number)
                 .foregroundStyle(Theme.textPrimary)
                 .frame(minWidth: 56)
