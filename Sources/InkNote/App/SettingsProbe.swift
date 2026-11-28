@@ -219,6 +219,37 @@ enum SettingsProbe {
         results.append(("switchToExistingLibrary", switched && library.root == d3
             && Set(library.notebooks.map(\.id)) == Set(other.notebooks.map(\.id))
             && items(d2) == d2Before && hasUUIDFolder(d2)))
+
+        // Bật lớp vẽ giữa lúc chép (bộ chép chậm): lớp vẽ vẫn tắt, thư mục cũ không có `.screen-overlay`; chuyển xong
+        // thì bật được, ở thư mục mới.
+        guard let d4 = destination() else { results.append(("overlayBlockedDuringMove", false)); return }
+        let rootBefore = library.root
+        manager.makeMover = {
+            LibraryMover(copy: { from, to in
+                Thread.sleep(forTimeInterval: 0.4)
+                try FileManager.default.copyItem(at: from, to: to)
+            })
+        }
+        let change = Task { await manager.applyLibraryChange(.moveTo(d4), sheetParent: nil, confirm: false) }
+        try? await Task.sleep(for: .milliseconds(150))
+        let midMove = manager.isChangingLibrary
+        overlay.toggle()
+        let noOpenMidMove = overlay.openTask == nil && overlay.editor == nil
+        let movedSlowly = await change.value
+        manager.makeMover = { LibraryMover() }
+        let stayedOff = !overlay.isOn && overlay.editor == nil
+            && !fm.fileExists(atPath: rootBefore.appendingPathComponent(overlayFolder).path)
+            && !fm.fileExists(atPath: d4.appendingPathComponent(overlayFolder).path)
+        overlay.toggle()
+        await overlay.openTask?.value
+        try? await Task.sleep(for: .milliseconds(300))
+        results.append(("overlayBlockedDuringMove", midMove && noOpenMidMove && movedSlowly && stayedOff
+            && library.root == d4 && overlay.isOn
+            && overlay.editor?.folder.path.hasPrefix(d4.path + "/") == true
+            && fm.fileExists(atPath: d4.appendingPathComponent(overlayFolder).path)
+            && !fm.fileExists(atPath: rootBefore.appendingPathComponent(overlayFolder).path)))
+        overlay.request(.off)
+        try? await Task.sleep(for: .milliseconds(200))
     }
 
     private static func largestScrollView(in view: NSView?) -> NSScrollView? {

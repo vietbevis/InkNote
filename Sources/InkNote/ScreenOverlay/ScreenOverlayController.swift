@@ -96,8 +96,13 @@ final class ScreenOverlayController: ObservableObject {
 
     // MARK: - Mở sổ ẩn
 
+    /// Đang đổi thư mục lưu sổ: không mở sổ ẩn (thư mục cũ đang được chép rồi xoá). Sổ ẩn đã mở thì việc đổi thư mục
+    /// tự lưu và tắt nó (`shutDown()`) trước khi chép; một lần mở đang dở được đợi xong trước đó.
+    var isBlockedByLibraryChange: Bool { WindowManager.shared.isChangingLibrary }
+
     private func open(then action: @escaping (ScreenOverlayController) -> Void) {
         guard openTask == nil else { return }
+        guard !isBlockedByLibraryChange else { NSSound.beep(); return }
         let screens = ScreenDisplays.current()
         let root = WindowManager.shared.libraryRoot   // không cần nạp thư viện; đổi thư mục thì mở ở thư mục mới
         openTask = Task { @MainActor [weak self] in

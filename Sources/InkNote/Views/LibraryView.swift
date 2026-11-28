@@ -68,7 +68,7 @@ struct LibraryView: View {
             VStack(spacing: 0) {
                 LibraryHeader(section: section, count: inTrash ? trash.count : items.count,
                               query: $tab.libraryQuery, sort: $tab.librarySort,
-                              busy: libraryBusy,
+                              busy: libraryBusy, overlayBlocked: manager.isChangingLibrary,
                               onNewNotebook: newNotebook, onNewWhiteboard: newWhiteboard, onImport: importDocument,
                               canEmptyTrash: !library.trashed.isEmpty, onEmptyTrash: { confirmEmptyTrash = true })
                 if inTrash ? trash.isEmpty : items.isEmpty {

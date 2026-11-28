@@ -24,7 +24,9 @@ final class ScreenOverlayStatusItem: NSObject, NSMenuDelegate {
     private func rebuild(_ menu: NSMenu) {
         menu.removeAllItems()
         let mode = controller.mode
-        menu.addItem(action(mode == .off ? "Bật vẽ trên màn hình" : "Tắt vẽ trên màn hình", #selector(toggleOn)))
+        let toggleTitle = mode == .off ? "Bật vẽ trên màn hình" : "Tắt vẽ trên màn hình"
+        // Đang đổi thư mục lưu sổ: không bật được (mục không có action thì luôn mờ).
+        menu.addItem(controller.isBlockedByLibraryChange ? disabled(toggleTitle) : action(toggleTitle, #selector(toggleOn)))
         let draw = action("Vẽ", #selector(selectDraw))
         draw.state = mode == .draw ? .on : .off
         draw.isEnabled = mode != .off

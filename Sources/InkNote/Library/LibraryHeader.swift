@@ -8,6 +8,8 @@ struct LibraryHeader: View {
     @Binding var query: String
     @Binding var sort: LibrarySort
     let busy: Bool
+    /// Đang đổi thư mục lưu sổ: nút "Vẽ trên màn hình" mờ.
+    var overlayBlocked = false
     let onNewNotebook: () -> Void
     let onNewWhiteboard: () -> Void
     let onImport: () -> Void
@@ -36,6 +38,7 @@ struct LibraryHeader: View {
             } else {
                 PillButton(title: "Vẽ trên màn hình", symbol: "pencil.and.scribble") { ScreenOverlayController.shared.toggle() }
                     .help("Vẽ trên màn hình (\(ScreenOverlayHotKey.display))")
+                    .disabled(overlayBlocked)
                 sortMenu
                 newMenu
             }

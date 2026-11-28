@@ -44,8 +44,10 @@ final class WindowManager: ObservableObject {
     /// Nơi đặt thư viện (biến môi trường > thư mục đã lưu > Application Support), tính một lần và cập nhật khi đổi
     /// thư mục (xem `WindowManager+LibraryFolder`).
     var cachedLocation: LibraryLocation.Resolution?
-    /// Đang đổi thư mục lưu sổ: không mở sổ nào (kẻo ghi vào thư mục cũ giữa lúc chép).
-    var isChangingLibrary = false
+    /// Đang đổi thư mục lưu sổ: không mở sổ nào, không bật lớp vẽ màn hình (kẻo ghi vào thư mục cũ giữa lúc chép).
+    @Published var isChangingLibrary = false {
+        willSet { menu.objectWillChange.send() }
+    }
     #if DEBUG
     /// Probe: thay bộ chuyển thư viện (vd. một bộ chép luôn lỗi).
     var makeMover: () -> LibraryMover = { LibraryMover() }

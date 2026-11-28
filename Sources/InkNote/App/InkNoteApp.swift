@@ -171,6 +171,7 @@ struct InkNoteCommands: Commands {
         CommandGroup(before: .windowList) {
             // Không gán `keyboardShortcut`: ⌃⌥D thuộc về phím tắt toàn hệ thống (Carbon).
             Button("Vẽ trên màn hình (\(ScreenOverlayHotKey.display))") { ScreenOverlayController.shared.toggle() }
+                .disabled(manager.isChangingLibrary)
             Button("Tab kế") { manager.front?.selectNeighbor(1) }
                 .keyboardShortcut(.tab, modifiers: .control)
             Button("Tab trước") { manager.front?.selectNeighbor(-1) }
