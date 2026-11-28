@@ -8,10 +8,12 @@ public final class PenSettingsStore: @unchecked Sendable {
 
     /// Ứng dụng: `.standard`. Khi chạy dưới XCTest dùng một suite tạm riêng, để test cũ dựng `NotebookEditor`
     /// bằng giá trị mặc định cũng không bao giờ đụng `.standard` của người dùng.
-    /// Có nên dùng suite tạm thay vì `.standard`: chạy dưới XCTest hoặc bộ chụp ảnh SNAP (`INKNOTE_SNAPSHOT_DIR`).
+    /// Có nên dùng suite tạm thay vì `.standard`: chạy dưới XCTest, bộ chụp ảnh SNAP (`INKNOTE_SNAPSHOT_DIR`) hoặc
+    /// probe lớp vẽ màn hình (`INKNOTE_OVERLAY_PROBE`).
     public static func shouldIsolate(environment: [String: String], xctestLoaded: Bool) -> Bool {
         xctestLoaded || environment["XCTestConfigurationFilePath"] != nil
             || !(environment["INKNOTE_SNAPSHOT_DIR"] ?? "").isEmpty
+            || !(environment["INKNOTE_OVERLAY_PROBE"] ?? "").isEmpty
     }
 
     /// Ứng dụng: `.standard`. Dưới XCTest hoặc SNAP dùng một suite tạm riêng, để test cũ dựng `NotebookEditor`

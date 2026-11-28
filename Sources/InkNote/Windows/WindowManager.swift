@@ -638,6 +638,7 @@ final class WindowManager: ObservableObject {
     func shouldTerminate() -> NSApplication.TerminateReply {
         let all = windows.flatMap(\.orderedTabs)
         guard !refuseCloseIfBusy(all, quitting: true) else { return .terminateCancel }
+        ScreenOverlayController.shared.flush()   // sổ ẩn của lớp vẽ màn hình
         var failed: [TabModel] = []
         for tab in all {
             guard let editor = tab.editor, !editor.flushAll() else { continue }

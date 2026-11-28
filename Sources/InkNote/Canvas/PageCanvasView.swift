@@ -55,7 +55,9 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override var isFlipped: Bool { true }
-    override var isOpaque: Bool { true }
+    /// `false`: trang trong suốt (lớp vẽ màn hình) — AppKit xoá vùng vẽ trước khi gọi `draw`.
+    var drawsOpaque = true
+    override var isOpaque: Bool { drawsOpaque }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 

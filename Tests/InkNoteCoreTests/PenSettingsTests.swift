@@ -111,6 +111,7 @@ final class PenSettingsTests: XCTestCase {
         XCTAssertFalse(PenSettingsStore.shouldIsolate(environment: [:], xctestLoaded: false))
         XCTAssertFalse(PenSettingsStore.shouldIsolate(environment: ["INKNOTE_SNAPSHOT_DIR": ""], xctestLoaded: false))
         XCTAssertTrue(PenSettingsStore.shouldIsolate(environment: ["INKNOTE_SNAPSHOT_DIR": "/x"], xctestLoaded: false))
+        XCTAssertTrue(PenSettingsStore.shouldIsolate(environment: ["INKNOTE_OVERLAY_PROBE": "/o.json"], xctestLoaded: false))
         XCTAssertTrue(PenSettingsStore.shouldIsolate(environment: ["XCTestConfigurationFilePath": "/y"], xctestLoaded: false))
         XCTAssertTrue(PenSettingsStore.shouldIsolate(environment: [:], xctestLoaded: true))
     }

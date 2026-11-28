@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         SnapshotDriver.runIfRequested(manager: manager)
         MenuProbe.runIfRequested(manager: manager)
+        ScreenOverlayProbe.runIfRequested(manager: manager)
         #endif
         #if DEBUG || INKNOTE_PROBE
         ScrollBench.runIfRequested(manager: manager)
@@ -41,7 +42,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WindowManager.shared.shouldTerminate()
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// Lớp vẽ màn hình đang bật: đóng cửa sổ cuối cùng không thoát app (nét vẽ vẫn ở trên màn hình).
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !ScreenOverlayController.shared.isOn
+    }
 
     /// Thả tệp lên biểu tượng Dock (hoặc `open -a`): tạo sổ / bảng trắng trong tab mới của cửa sổ trước.
     func application(_ application: NSApplication, open urls: [URL]) {
