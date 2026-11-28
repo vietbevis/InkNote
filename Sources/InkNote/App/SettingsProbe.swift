@@ -129,11 +129,106 @@ enum SettingsProbe {
         // ⌘W khi tab Cài đặt đang chọn: tab Cài đặt biến mất, tab sổ A còn, cửa sổ còn mở.
         manager.showSettings()
         try? await Task.sleep(for: .milliseconds(400))
+        // Ảnh hàng "Thư mục lưu sổ" (cuối mục Ứng dụng): cuộn xuống cuối rồi chụp.
+        if let scroll = largestScrollView(in: controller.window.contentView), let doc = scroll.documentView {
+            let bottom = doc.isFlipped ? max(0, doc.bounds.height - scroll.contentView.bounds.height) : 0
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: bottom))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            try? await Task.sleep(for: .milliseconds(300))
+            _ = shot("app-folder.png")
+        }
         let wasSelected = controller.selectedTab?.isSettings == true
         _ = NSApp.mainMenu?.performKeyEquivalent(with: key("w", code: 13, mods: .command))
         try? await Task.sleep(for: .milliseconds(500))
         results.append(("cmdWClosesSettings", wasSelected && !manager.isSettingsOpen
             && controller.tabs[tabA.id] != nil && manager.windows.contains { $0 === controller } && controller.window.isVisible))
+
+        await runFolderChecks(manager: manager, controller: controller, tabA: tabA, notebookA: a,
+                              outDir: shots.deletingLastPathComponent(), into: &results)
+    }
+
+    private struct InjectedCopyFailure: LocalizedError {
+        var errorDescription: String? { "Lỗi chép giả của probe." }
+    }
+
+    /// Đổi thư mục lưu sổ: chuyển lỗi giữ thư viện cũ; chuyển thành công giữ sổ, mở lại tab, lớp vẽ mở ở thư mục mới;
+    /// đổi sang thư viện có sẵn. Mọi thư mục đích nằm trong `<thư mục kết quả>/moved-<UUID>`.
+    private static func runFolderChecks(manager: WindowManager, controller: InkWindowController, tabA: TabModel,
+                                        notebookA: UUID, outDir: URL, into results: inout [(String, Bool)]) async {
+        WindowManager.suppressAlerts = true
+        ScreenOverlayController.suppressAlerts = true
+        let fm = FileManager.default
+        func destination() -> URL? {
+            let d = outDir.appendingPathComponent("moved-\(UUID().uuidString)", isDirectory: true).standardizedFileURL
+            return LibraryStore.isUserLibrary(d) ? nil : d
+        }
+        func items(_ url: URL) -> [String] { ((try? fm.contentsOfDirectory(atPath: url.path)) ?? []).sorted() }
+        func hasUUIDFolder(_ url: URL) -> Bool { items(url).contains { UUID(uuidString: $0) != nil } }
+        func waitForEditor(_ tab: TabModel) async {
+            for _ in 0..<60 where tab.editor == nil { try? await Task.sleep(for: .milliseconds(100)) }
+        }
+        guard let d1 = destination(), let d2 = destination(), let d3 = destination() else {
+            results.append(("folderDestinations", false)); return
+        }
+        let library = manager.library
+        let oldRoot = library.root
+
+        // Chép lỗi ngay mục đầu: trả false, vẫn thư mục cũ, đích không có mục nào, báo "Không chuyển được thư viện".
+        manager.makeMover = { LibraryMover(copy: { _, _ in throw InjectedCopyFailure() }) }
+        let failed = await manager.applyLibraryChange(.moveTo(d1), sheetParent: nil, confirm: false)
+        manager.makeMover = { LibraryMover() }
+        results.append(("failedMoveKeepsOldRoot", !failed && library.root == oldRoot && items(d1).isEmpty
+            && manager.lastAlertText?.hasPrefix("Không chuyển được thư viện") == true))
+        await waitForEditor(tabA)
+
+        // Chuyển thành công khi lớp vẽ đang bật.
+        let overlay = ScreenOverlayController.shared
+        overlay.toggle()
+        await overlay.openTask?.value
+        try? await Task.sleep(for: .milliseconds(300))
+        let overlayWasOn = overlay.isOn && overlay.editor != nil
+        let idsBefore = Set(library.notebooks.map(\.id))
+        let moved = await manager.applyLibraryChange(.moveTo(d2), sheetParent: nil, confirm: false)
+        let firstTab = controller.orderedTabs.first
+        if let firstTab { await waitForEditor(firstTab) }
+        let reopened = firstTab?.editor.map { $0.id == notebookA && $0.folder.path.hasPrefix(d2.path + "/") } ?? false
+        results.append(("folderMoveKeepsNotebooks", overlayWasOn && moved && library.root == d2
+            && Set(library.notebooks.map(\.id)) == idsBefore && !idsBefore.isEmpty
+            && !hasUUIDFolder(oldRoot) && reopened && AppSettingsStore.shared.libraryPath == d2.path))
+
+        // Lớp vẽ đã tắt hẳn; bật lại thì mở ở thư mục mới.
+        let offAfterMove = !overlay.isOn && overlay.editor == nil
+        overlay.toggle()
+        await overlay.openTask?.value
+        try? await Task.sleep(for: .milliseconds(300))
+        let overlayFolder = ScreenOverlayStore.folderName
+        results.append(("overlayFollowsNewRoot", offAfterMove && overlay.isOn
+            && overlay.editor?.folder.path.hasPrefix(d2.path + "/") == true
+            && fm.fileExists(atPath: d2.appendingPathComponent(overlayFolder).path)
+            && !fm.fileExists(atPath: oldRoot.appendingPathComponent(overlayFolder).path)))
+        overlay.request(.off)
+        try? await Task.sleep(for: .milliseconds(200))
+
+        // Đổi sang thư viện có sẵn: thư viện dùng sổ của d3, d2 giữ nguyên.
+        let other = LibraryStore(root: d3, moveToTrash: false)
+        guard (try? other.createNotebook(title: "Probe D3", style: .blank, size: .a4Portrait, paperColor: .white)) != nil else {
+            results.append(("switchToExistingLibrary", false)); return
+        }
+        let d2Before = items(d2)
+        let switched = await manager.applyLibraryChange(.switchTo(d3), sheetParent: nil, confirm: false)
+        results.append(("switchToExistingLibrary", switched && library.root == d3
+            && Set(library.notebooks.map(\.id)) == Set(other.notebooks.map(\.id))
+            && items(d2) == d2Before && hasUUIDFolder(d2)))
+    }
+
+    private static func largestScrollView(in view: NSView?) -> NSScrollView? {
+        guard let view else { return nil }
+        var best = view as? NSScrollView
+        for sub in view.subviews {
+            if let found = largestScrollView(in: sub),
+               (found.documentView?.bounds.height ?? 0) > (best?.documentView?.bounds.height ?? 0) { best = found }
+        }
+        return best
     }
 
     private static func key(_ chars: String, code: UInt16, mods: NSEvent.ModifierFlags) -> NSEvent {

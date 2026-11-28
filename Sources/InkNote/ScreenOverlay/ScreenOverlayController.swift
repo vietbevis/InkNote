@@ -65,6 +65,31 @@ final class ScreenOverlayController: ObservableObject {
         return editor.flushAll()
     }
 
+    /// Đổi thư mục lưu sổ: lưu sổ ẩn rồi tắt hẳn (đóng panel, thanh công cụ và editor), để lần bật sau mở ở thư mục
+    /// mới. Chưa từng bật → `true`; lưu lỗi → `false`, không tắt gì.
+    func shutDown() -> Bool {
+        guard let editor else { return true }
+        guard flush() else { return false }
+        request(.off)
+        for panel in panelsByKey.values {
+            panel.orderOut(nil)
+            editor.unregister(pageID: panel.pageID)
+            panel.close()
+        }
+        panelsByKey = [:]
+        panels = []
+        toolbarPanel?.orderOut(nil)
+        toolbarPanel?.close()
+        toolbarPanel = nil
+        subscriptions = []
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        screenObserver = nil
+        appliedMode = .off
+        editor.close()
+        self.editor = nil
+        return true
+    }
+
     private func currentItem(_ editor: NotebookEditor) -> RailItem {
         RailItem.current(tool: editor.tool, penStyle: editor.penStyle)
     }
@@ -74,7 +99,7 @@ final class ScreenOverlayController: ObservableObject {
     private func open(then action: @escaping (ScreenOverlayController) -> Void) {
         guard openTask == nil else { return }
         let screens = ScreenDisplays.current()
-        let root = WindowManager.shared.library.root
+        let root = WindowManager.shared.libraryRoot   // không cần nạp thư viện; đổi thư mục thì mở ở thư mục mới
         openTask = Task { @MainActor [weak self] in
             defer { self?.openTask = nil }
             do {

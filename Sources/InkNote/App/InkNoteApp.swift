@@ -20,8 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         // Khởi động: một cửa sổ, một tab thư viện.
         let manager = WindowManager.shared
-        manager.startTrashPurgeSchedule()   // trước khi dựng thư viện: lần vẽ đầu không còn mục quá hạn
-        manager.newWindow()
+        manager.newWindow()   // nạp thư viện (và lịch tự xoá thùng rác) trước khi dựng view
         didFinishLaunching = true
         installScreenOverlayEntryPoints()
         if !pendingOpen.isEmpty {

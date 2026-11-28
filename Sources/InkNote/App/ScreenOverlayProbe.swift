@@ -15,7 +15,7 @@ enum ScreenOverlayProbe {
         let out = URL(fileURLWithPath: (raw as NSString).expandingTildeInPath)
         let rootEnv = env[LibraryStore.libraryRootVariable] ?? ""
         guard !rootEnv.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !LibraryStore.isUserLibrary(manager.library.root) else {
+              !LibraryStore.isUserLibrary(manager.libraryRoot) else {
             write("{\"refused\":true}", to: out)
             NSApp.terminate(nil)
             return

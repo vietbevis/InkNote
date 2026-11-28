@@ -13,7 +13,7 @@ final class MenuTarget: ObservableObject {}
 /// thư viện + bảng sổ đang mở dùng chung, trạng thái bận của thư viện (thay đổi duy nhất mà `objectWillChange` phát).
 @MainActor
 final class WindowManager: ObservableObject {
-    /// `static let` khởi tạo lười: `LibraryStore()` chỉ được tạo ở lần truy cập đầu, không trong `App.init`.
+    /// `static let` khởi tạo lười; thư viện (`library`) còn được nạp lười hơn nữa, ở lần truy cập đầu.
     static let shared = WindowManager()
 
     struct LibraryBusy: Equatable {
@@ -23,10 +23,45 @@ final class WindowManager: ObservableObject {
         var notebook: UUID? = nil
     }
 
-    let library: LibraryStore
+    /// Thư viện, nạp ở lần truy cập đầu (cửa sổ đầu tiên, Cài đặt khi cần chuyển, hay probe); lớp vẽ màn hình và
+    /// Cài đặt chỉ cần `libraryRoot`. Nạp xong thì bắt đầu lịch tự xoá thùng rác. Đã nạp thì giữ suốt đời app.
+    var library: LibraryStore {
+        if let loadedLibrary { return loadedLibrary }
+        let root = libraryRoot
+        #if DEBUG
+        // SNAP (bộ chụp ảnh thật sự sẽ chạy trên thư viện không phải thư viện thật): xoá vĩnh viễn thì xoá hẳn,
+        // không đẩy vào Thùng rác macOS. Mọi trường hợp khác (kể cả SNAP bị từ chối) vẫn dùng Thùng rác macOS.
+        let library = LibraryStore(root: root, moveToTrash: !SnapshotDriver.willRun(libraryRoot: root))
+        #else
+        let library = LibraryStore(root: root)
+        #endif
+        loadedLibrary = library
+        startTrashPurgeSchedule()   // trước khi dựng thư viện: lần vẽ đầu không còn mục quá hạn
+        return library
+    }
+    var isLibraryLoaded: Bool { loadedLibrary != nil }
+    private(set) var loadedLibrary: LibraryStore?
+    /// Nơi đặt thư viện (biến môi trường > thư mục đã lưu > Application Support), tính một lần và cập nhật khi đổi
+    /// thư mục (xem `WindowManager+LibraryFolder`).
+    var cachedLocation: LibraryLocation.Resolution?
+    /// Đang đổi thư mục lưu sổ: không mở sổ nào (kẻo ghi vào thư mục cũ giữa lúc chép).
+    var isChangingLibrary = false
+    #if DEBUG
+    /// Probe: thay bộ chuyển thư viện (vd. một bộ chép luôn lỗi).
+    var makeMover: () -> LibraryMover = { LibraryMover() }
+    /// Probe: nội dung hộp thoại gần nhất của luồng đổi thư mục (tiêu đề, xuống dòng, nội dung).
+    var lastAlertText: String?
+    #endif
     let registry = OpenNotebookRegistry()
-    /// Tab sổ đã đóng gần đây (Tìm tab), lưu cạnh thư viện: `library.root/recently-closed.json`.
-    let recentlyClosed: RecentlyClosedStore
+    /// Tab sổ đã đóng gần đây (Tìm tab), lưu cạnh thư viện: `library.root/recently-closed.json`. Nạp ở lần truy cập đầu.
+    var recentlyClosed: RecentlyClosedStore {
+        if let loadedRecentlyClosed { return loadedRecentlyClosed }
+        let store = RecentlyClosedStore(storage: FileRecentlyClosedStorage(
+            url: libraryRoot.appendingPathComponent(Self.recentlyClosedFile)))
+        loadedRecentlyClosed = store
+        return store
+    }
+    private var loadedRecentlyClosed: RecentlyClosedStore?
     /// Kéo tab (một lúc chỉ một tab được kéo, trong mọi cửa sổ).
     let drag = TabDragController()
     /// Menu lệnh quan sát đối tượng này (xem `MenuTarget`).
@@ -57,17 +92,6 @@ final class WindowManager: ObservableObject {
     static let recentlyClosedFile = "recently-closed.json"
 
     private init() {
-        #if DEBUG
-        // SNAP (bộ chụp ảnh thật sự sẽ chạy trên thư viện không phải thư viện thật): xoá vĩnh viễn thì xoá hẳn,
-        // không đẩy vào Thùng rác macOS. Mọi trường hợp khác (kể cả SNAP bị từ chối) vẫn dùng Thùng rác macOS.
-        let root = LibraryStore.defaultRoot()
-        let library = LibraryStore(root: root, moveToTrash: !SnapshotDriver.willRun(libraryRoot: root))
-        #else
-        let library = LibraryStore()
-        #endif
-        self.library = library
-        recentlyClosed = RecentlyClosedStore(storage: FileRecentlyClosedStorage(
-            url: library.root.appendingPathComponent(Self.recentlyClosedFile)))
         // Đổi bút mặc định trong Cài đặt: đặt lại kho bút rồi nạp lại ô bút của mọi editor đang mở. `$` phát trước khi
         // giá trị đổi, nên dùng giá trị nhận được.
         penDefaultWatch = AppSettingsStore.shared.$defaultPen.dropFirst().sink { [weak self] pen in
@@ -240,6 +264,7 @@ final class WindowManager: ObservableObject {
     @discardableResult
     func newWindow(tabs: [TabModel] = [], frame: NSRect? = nil, cascadeFrom: InkWindowController? = nil,
                    activate: Bool = true) -> InkWindowController {
+        _ = library    // nạp thư viện (và bắt đầu lịch tự xoá thùng rác) trước khi dựng view
         _ = tabViews   // nguồn áp lực bộ nhớ chạy từ cửa sổ đầu tiên
         let source = frame == nil ? (cascadeFrom ?? front) : nil
         let c = InkWindowController(manager: self, tabs: tabs,
@@ -439,6 +464,7 @@ final class WindowManager: ObservableObject {
     /// chọn; còn lại `openInNewTab` (sổ đang mở ở đâu đó → chọn tab đó). Mục rời danh sách trong cả hai trường hợp, trừ
     /// khi sổ đang bị tác vụ thư viện ghi lại (`openInNewTab` báo bận, mục còn đó).
     func reopenClosed(_ item: ClosedTab, in controller: InkWindowController) {
+        guard !refuseIfChangingLibrary(controller.selectedTab) else { return }
         guard library.notebooks.contains(where: { $0.id == item.notebook }) else {
             controller.selectedTab?.errorMessage = Self.missingNotebookMessage
             recentlyClosed.remove(notebook: item.notebook)
@@ -453,6 +479,7 @@ final class WindowManager: ObservableObject {
 
     /// Mở sổ trong `tab` (tab thư viện). Sổ đã mở ở tab nào đó (kể cả tab này) → chọn tab đó.
     func open(_ notebook: UUID, in tab: TabModel) {
+        guard !refuseIfChangingLibrary(tab) else { return }
         if let owner = registry.owner(of: notebook) { reveal(tabID: owner); return }
         guard !refuseIfBeingRewritten(notebook, tab) else { return }
         if tab.editor != nil, !backToLibrary(tab) { return }
@@ -504,7 +531,7 @@ final class WindowManager: ObservableObject {
         return true
     }
 
-    private static func saveFailureMessage(_ editor: NotebookEditor) -> String {
+    static func saveFailureMessage(_ editor: NotebookEditor) -> String {
         let title = editor.notebook.title.isEmpty ? TabModel.untitled : editor.notebook.title
         return "Không lưu được “\(title)”. Kiểm tra dung lượng đĩa hoặc quyền ghi, các thay đổi gần nhất có thể bị mất."
     }
@@ -536,6 +563,7 @@ final class WindowManager: ObservableObject {
     }
 
     func createNotebook(title: String, style: PaperStyle, size: PageSizePreset, color: RGBA, from tab: TabModel) {
+        guard !refuseIfLibraryBusy(tab) else { return }   // sheet mở từ trước khi thư viện bận (vd. đang chuyển thư mục)
         do {
             let id = try library.createNotebook(title: title, style: style, size: size, paperColor: color)
             open(id, in: targetTab(for: tab))

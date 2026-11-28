@@ -44,6 +44,9 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: Theme.Space.xl) {
             SettingsSection(title: "Bút mặc định") { DefaultPenControls(settings: settings) }
             SettingsSection(title: "Chữ mặc định") { DefaultTextControls(settings: settings) }
+            SettingsSection(title: "Thư mục lưu sổ") {
+                LibraryFolderRow(manager: .shared, library: WindowManager.shared.library)
+            }
         }
     }
 
