@@ -6,7 +6,7 @@ User decision on defaults: **A**. Every app launch starts with the pen, colour a
 
 ## Goals
 
-1. A Settings screen opened by ⌘, (InkNote menu "Cài đặt…") and from the menu-bar item. **User decisions (2026-11-28):** it is not a separate window ("nó là 1 màn trong app hiện tại luôn"), and it is not a tab of its own either. It is a pane of the Library screen, with the library sidebar still visible; clicking the sidebar's storage footer opens it ("cài đặt nên là ở màn thư viện này luôn để có sidebar như kia, không làm thành 1 tab riêng"). Two sections: **Ứng dụng** and **Vẽ trên màn hình**. Changes apply immediately (no Save button).
+1. A Settings screen opened by ⌘, (InkNote menu "Cài đặt…") and from the menu-bar item. **User decisions (2026-11-28):** it is not a separate window ("nó là 1 màn trong app hiện tại luôn"), and it is not a tab of its own either. It is a pane of the Library screen, with the library sidebar still visible; clicking the sidebar's storage footer opens it ("cài đặt nên là ở màn thư viện này luôn để có sidebar như kia, không làm thành 1 tab riêng"). One scrolling page with both areas, **Ứng dụng** and **Vẽ trên màn hình** (user decision 2026-11-28: no switch between them, "chuyển phần vẽ trên màn hình trong cài đặt vào chung với phần ứng dụng"). Changes apply immediately (no Save button).
 2. **Default pen** (style, colour, width) and **default text format** (the options the text capsule already has: colour, size, bold, italic, underline, highlight, alignment).
 3. **Closing the last window does not quit InkNote** (checkbox).
 4. **Storage folder** can be changed, reset to the default, and shown in Finder.
@@ -74,13 +74,13 @@ It publishes changes, so the Settings UI and the app react.
   - the existing colour swatches and colour popover;
   - the width dots;
   - the text capsule's B/I/U, size and alignment controls.
-- Tab **Ứng dụng**:
+- One page, no segmented switch. The **Ứng dụng** groups come first, then a **Vẽ trên màn hình** group, each under the same uppercase group headers the page already uses (order is Claude's call):
   - Bút mặc định: style, colour, width, with a small live sample stroke.
   - Chữ mặc định: colour, size, B/I/U, highlight, alignment, with a sample line "Chữ mẫu".
   - ☐ "Đóng cửa sổ cuối cùng không thoát InkNote" (subtitle: InkNote stays in the menu bar).
   - Thư mục lưu sổ: the current path, plus buttons "Đổi…", "Mặc định", "Hiện trong Finder". When `INKNOTE_LIBRARY_ROOT` is set, show it and disable the buttons.
   - ☐ "Mở InkNote khi đăng nhập máy".
-- Tab **Vẽ trên màn hình**:
+- Group **Vẽ trên màn hình** (the existing hero card with the ⌃ ⌥ D key caps):
   - ☐ "Sẵn sàng khi đăng nhập máy". Subtitle: it runs in the background with only the menu-bar icon; press ⌃⌥D to draw without opening InkNote.
   - The shortcut ⌃⌥D, shown read-only, with the registration error if any (the same text as the menu-bar item).
   - The highlighter note is not needed.
