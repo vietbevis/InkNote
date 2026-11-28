@@ -659,7 +659,7 @@ final class WindowManager: ObservableObject {
     /// `true` = người dùng chọn "Đóng không lưu".
     private func confirmQuitDiscardingOverlay(_ editor: NotebookEditor) -> Bool {
         // Ở Vẽ, panel (mức statusBar) nằm trên hộp thoại modal và nuốt chuột: về Dùng máy để bấm được nút.
-        ScreenOverlayController.shared.request(.useComputer)
+        if ScreenOverlayController.shared.mode == .draw { ScreenOverlayController.shared.request(.useComputer) }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Có lỗi"
