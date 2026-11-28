@@ -17,6 +17,7 @@ struct LibraryView: View {
     @State private var renameText = ""
     @State private var pendingPurge: TrashedNotebook?
     @State private var confirmEmptyTrash = false
+    @State private var dropTargeted = false
     @Environment(\.tabIsSelected) private var isSelected
 
     init(tab: TabModel) {
@@ -88,6 +89,20 @@ struct LibraryView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.canvasBackground)
+            // Thả file vào thư viện: mỗi tài liệu → một sổ, mọi ảnh → một bảng trắng.
+            .dropDestination(for: URL.self) { urls, _ in
+                manager.importDroppedFiles(urls, from: tab)
+                return !urls.isEmpty
+            } isTargeted: { dropTargeted = $0 }
+            .overlay {
+                if dropTargeted {
+                    RoundedRectangle(cornerRadius: Theme.Radius.md)
+                        .fill(Theme.accentSoft.opacity(0.35))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).stroke(Theme.accent, lineWidth: 2))
+                        .padding(8)
+                        .allowsHitTesting(false)
+                }
+            }
         }
         .onAppear { recompute(rebuildIndex: true) }
         .onChange(of: library.notebooks) { recompute(rebuildIndex: true) }

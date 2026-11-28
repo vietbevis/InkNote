@@ -549,6 +549,68 @@ final class WindowManager: ObservableObject {
         }
     }
 
+    /// Nhập các file được thả (vào thư viện, hoặc vào icon Dock khi `tab == nil`): mỗi tài liệu → một sổ tay, mọi ảnh → một
+    /// bảng trắng. Sổ tạo ra mở lần lượt: cái đầu ở tab đích, mỗi cái sau ở tab mới ngay bên phải cái trước. File lỗi gom vào
+    /// một thông báo ở tab cuối cùng vừa mở (hoặc tab nguồn nếu không mở được gì).
+    func importDroppedFiles(_ urls: [URL], from tab: TabModel?) {
+        let source = tab ?? ensureFront().selectedTab ?? TabModel()
+        let drop = DocumentImporter.classifyDrop(urls)
+        let unsupportedLines = drop.unsupported.map { Self.failureLine($0, ImportError.unsupported($0.lastPathComponent)) }
+        guard !drop.documents.isEmpty || !drop.images.isEmpty else {
+            if !unsupportedLines.isEmpty { source.errorMessage = Self.dropFailureMessage(unsupportedLines) }
+            return
+        }
+        guard !refuseIfLibraryBusy(source) else { return }
+        libraryBusy = LibraryBusy(message: "Đang nhập tài liệu…", tab: source.id)
+        let library = self.library
+        Task {
+            defer { libraryBusy = nil }
+            var created: [UUID] = []
+            var failures: [String] = []
+            for url in drop.documents {
+                do { created.append(try await library.createNotebook(fromDocument: url)) }
+                catch { failures.append(Self.failureLine(url, error)) }
+            }
+            if !drop.images.isEmpty {
+                do {
+                    let board = try await library.createWhiteboard(fromImages: drop.images)
+                    created.append(board.id)
+                    failures += board.unreadable.map { Self.failureLine($0, ImportError.unreadable) }
+                } catch {
+                    // Cả bộ ảnh hỏng: ghi từng file kèm lý do chung.
+                    failures += drop.images.map { Self.failureLine($0, error) }
+                }
+            }
+            failures += unsupportedLines
+            // Tính lại sau await: tab nguồn có thể đã đổi nội dung hoặc không còn.
+            var last: TabModel?
+            for id in created {
+                let target: TabModel
+                if let previous = last {
+                    target = targetTab(for: previous)
+                } else if let tab {
+                    target = targetTab(for: tab)
+                } else {
+                    target = TabModel()
+                    ensureFront().insertTabAfterSelected(target)
+                }
+                open(id, in: target)
+                last = target
+            }
+            guard !failures.isEmpty else { return }
+            let errorTab = last ?? (controller(containing: source.id) != nil ? source : ensureFront().selectedTab ?? source)
+            errorTab.errorMessage = Self.dropFailureMessage(failures)
+        }
+    }
+
+    private static func failureLine(_ url: URL, _ error: Error) -> String {
+        "• \(url.lastPathComponent): \(error.localizedDescription)"
+    }
+
+    private static func dropFailureMessage(_ lines: [String]) -> String {
+        "Không nhập được:\n" + lines.joined(separator: "\n")
+    }
+
     /// Tab thư viện → chính nó; tab đang mở sổ → tab mới ngay bên phải, cùng cửa sổ; tab không còn → tab mới ở cửa sổ trước.
     func targetTab(for source: TabModel) -> TabModel {
         guard let c = controller(containing: source.id) else {
