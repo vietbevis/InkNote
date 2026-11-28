@@ -17,6 +17,13 @@ public enum ImportError: LocalizedError {
     }
 }
 
+/// Kết quả phân loại các file được thả vào app.
+public struct DropClassification: Equatable, Sendable {
+    public var documents: [URL]    // → mỗi file một sổ tay, giữ thứ tự đầu vào
+    public var images: [URL]       // → gộp thành một whiteboard, giữ thứ tự đầu vào
+    public var unsupported: [URL]
+}
+
 /// Chuyển file ngoài (PDF, Word, RTF, HTML, TXT/MD, ảnh) thành các trang của sổ tay.
 /// - PDF: mỗi trang PDF là nền của một trang (vector, có thể viết đè lên).
 /// - Word/RTF/HTML/TXT: dàn trang bằng TextKit thành PDF khổ A4 rồi nhập như PDF.
@@ -28,6 +35,27 @@ public enum DocumentImporter {
             if let u = UTType(filenameExtension: ext) { t.append(u) }
         }
         return t
+    }
+
+    /// Phân loại file thả vào: ảnh → images, loại còn lại trong `allowedTypes` → documents, còn lại (kể cả thư mục) → unsupported.
+    public static func classifyDrop(_ urls: [URL]) -> DropClassification {
+        var result = DropClassification(documents: [], images: [], unsupported: [])
+        for url in urls {
+            let isDir = url.hasDirectoryPath
+                || (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            guard !isDir, let type = UTType(filenameExtension: url.pathExtension.lowercased()) else {
+                result.unsupported.append(url)
+                continue
+            }
+            if type.conforms(to: .image) {
+                result.images.append(url)
+            } else if allowedTypes.contains(where: { type.conforms(to: $0) }) {
+                result.documents.append(url)
+            } else {
+                result.unsupported.append(url)
+            }
+        }
+        return result
     }
 
     /// Nhập file thành các trang. Chạy nền (Task.detached) với loại an toàn; loại khác (HTML, webarchive, đuôi lạ…) chạy trên MainActor vì có thể dùng WebKit.

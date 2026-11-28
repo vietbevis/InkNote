@@ -124,3 +124,23 @@ final class ImporterRoutingTests: XCTestCase {
         }
     }
 }
+
+final class ImporterClassifyTests: XCTestCase {
+    func testClassifyMixedDrop() {
+        let names = ["a.pdf", "b.PNG", "c.docx", "d.zip", "e.jpg", "f.md"]
+        let u = names.map { URL(fileURLWithPath: "/tmp/x/\($0)") }
+        let r = DocumentImporter.classifyDrop(u)
+        XCTAssertEqual(r.documents, [u[0], u[2], u[5]])
+        XCTAssertEqual(r.images, [u[1], u[4]])
+        XCTAssertEqual(r.unsupported, [u[3]])
+    }
+
+    func testClassifyDirectoryIsUnsupported() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let r = DocumentImporter.classifyDrop([dir])
+        XCTAssertEqual(r.unsupported, [dir])
+        XCTAssertTrue(r.documents.isEmpty && r.images.isEmpty)
+    }
+}
