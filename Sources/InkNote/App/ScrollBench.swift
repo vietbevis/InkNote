@@ -53,8 +53,8 @@ enum ScrollBench {
 
     /// Chạy trên tab đang chọn của cửa sổ đầu tiên.
     static func runIfRequested(manager: WindowManager) {
-        let library = manager.library
         guard let raw = ProcessInfo.processInfo.environment[variable], !raw.isEmpty, !started else { return }
+        let library = manager.library   // sau khi biết có chạy: khởi động nền (đăng nhập máy) không nạp thư viện
         let root = ProcessInfo.processInfo.environment[LibraryStore.libraryRootVariable] ?? ""
         let usingRealLibrary = library.root.standardizedFileURL.path.contains("/Library/Application Support/InkNote")
         guard !root.trimmingCharacters(in: .whitespaces).isEmpty, !usingRealLibrary else {

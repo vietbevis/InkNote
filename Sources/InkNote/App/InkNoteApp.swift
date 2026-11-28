@@ -11,16 +11,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var screenOverlayStatusItem: ScreenOverlayStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        PenSettingsStore.shared.resetPens(to: AppSettingsStore.shared.defaultPen)
-        // Cần khi chạy trực tiếp bằng `swift run` (chưa đóng gói .app).
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
+        let isLoginLaunch = Self.readLoginLaunch()
+        #if DEBUG
+        SettingsProbe.seedIfRequested()
+        #endif
+        let settings = AppSettingsStore.shared
+        PenSettingsStore.shared.resetPens(to: settings.defaultPen)
+        let mode = AppLifecycleRules.launchMode(isLoginLaunch: isLoginLaunch, openWindowAtLogin: settings.openWindowAtLogin,
+                                                overlayReadyAtLogin: settings.overlayReadyAtLogin)
+        let manager = WindowManager.shared
+        switch mode {
+        case .background:
+            // Mở lúc đăng nhập chỉ để sẵn sàng vẽ: không cửa sổ, không Dock, không nạp thư viện (lớp vẽ chỉ cần thư mục).
+            BackgroundMode.enter()
+        case .normal:
+            // Cần khi chạy trực tiếp bằng `swift run` (chưa đóng gói .app).
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
+        }
         #if DEBUG
         SnapshotDriver.applyAppearance()
         #endif
-        // Khởi động: một cửa sổ, một tab thư viện.
-        let manager = WindowManager.shared
-        manager.newWindow()   // nạp thư viện (và lịch tự xoá thùng rác) trước khi dựng view
+        if mode == .normal {
+            // Khởi động: một cửa sổ, một tab thư viện.
+            manager.newWindow()   // nạp thư viện (và lịch tự xoá thùng rác) trước khi dựng view
+        }
         didFinishLaunching = true
         installScreenOverlayEntryPoints()
         if !pendingOpen.isEmpty {
@@ -38,6 +53,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ScrollBench.runIfRequested(manager: manager)
         BoardPanBench.runIfRequested(manager: manager)
         #endif
+    }
+
+    /// Sự kiện mở ứng dụng (`kAEOpenApplication`) mang `keyAEPropData` = 'lgit' khi macOS mở app như mục đăng nhập;
+    /// hoặc đối số `--login-launch` (tác tử đăng nhập dự phòng); hoặc `INKNOTE_FAKE_LOGIN_LAUNCH=1` khi cô lập (probe).
+    private static func readLoginLaunch() -> Bool {
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let eventID = event?.eventID
+        let prop = eventID == AEEventID(kAEOpenApplication)
+            ? event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue : nil
+        let env = ProcessInfo.processInfo.environment
+        let isLogin = AppLifecycleRules.isLoginLaunch(
+            appleEventPropData: prop, arguments: CommandLine.arguments, environment: env,
+            allowFakeOverride: allowsFakeLoginLaunch(env))
+        NSLog("InkNote: khởi động event=%@ prop=%@ login=%d", fourCharCode(eventID), fourCharCode(prop), isLogin ? 1 : 0)
+        return isLogin
+    }
+
+    /// `INKNOTE_FAKE_LOGIN_LAUNCH` chỉ có hiệu lực ở bản debug, khi cô lập (probe): app thật không bao giờ bị ép chạy nền.
+    private static func allowsFakeLoginLaunch(_ env: [String: String]) -> Bool {
+        #if DEBUG
+        PenSettingsStore.shouldIsolate(environment: env, xctestLoaded: NSClassFromString("XCTestCase") != nil)
+        #else
+        false
+        #endif
+    }
+
+    /// 'oapp', 'lgit'…; không có → "-".
+    private static func fourCharCode(_ code: UInt32?) -> String {
+        guard let code else { return "-" }
+        let bytes = [24, 16, 8, 0].map { UInt8((code >> $0) & 0xFF) }
+        guard bytes.allSatisfy({ (0x20...0x7E).contains($0) }) else { return String(format: "0x%08X", code) }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     /// ⌃⌥D và mục trên thanh menu; bỏ qua khi chạy chụp ảnh / probe (không đăng ký phím tắt thật của máy).

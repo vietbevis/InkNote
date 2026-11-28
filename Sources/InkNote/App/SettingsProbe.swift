@@ -10,8 +10,23 @@ enum SettingsProbe {
     static let variable = "INKNOTE_SETTINGS_PROBE"
     static let phaseVariable = "INKNOTE_SETTINGS_PROBE_PHASE"
 
-    /// Gieo trạng thái trước khi app dựng cửa sổ (dành cho các pha sau); chưa có việc gì.
-    static func seedIfRequested() {}
+    /// Gieo trạng thái trước khi app quyết định cách khởi động (đầu `applicationDidFinishLaunching`), chỉ trên kho cài đặt
+    /// cô lập của probe. `login`: chỉ "Sẵn sàng khi đăng nhập máy"; `login-window`: cả hai lựa chọn.
+    static func seedIfRequested() {
+        let env = ProcessInfo.processInfo.environment
+        guard !(env[variable] ?? "").isEmpty,
+              PenSettingsStore.shouldIsolate(environment: env, xctestLoaded: false) else { return }
+        let settings = AppSettingsStore.shared
+        switch env[phaseVariable] {
+        case "login":
+            settings.overlayReadyAtLogin = true
+            settings.openWindowAtLogin = false
+        case "login-window":
+            settings.overlayReadyAtLogin = true
+            settings.openWindowAtLogin = true
+        default: break
+        }
+    }
 
     static func runIfRequested(manager: WindowManager) {
         let env = ProcessInfo.processInfo.environment
@@ -19,7 +34,7 @@ enum SettingsProbe {
         let out = URL(fileURLWithPath: (raw as NSString).expandingTildeInPath)
         let rootEnv = env[LibraryStore.libraryRootVariable] ?? ""
         guard !rootEnv.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !LibraryStore.isUserLibrary(manager.library.root) else {
+              !LibraryStore.isUserLibrary(manager.libraryRoot) else {   // không nạp thư viện (pha `login`)
             write("{\"refused\":true}", to: out)
             NSApp.terminate(nil)
             return
@@ -31,6 +46,9 @@ enum SettingsProbe {
             switch phase {
             case "main": await runMain(manager: manager, into: &results,
                                        shots: out.deletingLastPathComponent().appendingPathComponent("settings-shots"))
+            case "login": await runLoginLaunch(manager: manager, into: &results)
+            case "login-window":
+                results.append(("loginWithWindowIsNormal", !BackgroundMode.isActive && manager.windows.count == 1))
             default: results.append(("unknownPhase", false))
             }
             let body = results.map { "\"\($0.0)\":\($0.1)" }.joined(separator: ",")
@@ -181,9 +199,117 @@ enum SettingsProbe {
         manager.showSettings()
         try? await Task.sleep(for: .milliseconds(400))
 
+        await runLoginItemChecks(scroll: scroll, shot: shot, into: &results)
         await runFolderChecks(manager: manager, controller: controller, tabA: tabA, notebookA: a,
                               outDir: shots.deletingLastPathComponent(), into: &results)
         await runLifecycleChecks(manager: manager, into: &results)
+    }
+
+    private struct InjectedLoginFailure: LocalizedError {
+        var errorDescription: String? { "Lỗi đăng ký giả của probe." }
+    }
+
+    /// Mở khi đăng nhập (Cài đặt đang hiện): mục đăng nhập giả, đăng ký / gỡ đúng một lần, thông báo cần cho phép,
+    /// dòng lỗi, và gỡ ở Cài đặt hệ thống thì tắt cả hai lựa chọn. Ảnh chụp: sáng và tối.
+    private static func runLoginItemChecks(scroll: (Bool) async -> CGFloat, shot: (String) -> Bool,
+                                           into results: inout [(String, Bool)]) async {
+        let settings = AppSettingsStore.shared
+        let model = LoginItemModel.shared
+        guard let fake = LoginItems.shared as? FakeLoginItem, model.service === fake else {
+            results.append(("realServiceNotUsed", false)); return
+        }
+        results.append(("realServiceNotUsed", true))
+        fake.reset()
+        settings.openWindowAtLogin = false
+        settings.overlayReadyAtLogin = false
+        model.refresh()
+
+        // Một mục chung: bật cửa sổ đăng ký, bật lớp vẽ không đăng ký lại; tắt cái đầu chưa gỡ, tắt cái sau mới gỡ.
+        model.setOpenWindowAtLogin(true)
+        let afterWindowOn = fake.registerCount == 1 && model.isOn(.openWindow)
+        model.setOverlayReadyAtLogin(true)
+        let afterOverlayOn = fake.registerCount == 1 && model.isOn(.overlayReady)
+        model.setOpenWindowAtLogin(false)
+        let afterWindowOff = fake.unregisterCount == 0 && !model.isOn(.openWindow) && model.isOn(.overlayReady)
+        model.setOverlayReadyAtLogin(false)
+        let afterOverlayOff = fake.unregisterCount == 1 && !model.isOn(.overlayReady) && fake.status == .notRegistered
+        results.append(("loginToggleRegistersOnce", afterWindowOn && afterOverlayOn && afterWindowOff && afterOverlayOff
+            && !settings.openWindowAtLogin && !settings.overlayReadyAtLogin && model.errorText == nil))
+
+        // Cần cho phép: thông báo dưới hàng "Mở InkNote khi đăng nhập máy", ô vẫn bật.
+        fake.statusAfterRegister = .requiresApproval
+        model.setOpenWindowAtLogin(true)
+        try? await Task.sleep(for: .milliseconds(300))
+        let approval = model.needsApproval && model.approvalRow == .openWindow && model.isOn(.openWindow)
+        var approvalShots = true
+        for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            NSApp.appearance = NSAppearance(named: appearance)
+            _ = await scroll(false)
+            approvalShots = shot("login-approval-\(suffix).png") && approvalShots
+        }
+        NSApp.appearance = nil
+        model.openSystemSettings()
+        results.append(("approvalHintShown", approval && approvalShots && fake.openSystemSettingsCount == 1))
+        model.setOpenWindowAtLogin(false)
+        let approvalGone = !model.needsApproval && model.approvalRow == nil
+
+        // Lỗi đăng ký: ô "Sẵn sàng khi đăng nhập máy" trở lại tắt, dòng lỗi dưới hàng đó.
+        fake.statusAfterRegister = .enabled
+        fake.nextError = InjectedLoginFailure()
+        model.setOverlayReadyAtLogin(true)
+        try? await Task.sleep(for: .milliseconds(300))
+        let failed = !settings.overlayReadyAtLogin && !model.isOn(.overlayReady) && model.errorRow == .overlayReady
+            && model.errorText == LoginItemModel.errorText(InjectedLoginFailure().localizedDescription)
+            && fake.registerCount == 2
+        var errorShots = true
+        for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            NSApp.appearance = NSAppearance(named: appearance)
+            _ = await scroll(true)
+            errorShots = shot("login-error-\(suffix).png") && errorShots
+        }
+        NSApp.appearance = nil
+        model.setOverlayReadyAtLogin(true)
+        let retried = model.errorText == nil && model.isOn(.overlayReady) && fake.registerCount == 3
+        results.append(("loginErrorShown", approvalGone && failed && errorShots && retried))
+
+        // Người dùng gỡ mục ở Cài đặt hệ thống, rồi quay lại app: Cài đặt đọc lại, cả hai lựa chọn tắt.
+        try? fake.unregister()
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        try? await Task.sleep(for: .milliseconds(300))
+        results.append(("removedLoginItemClearsFlags", !settings.overlayReadyAtLogin && !settings.openWindowAtLogin
+            && !model.isOn(.overlayReady)))
+        _ = await scroll(false)
+        fake.reset()
+        model.refresh()
+    }
+
+    /// Pha `login` (`INKNOTE_FAKE_LOGIN_LAUNCH=1`, chỉ "Sẵn sàng khi đăng nhập máy"): chạy nền, không cửa sổ, không
+    /// nạp thư viện; lớp vẽ vẫn bật được; thoát không nạp thư viện; "Mở InkNote" mới nạp.
+    private static func runLoginLaunch(manager: WindowManager, into results: inout [(String, Bool)]) async {
+        ScreenOverlayController.suppressAlerts = true
+        let visible = NSApp.windows.filter { $0.isVisible && !NSStringFromClass(type(of: $0)).contains("StatusBar") }
+        results.append(("loginLaunchIsBackground", BackgroundMode.isActive && manager.windows.isEmpty && visible.isEmpty
+            && !manager.isLibraryLoaded))
+
+        let overlay = ScreenOverlayController.shared
+        let envRoot = URL(fileURLWithPath: ProcessInfo.processInfo.environment[LibraryStore.libraryRootVariable] ?? "",
+                          isDirectory: true)
+        overlay.toggle()
+        await overlay.openTask?.value
+        try? await Task.sleep(for: .milliseconds(300))
+        results.append(("overlayWorksWithoutLibrary", overlay.mode == .draw && !overlay.panels.isEmpty
+            && overlay.panels.allSatisfy(\.isVisible)
+            && FileManager.default.fileExists(atPath: envRoot.appendingPathComponent(ScreenOverlayStore.folderName).path)
+            && !manager.isLibraryLoaded))
+        overlay.request(.off)
+        try? await Task.sleep(for: .milliseconds(300))
+
+        results.append(("quitPathSkipsLibrary", manager.shouldTerminate() == .terminateNow && !manager.isLibraryLoaded))
+
+        BackgroundMode.openInkNote()
+        try? await Task.sleep(for: .milliseconds(500))
+        results.append(("openFromMenuLoadsLibrary", !BackgroundMode.isActive && manager.windows.count == 1
+            && manager.isLibraryLoaded))
     }
 
     /// Chạy nền: luật thoát, đóng cửa sổ cuối vào nền, menu thanh trạng thái, Cài đặt và mở lại từ nền.
