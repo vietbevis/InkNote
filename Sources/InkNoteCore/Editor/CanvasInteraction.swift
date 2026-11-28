@@ -47,6 +47,12 @@ public final class CanvasInteraction {
     public private(set) var hoverPoint: CGPoint?
 
     private var lastErasePoint: CGPoint?
+    /// Phần tử trên cùng dưới điểm bấm lasso; được chọn khi thao tác chỉ là nhấp (không kéo).
+    private var lassoClickTarget: UUID?
+    /// Ngưỡng (point màn hình) để coi lasso là nhấp: mọi điểm nằm trong bán kính này quanh điểm bấm.
+    public static let clickSlop: CGFloat = 3
+    /// Lưới mẫu (n×n) trên khung phần tử; chọn khi ≥ 50% mẫu nằm trong vòng lasso.
+    private static let elementSamples = 5
 
     /// View đặt từ sự kiện (⇧ đang giữ) trước mỗi `dragged` / `up`; `.shape` dùng để ép vuông/tròn/góc 45°.
     public var shiftHeld = false
@@ -487,12 +493,9 @@ public final class CanvasInteraction {
                 return nil
             }
         }
-        if let el = page.elements.last(where: { $0.visualBounds.contains(p) }) {
-            editor.select(on: pageID, strokes: [], elements: [el.id])
-            moveOffset = .zero
-            phase = .move(start: p)
-            return nil
-        }
+        // Chưa chọn gì dưới con trỏ: luôn bắt đầu vòng lasso (kể cả khi bấm lên ảnh/hộp chữ). Phần tử trên cùng
+        // được nhớ lại để chọn nếu thao tác hoá ra chỉ là một cú nhấp (xem `finishLasso`).
+        lassoClickTarget = page.elements.last(where: { $0.visualBounds.contains(p) })?.id
         editor.clearSelection()
         lassoPath = [p]
         phase = .lasso
@@ -500,8 +503,18 @@ public final class CanvasInteraction {
     }
 
     private func finishLasso() {
-        defer { lassoPath = [] }
-        guard let editor, let page = editor.page(pageID), lassoPath.count > 2 else { return }
+        let target = lassoClickTarget
+        defer { lassoPath = []; lassoClickTarget = nil }
+        guard let editor, let page = editor.page(pageID) else { return }
+        if let o = lassoPath.first {
+            let slop = Self.clickSlop / viewScale
+            let isClick = lassoPath.allSatisfy { hypot($0.x - o.x, $0.y - o.y) <= slop }
+            if isClick {
+                if let target { editor.select(on: pageID, strokes: [], elements: [target]) }
+                return
+            }
+        }
+        guard lassoPath.count > 2 else { return }
         let path = CGMutablePath()
         path.addLines(between: lassoPath)
         path.closeSubpath()
@@ -515,8 +528,17 @@ public final class CanvasInteraction {
             for pt in s.points where path.contains(pt.cg) { inside += 1 }
             if CGFloat(inside) >= CGFloat(s.points.count) * 0.5 { strokes.insert(s.id) }
         }
-        for e in page.elements where path.contains(CGPoint(x: e.frame.midX, y: e.frame.midY)) {
-            elements.insert(e.id)
+        let n = Self.elementSamples
+        for e in page.elements where e.frame.intersects(box) {
+            var inside = 0
+            for i in 0..<n {
+                for j in 0..<n {
+                    let q = CGPoint(x: e.frame.minX + e.frame.width * (CGFloat(i) + 0.5) / CGFloat(n),
+                                    y: e.frame.minY + e.frame.height * (CGFloat(j) + 0.5) / CGFloat(n))
+                    if path.contains(q) { inside += 1 }
+                }
+            }
+            if inside * 2 >= n * n { elements.insert(e.id) }
         }
         editor.select(on: pageID, strokes: strokes, elements: elements)
     }

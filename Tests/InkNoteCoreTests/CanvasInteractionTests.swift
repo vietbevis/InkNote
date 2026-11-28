@@ -141,6 +141,94 @@ final class CanvasInteractionTests: XCTestCase {
         XCTAssertTrue(ed.page(pid)!.strokes.contains { $0.id == other.id })
     }
 
+    // MARK: Lasso: nhấp để chọn, kéo để vẽ vòng
+
+    private func ring(cx: CGFloat, cy: CGFloat, rx: CGFloat, ry: CGFloat) -> [CGPoint] {
+        (0...24).map { i -> CGPoint in
+            let a = CGFloat(i) / 24 * 2 * .pi
+            return CGPoint(x: cx + cos(a) * rx, y: cy + sin(a) * ry)
+        }
+    }
+
+    private func lassoRing(_ ci: CanvasInteraction, _ pts: [CGPoint]) {
+        _ = ci.down(at: pts[0], pressure: 1, modifiers: [], clickCount: 1)
+        for p in pts.dropFirst() { _ = ci.dragged(to: p, pressure: 1) }
+        _ = ci.up(at: pts.last!, modifiers: [])
+    }
+
+    func testPressDragOnUnselectedImageDrawsLassoOverStrokesNotImage() throws {
+        let (ed, pid, ci) = try board()
+        let img = PageElement(frame: CGRect(x: 0, y: 0, width: 800, height: 600), content: .image(asset: "x.png"))
+        ed.mutatePage(pid) { $0.elements.append(img) }
+        let s = Fixtures.line(from: 380, to: 420, y: 300)
+        ed.addStroke(s, to: pid)
+        ed.tool = .lasso
+        let r = ring(cx: 400, cy: 300, rx: 60, ry: 40)
+        _ = ci.down(at: r[0], pressure: 1, modifiers: [], clickCount: 1)
+        XCTAssertEqual(ci.phase, .lasso)
+        for p in r.dropFirst() { _ = ci.dragged(to: p, pressure: 1) }
+        _ = ci.up(at: r.last!, modifiers: [])
+        XCTAssertEqual(ed.selection?.strokeIDs, [s.id])
+        XCTAssertEqual(ed.selection?.elementIDs, [])
+        XCTAssertEqual(ed.page(pid)?.elements.first?.frame, img.frame)
+    }
+
+    func testClickSelectsImageThenDragMovesIt() throws {
+        let (ed, pid, ci) = try board()
+        let img = PageElement(frame: CGRect(x: 0, y: 0, width: 200, height: 100), content: .image(asset: "x.png"))
+        ed.mutatePage(pid) { $0.elements.append(img) }
+        ed.tool = .lasso
+        let c = CGPoint(x: 100, y: 50)
+        _ = ci.down(at: c, pressure: 1, modifiers: [], clickCount: 1)
+        XCTAssertEqual(ci.phase, .lasso)
+        _ = ci.up(at: c, modifiers: [])
+        XCTAssertEqual(ed.selection?.elementIDs, [img.id])
+        drag(ci, from: c, to: CGPoint(x: 130, y: 90))
+        let f = try XCTUnwrap(ed.page(pid)?.elements.first?.frame)
+        XCTAssertEqual(f.minX, 30, accuracy: 1e-6)
+        XCTAssertEqual(f.minY, 40, accuracy: 1e-6)
+    }
+
+    func testClickOnEmptySpaceClearsSelection() throws {
+        let (ed, pid, ci) = try board()
+        let img = PageElement(frame: CGRect(x: 0, y: 0, width: 200, height: 100), content: .image(asset: "x.png"))
+        ed.mutatePage(pid) { $0.elements.append(img) }
+        ed.tool = .lasso
+        ed.select(on: pid, strokes: [], elements: [img.id])
+        let e = CGPoint(x: 900, y: 900)
+        _ = ci.down(at: e, pressure: 1, modifiers: [], clickCount: 1)
+        _ = ci.up(at: e, modifiers: [])
+        XCTAssertNil(ed.selection)
+    }
+
+    func testLassoEnclosingMostOfSmallImageSelectsIt() throws {
+        let (ed, pid, ci) = try board()
+        let small = PageElement(frame: CGRect(x: 0, y: 0, width: 100, height: 60), content: .image(asset: "x.png"))
+        let far = PageElement(frame: CGRect(x: 90, y: 0, width: 400, height: 60), content: .image(asset: "y.png"))
+        ed.mutatePage(pid) { $0.elements.append(contentsOf: [small, far]) }
+        ed.tool = .lasso
+        lassoRing(ci, ring(cx: 50, cy: 30, rx: 90, ry: 60))
+        XCTAssertEqual(ed.selection?.elementIDs, [small.id])
+    }
+
+    func testDoubleClickFlowOnTextBoxBeginsEditing() throws {
+        let (ed, pid, ci) = try board()
+        let tc = TextContent(string: "xin chào", fontSize: 16, color: .ink)
+        let el = PageElement(frame: CGRect(x: -50, y: -50, width: 100, height: 30), content: .text(tc))
+        ed.mutatePage(pid) { $0.elements.append(el) }
+        var calls = 0
+        ci.onBeginTextEditing = { _, _ in calls += 1 }
+        ed.tool = .lasso
+        let p = CGPoint(x: -40, y: -40)
+        _ = ci.down(at: p, pressure: 1, modifiers: [], clickCount: 1)
+        _ = ci.up(at: p, modifiers: [])
+        XCTAssertEqual(ed.selection?.elementIDs, [el.id])
+        XCTAssertEqual(calls, 0)
+        _ = ci.down(at: p, pressure: 1, modifiers: [], clickCount: 2)
+        XCTAssertEqual(calls, 1)
+        _ = ci.up(at: p, modifiers: [])
+    }
+
     func testLiveScaleBoxEqualsCommittedBox() throws {
         for factor: CGFloat in [1.5, 0.5] {
             let (ed, pid, ci) = try board()
