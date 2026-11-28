@@ -110,6 +110,7 @@ enum SnapshotDriver {
             if shouldRun("textmove") { await textmoveScene(manager: manager, dir: dir) }
             if shouldRun("gotopage") { await gotopageScene(manager: manager, dir: dir) }
             if shouldRun("viewpos") { await viewposScene(manager: manager, dir: dir) }
+            if shouldRun("journal") { await journalScene(manager: manager) }
             // `lifecycle` đóng mọi editor (`.terminateNow`): không nằm trong lượt chạy mặc định.
             if ProcessInfo.processInfo.environment[onlyVariable] == "lifecycle" { await lifecycleScene(manager: manager) }
             NSApp.terminate(nil)
@@ -2556,6 +2557,53 @@ enum SnapshotDriver {
         await wait(0.3)
         emit("SNAP gotopage afterEscE tool=\(e.tool)")
         capture("gotopage-after.png", dir: dir)
+    }
+
+    /// Cảnh `journal`: thêm một nét vào bảng trắng lớn nhất của thư viện, chờ tự lưu → chỉ `journal.bin` lớn lên,
+    /// `notebook.json` giữ nguyên; đóng tab, mở lại (đọc base + nhật ký) → đủ số nét (log `SNAP journal …`).
+    private static func journalScene(manager: WindowManager) async {
+        guard let c = manager.windows.first,
+              let meta = manager.library.notebooks.filter({ $0.kind == .whiteboard }).max(by: {
+                  let size = { (m: NotebookMeta) in
+                      ((try? FileManager.default.attributesOfItem(atPath: manager.library.folder(for: m.id)
+                          .appendingPathComponent("notebook.json").path)[.size]) as? Int) ?? 0 }
+                  return size($0) < size($1)
+              }) else { emit("SNAP journal no board"); return }
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        let folder = manager.library.folder(for: meta.id)
+        func files() -> String {
+            let fm = FileManager.default
+            func info(_ n: String) -> String {
+                guard let a = try? fm.attributesOfItem(atPath: folder.appendingPathComponent(n).path) else { return "\(n)=none" }
+                let t = (a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+                return "\(n)=\(a[.size] as? Int ?? -1)B@\(Int(t))"
+            }
+            return info("notebook.json") + " " + info("journal.bin")
+        }
+        func open() async -> NotebookEditor? {
+            let tab = TabModel()
+            c.insertTabAfterSelected(tab)
+            manager.open(meta.id, in: tab)
+            for _ in 0..<150 where tab.editor == nil { await wait(0.1) }
+            c.select(tab.id)
+            await wait(1)
+            return tab.editor
+        }
+        emit("SNAP journal before \(files())")
+        guard let e = await open(), let pid = e.notebook.pages.first?.id else { emit("SNAP journal open ok=false"); return }
+        let count0 = e.notebook.pages[0].strokes.count
+        for k in 0..<3 {
+            let y = CGFloat(40 + 20 * k)
+            let pts = (0...10).map { InkPoint(x: 40 + CGFloat($0) * 10, y: y, pressure: 1) }
+            e.addStroke(Stroke(kind: .pen, color: .ink, width: 2, points: pts), to: pid)
+            await wait(2.5)   // tự lưu sau 1,2 s + ghi
+            emit("SNAP journal save\(k + 1) dirty=\(e.isDirty) \(files())")
+        }
+        emit("SNAP journal closed=\(closeOwnerTab(of: meta.id, manager: manager)) \(files())")
+        await wait(0.5)
+        guard let e2 = await open() else { emit("SNAP journal reopen ok=false"); return }
+        let count1 = e2.notebook.pages[0].strokes.count
+        emit("SNAP journal reopen strokes \(count0) → \(count1) ok=\(count1 == count0 + 3) newEditor=\(e2 !== e)")
     }
 
     /// Cảnh `viewpos`: cuộn + phóng sổ tay 12 trang và kéo + phóng bảng trắng, đóng tab (editor đóng, vị trí ghi xuống

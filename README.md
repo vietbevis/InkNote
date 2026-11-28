@@ -145,14 +145,17 @@ Mỗi sổ là một thư mục `Notebooks/<uuid>/` chứa các file:
 
 | File | Nội dung |
 |---|---|
-| `notebook.json` | Toàn bộ nội dung sổ: tiêu đề, ngày, loại (`notebook`/`whiteboard`), các trang, nét, ô chữ và ảnh. |
+| `notebook.json` | Bản chụp đầy đủ của sổ: tiêu đề, ngày, loại (`notebook`/`whiteboard`), các trang, nét, ô chữ và ảnh. |
+| `journal.bin` | Nhật ký các thay đổi kể từ bản chụp gần nhất. Khi mở, app đọc `notebook.json` rồi áp lần lượt nhật ký. |
 | `meta.json` | Bản tóm tắt để thư viện liệt kê nhanh. |
 | `view.json` | Vị trí đang xem của sổ tay: trang, độ lệch trong trang, mức phóng. |
 | `camera.json` | Vị trí nhìn và mức phóng của bảng trắng. |
 | `thumb.png` | Ảnh bìa. |
 | `assets/` | Bản gốc các PDF và ảnh mà trang tham chiếu tới. |
 
-- Mọi file đều được ghi nguyên tử. Thao tác lưu của mỗi sổ chạy tuần tự trên một hàng đợi I/O riêng.
+- **Lưu theo nhật ký**: mỗi lần tự lưu chỉ nối thêm phần thay đổi vào `journal.bin` (thêm một nét ≈ vài trăm byte), không ghi lại cả `notebook.json`. Khi nhật ký vượt khoảng ¼ dung lượng `notebook.json` (tối thiểu 256 KB), app gộp tất cả thành một `notebook.json` mới rồi xoá nhật ký.
+- Mỗi bản ghi nhật ký có độ dài và mã CRC32. Nếu mất điện giữa lúc ghi, bản ghi cuối bị cụt sẽ bị bỏ qua và các lần lưu trước vẫn còn. Nếu gặp bản ghi hỏng ở giữa file, app giữ nguyên bản gốc thành `journal.bin.recovered-<thời điểm>` trước khi ghi tiếp.
+- `notebook.json` được ghi nguyên tử (file tạm, `F_FULLFSYNC`, đổi tên). Thao tác lưu của mỗi sổ chạy tuần tự trên một hàng đợi I/O riêng.
 - `view.json` và `camera.json` ghi tách khỏi `notebook.json`, nên cuộn hay phóng không bị tính là sửa sổ.
 - Điểm của mỗi nét lưu dạng nhị phân: các bộ ba Float32 little-endian (x, y, lực nhấn), mã hoá base64 trong JSON.
 - Sổ bị xoá chuyển vào `Notebooks/.trash/` và bị xoá hẳn sau 30 ngày.
@@ -182,7 +185,7 @@ INKNOTE_LIBRARY_ROOT=/tmp/samplelib .build/debug/InkNote
 |---|---|
 | `INKNOTE_LIBRARY_ROOT` | Dùng thư mục này làm thư viện thay cho Application Support (có tác dụng cả với bản release). Nếu thư mục không dùng được, app cảnh báo rồi dùng thư viện mặc định. |
 | `INKNOTE_SNAPSHOT_DIR` | Chỉ bản debug. App tự chạy các kịch bản giao diện, chụp cửa sổ của chính nó vào thư mục này rồi thoát. Bắt buộc phải đặt cùng `INKNOTE_LIBRARY_ROOT`; app từ chối chạy kịch bản trên thư viện thật. |
-| `INKNOTE_SNAPSHOT_ONLY` | Chỉ chạy một kịch bản: `main`, `tabs`, `switch`, `windows`, `drag`, `keep`, `tabanim`, `tabsearch`, `trash`, `clipboard`, `scale`, `shapes`, `pens`, `textmove`, `gotopage`, `viewpos`, `lifecycle`. |
+| `INKNOTE_SNAPSHOT_ONLY` | Chỉ chạy một kịch bản: `main`, `tabs`, `switch`, `windows`, `drag`, `keep`, `tabanim`, `tabsearch`, `trash`, `clipboard`, `scale`, `shapes`, `pens`, `textmove`, `gotopage`, `viewpos`, `journal`, `lifecycle`. |
 | `INKNOTE_SNAPSHOT_APPEARANCE` | `light` hoặc `dark`: ép giao diện sáng hoặc tối khi chụp. |
 
 Ví dụ chạy kịch bản kiểm tra tính năng nhớ vị trí xem. Mỗi kịch bản in ra các dòng `SNAP …` và lưu ảnh chụp vào thư mục chỉ định:
@@ -242,7 +245,8 @@ Rất hoan nghênh báo lỗi, đề xuất và pull request.
 - Không có đồng bộ iCloud. Mỗi sổ chỉ mở được ở một tab tại một thời điểm.
 - Chưa có nhận dạng chữ viết tay, và chưa tìm được nội dung bên trong sổ (thư viện chỉ tìm theo tên).
 - Lịch sử hoàn tác chỉ giữ trong lúc sổ đang mở, đóng sổ là mất.
-- Mở bảng trắng rất lớn (50.000 nét, khoảng 15 MB JSON) phải đọc hết file một lần; app chưa tải theo từng phần.
+- Mở bảng trắng rất lớn (50.000 nét, khoảng 15 MB JSON) phải đọc và giải mã hết một lần, mất khoảng ⅓ giây; app chưa tải theo từng phần. Việc lưu thì không còn ghi lại cả file (xem [Dữ liệu được lưu ở đâu](#dữ-liệu-được-lưu-ở-đâu)).
+- Sổ đã được bản mới sửa (có `journal.bin`) mà mở bằng bản cũ hơn 1.1 sẽ không thấy các thay đổi trong nhật ký.
 - Tài liệu thả vào bảng trắng bị cắt ở 10 trang đầu và trở thành ảnh. PNG xuất ra tối đa 16384 px mỗi cạnh và khoảng 200 megapixel; vượt mức đó, app tự thu nhỏ ảnh và báo.
 - PDF có mật khẩu chưa nhập được.
 
