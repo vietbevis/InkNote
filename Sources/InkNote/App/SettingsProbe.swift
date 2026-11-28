@@ -56,6 +56,7 @@ enum SettingsProbe {
         // nữa không thêm tab, không thêm cửa sổ.
         let windowsBefore = NSApp.windows.count
         let tabsBefore = controller.strip.count
+        SettingsView.debugGroups = []
         let handled = NSApp.mainMenu?.performKeyEquivalent(with: key(",", code: 43, mods: .command)) ?? false
         try? await Task.sleep(for: .milliseconds(500))
         guard let settingsTab = controller.selectedTab, settingsTab !== tabA else {
@@ -76,24 +77,34 @@ enum SettingsProbe {
             savePNG(img, to: shots.appendingPathComponent(name))
             return !WindowImage.isBlank(img)
         }
-        func show(_ section: SettingsPage.Section) async {
-            SettingsPage.shared.section = section
-            try? await Task.sleep(for: .milliseconds(450))
+        /// Cuộn trang Cài đặt lên đầu / xuống cuối (nhóm "Vẽ trên màn hình" là nhóm cuối); trả độ lệch cuộn.
+        func scroll(toBottom: Bool) async -> CGFloat {
+            guard let scroll = largestScrollView(in: controller.window.contentView), let doc = scroll.documentView else {
+                return -1
+            }
+            let bottom = max(0, doc.bounds.height - scroll.contentView.bounds.height)
+            let y = toBottom == doc.isFlipped ? bottom : 0
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            try? await Task.sleep(for: .milliseconds(400))
+            return toBottom ? bottom : 0
         }
-        // Từng mục, sáng và tối.
-        var appOK = true, overlayOK = true
+        // Một trang: bút mặc định và vẽ trên màn hình cùng được dựng, không cần chọn mục nào.
+        results.append(("oneSettingsPage", SettingsView.debugGroups.isSuperset(of: ["pen", "overlay"])))
+        // Đầu trang và nhóm "Vẽ trên màn hình" (cuộn xuống cuối), sáng và tối.
+        var topOK = true, overlayOK = true
         for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             NSApp.appearance = NSAppearance(named: appearance)
-            await show(.app)
-            appOK = shot("app-\(suffix).png") && appOK
-            await show(.overlay)
-            overlayOK = shot("overlay-\(suffix).png") && overlayOK
+            _ = await scroll(toBottom: false)
+            topOK = shot("top-\(suffix).png") && topOK
+            let offset = await scroll(toBottom: true)
+            overlayOK = offset > 0 && shot("overlay-\(suffix).png") && overlayOK
         }
         NSApp.appearance = nil
-        await show(.app)
-        _ = shot("app.png"); await show(.overlay); _ = shot("overlay.png"); await show(.app)
-        results.append(("appTabRenders", appOK))
-        results.append(("overlayTabRenders", overlayOK))
+        _ = await scroll(toBottom: false)
+        _ = shot("top.png")
+        results.append(("settingsTopRenders", topOK))
+        results.append(("overlayGroupRenders", overlayOK))
 
         // Nút chữ trong Cài đặt theo kịp giá trị mới nhất (không trễ một lần đổi).
         let textState = DefaultTextControls.debugState
@@ -160,14 +171,15 @@ enum SettingsProbe {
             && manager.windows.flatMap(\.orderedTabs).allSatisfy { $0.isLibrary || $0.editor != nil }
             && !items.contains { $0.title == "Cài đặt" }))
 
-        // Ảnh hàng "Thư mục lưu sổ" (cuối mục Ứng dụng): cuộn xuống cuối rồi chụp.
-        if let scroll = largestScrollView(in: controller.window.contentView), let doc = scroll.documentView {
-            let bottom = doc.isFlipped ? max(0, doc.bounds.height - scroll.contentView.bounds.height) : 0
-            scroll.contentView.scroll(to: NSPoint(x: 0, y: bottom))
-            scroll.reflectScrolledClipView(scroll.contentView)
-            try? await Task.sleep(for: .milliseconds(300))
-            _ = shot("app-folder.png")
-        }
+        // ⌘N khi đang hiện Cài đặt: về xem sổ rồi mới hiện sheet "sổ mới".
+        let newHandled = NSApp.mainMenu?.performKeyEquivalent(with: key("n", code: 45, mods: .command)) ?? false
+        try? await Task.sleep(for: .milliseconds(400))
+        results.append(("newNotebookLeavesSettings", newHandled && controller.selectedTab === settingsTab
+            && settingsTab.libraryPane == .browse && settingsTab.showNewNotebookSheet))
+        settingsTab.showNewNotebookSheet = false
+        try? await Task.sleep(for: .milliseconds(400))
+        manager.showSettings()
+        try? await Task.sleep(for: .milliseconds(400))
 
         await runFolderChecks(manager: manager, controller: controller, tabA: tabA, notebookA: a,
                               outDir: shots.deletingLastPathComponent(), into: &results)

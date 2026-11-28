@@ -1,49 +1,38 @@
 import InkNoteCore
 import SwiftUI
 
-/// Mục đang xem của trang Cài đặt (dùng chung mọi tab; probe đặt trực tiếp).
-@MainActor
-final class SettingsPage: ObservableObject {
-    static let shared = SettingsPage()
-    enum Section: Hashable { case app, overlay }
-    @Published var section: Section = .app
-}
-
 /// Cài đặt trong vùng chính của thư viện (cạnh thanh bên, trong một ScrollView): tiêu đề lớn ở cùng chỗ tiêu đề mục
-/// thư viện, hai mục "Ứng dụng" / "Vẽ trên màn hình", mỗi nhóm là một thẻ.
+/// thư viện, rồi một cột thẻ: các cài đặt của ứng dụng, sau cùng là nhóm "Vẽ trên màn hình".
 struct SettingsView: View {
     @ObservedObject var settings: AppSettingsStore
-    @ObservedObject private var page = SettingsPage.shared
 
     init(settings: AppSettingsStore) { self.settings = settings }
 
+    #if DEBUG
+    /// Probe: các nhóm đã dựng (bút mặc định và vẽ trên màn hình phải cùng một trang).
+    static var debugGroups: Set<String> = []
+    #endif
+
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xl) {
-            VStack(alignment: .leading, spacing: Theme.Space.m) {
-                Text("Cài đặt")
-                    .font(Theme.Fonts.largeTitle)
-                    .foregroundStyle(Theme.textPrimary)
-                SegmentedPills(selection: $page.section, options: [(.app, "Ứng dụng"), (.overlay, "Vẽ trên màn hình")])
-                    .padding(2)
-                    .background(Capsule().fill(Theme.hover))
-            }
-            switch page.section {
-            case .app: appSection
-            case .overlay: overlaySection
-            }
+            Text("Cài đặt")
+                .font(Theme.Fonts.largeTitle)
+                .foregroundStyle(Theme.textPrimary)
+            appGroups
+            overlayGroup
         }
         .frame(maxWidth: 640, alignment: .topLeading)
         // Lề như đầu trang thư viện (`LibraryHeader`): đổi giữa một mục và Cài đặt, tiêu đề không nhảy chỗ.
         .padding(.leading, 32)
         .padding(.trailing, 24)
-        .padding(.top, Theme.Chrome.tabBarHeight + 18)
+        .padding(.top, 18)   // ScrollView của trang bắt đầu dưới thanh tab (`LibraryView`)
         .padding(.bottom, 40)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: Ứng dụng
 
-    private var appSection: some View {
+    private var appGroups: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xl) {
             SettingsCard {
                 SettingsRow(title: "Đóng cửa sổ cuối cùng không thoát InkNote",
@@ -54,6 +43,7 @@ struct SettingsView: View {
                 }
             }
             SettingsSection(title: "Bút mặc định") { DefaultPenControls(settings: settings) }
+                .onAppear { record("pen") }
             SettingsSection(title: "Chữ mặc định") { DefaultTextControls(settings: settings) }
             SettingsSection(title: "Thư mục lưu sổ") {
                 LibraryFolderRow(manager: .shared, library: WindowManager.shared.library)
@@ -63,8 +53,8 @@ struct SettingsView: View {
 
     // MARK: Vẽ trên màn hình
 
-    private var overlaySection: some View {
-        SettingsCard {
+    private var overlayGroup: some View {
+        SettingsSection(title: "Vẽ trên màn hình") {
             HStack(alignment: .center, spacing: Theme.Space.l) {
                 Image(systemName: "pencil.and.scribble")
                     .font(.system(size: 22, weight: .medium))
@@ -99,5 +89,12 @@ struct SettingsView: View {
                     .padding(Theme.Space.l)
             }
         }
+        .onAppear { record("overlay") }
+    }
+
+    private func record(_ group: String) {
+        #if DEBUG
+        Self.debugGroups.insert(group)
+        #endif
     }
 }

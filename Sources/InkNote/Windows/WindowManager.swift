@@ -570,9 +570,11 @@ final class WindowManager: ObservableObject {
         }
     }
 
-    /// ⌘N: hiện sheet "sổ mới" trên tab đang chọn (không đóng gì; sổ tạo ra mở theo `targetTab(for:)`).
+    /// ⌘N: hiện sheet "sổ mới" trên tab đang chọn (không đóng gì; sổ tạo ra mở theo `targetTab(for:)`). Tab đang hiện
+    /// Cài đặt thì về xem sổ trước.
     func requestNewNotebook() {
         guard let tab = activeTab ?? ensureFront().selectedTab, !refuseIfLibraryBusy(tab) else { return }
+        tab.libraryPane = .browse   // đang hiện Cài đặt: về xem sổ để thấy sổ mới
         tab.showNewNotebookSheet = true
     }
 
@@ -588,6 +590,7 @@ final class WindowManager: ObservableObject {
 
     func newWhiteboard(from tab: TabModel) {
         guard !refuseIfLibraryBusy(tab) else { return }
+        tab.libraryPane = .browse
         do {
             let id = try library.createWhiteboard(title: "Bảng trắng mới")
             open(id, in: targetTab(for: tab))
@@ -599,6 +602,7 @@ final class WindowManager: ObservableObject {
     /// Nhập một file PDF / Word / … thành sổ tay mới rồi mở nó (chạy nền, `tab` hiện lớp phủ bận).
     func importDocument(from tab: TabModel) {
         guard !refuseIfLibraryBusy(tab) else { return }
+        tab.libraryPane = .browse   // đang hiện Cài đặt: về xem sổ, bảng chọn file hiện trên thư viện
         let panel = NSOpenPanel()
         panel.allowedContentTypes = DocumentImporter.allowedTypes
         panel.allowsMultipleSelection = false

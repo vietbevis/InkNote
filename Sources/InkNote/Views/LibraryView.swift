@@ -70,7 +70,9 @@ struct LibraryView: View {
                            onSettings: { tab.libraryPane = .settings })
             Group {
                 if showsSettings {
+                    // Bắt đầu dưới thanh tab: nội dung cuộn không lộ ra sau tab đang chọn (cùng màu nền).
                     ScrollView { SettingsView(settings: .shared) }
+                        .padding(.top, Theme.Chrome.tabBarHeight)
                 } else {
                     browsePane(items: items, trash: trash, inTrash: inTrash, now: now)
                 }
