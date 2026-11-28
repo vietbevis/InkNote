@@ -90,6 +90,19 @@ enum SettingsProbe {
         results.append(("appTabRenders", appOK))
         results.append(("overlayTabRenders", overlayOK))
 
+        // Nút chữ trong Cài đặt theo kịp giá trị mới nhất (không trễ một lần đổi).
+        let textState = DefaultTextControls.debugState
+        settings.applyTextChange(.bold)
+        try? await Task.sleep(for: .milliseconds(300))
+        let boldShown = textState?.current.bold == true
+        settings.applyTextChange(.fontSizeStep(1))
+        try? await Task.sleep(for: .milliseconds(300))
+        let sizeShown = textState?.current.fontSize == settings.defaultText.fontSize && settings.defaultText.fontSize == 18
+        results.append(("textControlsFollowSettings", textState != nil && boldShown && sizeShown))
+        settings.applyTextChange(.bold)
+        settings.applyTextChange(.fontSizeStep(-1))
+        try? await Task.sleep(for: .milliseconds(200))
+
         // Bút mặc định: tới kho bút và tới editor đang mở.
         settings.defaultPen = DefaultPen(style: .pencil, color: RGBA.penPalette[3], width: 3.2)
         try? await Task.sleep(for: .milliseconds(300))

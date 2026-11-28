@@ -25,12 +25,22 @@ struct DefaultTextControls: View {
             SettingsDivider()
             SettingsRow(title: "Tô nền") { TextHighlightControls(style: style, apply: apply) }
         }
-        .onAppear(perform: sync)
-        .onReceive(settings.$defaultText) { _ in sync() }
+        .onAppear {
+            sync(to: settings.defaultText)
+            #if DEBUG
+            Self.debugState = style
+            #endif
+        }
+        // `$defaultText` phát trong willSet: dùng giá trị nhận được, không đọc lại `settings.defaultText` (còn là giá trị cũ).
+        .onReceive(settings.$defaultText) { sync(to: $0) }
     }
 
-    private func sync() {
-        let t = settings.defaultText
+    #if DEBUG
+    /// Probe: trạng thái nút đang hiển thị.
+    static weak var debugState: TextStyleState?
+    #endif
+
+    private func sync(to t: TextContent) {
         style.setIfChanged(current: t.styles(in: nil), align: t.align)
     }
 
