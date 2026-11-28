@@ -81,6 +81,20 @@ Dữ liệu nằm hoàn toàn trên máy của bạn, app không gửi gì ra m�
 - Tự lưu sau 1,2 giây không thao tác. Khi đóng tab, đóng cửa sổ hoặc thoát app, mọi thay đổi được lưu trước; nếu lưu lỗi thì app báo, không im lặng bỏ qua.
 - Giao diện sáng và tối.
 
+### Cài đặt (⌘,)
+
+Cài đặt là một trang cuộn trong **Thư viện**, hiện cạnh thanh bên. Mở bằng `⌘,`, bằng dòng "Lưu trên máy này · Cài đặt" ở cuối thanh bên, hoặc bằng "Cài đặt…" trong menu của biểu tượng trên thanh menu. Các nút bật tắt là công tắc.
+
+- **Đóng cửa sổ cuối cùng không thoát InkNote**: InkNote vẫn chạy trên thanh menu. Biểu tượng Dock biến mất; "Mở InkNote", "Cài đặt…" và "Thoát InkNote" nằm trong menu của biểu tượng.
+- **Mở InkNote khi đăng nhập máy**: mở cửa sổ bình thường sau khi đăng nhập.
+- **Bút mặc định** và **Chữ mặc định**: áp dụng ở mỗi lần mở app. Đổi bút hay định dạng chữ trong một sổ chỉ có tác dụng đến khi thoát app, lần mở sau lại về mặc định.
+- **Thư mục lưu sổ**: "Đổi…" chuyển cả thư viện sang thư mục khác, "Mặc định" chuyển về Application Support, "Hiện trong Finder" nằm ngay trong dòng này.
+  - Thư viện cũ chỉ bị xoá sau khi mọi mục đã được chép và kiểm tra khớp bản gốc. Nếu có lỗi, bản chép bị gỡ và thư viện cũ vẫn được dùng.
+  - Nếu thư mục đích đã có thư viện InkNote, app hỏi rồi dùng luôn thư viện đó thay vì chuyển (thư viện hiện tại vẫn ở chỗ cũ).
+  - Nếu ổ chứa thư mục đang không cắm khi mở app, app báo và cho chọn thư mục khác hoặc dùng thư mục mặc định, không tạo gì ở đường dẫn cũ.
+  - Khi đặt `INKNOTE_LIBRARY_ROOT`, biến này luôn thắng; trang hiện đường dẫn của nó và khoá "Đổi…" và "Mặc định".
+- Nhóm **Vẽ trên màn hình** nằm cuối trang, có **Sẵn sàng khi đăng nhập máy**: InkNote chạy nền, chỉ có biểu tượng trên thanh menu, không cửa sổ, không Dock. Bấm `⌃⌥D` để vẽ mà không cần mở InkNote. Nếu macOS cần duyệt, trang hiện nút "Mở Cài đặt hệ thống".
+
 ## Vẽ trên màn hình
 
 Vẽ lên mọi màn hình bằng chính bộ công cụ của sổ tay (bút, dạ quang, hình, tẩy, lasso, chữ), kể cả khi đang dùng app khác.
@@ -142,6 +156,7 @@ Nút `?` ở góc trên bên phải trong sổ hoặc bảng mở bảng phím t
 | `⌘N` · `⌥⌘N` | Sổ tay mới · bảng trắng mới |
 | `⇧⌘N` · `⇧⌘I` · `⇧⌘O` · `⌘E` | Trang mới · chèn ảnh · nhập PDF/Word · xuất PDF |
 | `⇧⌘L` | Về thư viện |
+| `⌘,` | Cài đặt (trang trong Thư viện) |
 | `⌘T` · `⌃⌘N` | Tab mới · cửa sổ mới |
 | `⌘W` · `⇧⌘W` | Đóng tab · đóng cửa sổ |
 | `⌃Tab` / `⌃⇧Tab` (hoặc `⇧⌘]` / `⇧⌘[`) | Tab kế / tab trước |
@@ -150,7 +165,7 @@ Nút `?` ở góc trên bên phải trong sổ hoặc bảng mở bảng phím t
 
 ## Dữ liệu được lưu ở đâu
 
-Thư viện nằm ở `~/Library/Application Support/InkNote/`. Nút **Lưu trên máy này** ở cuối thanh bên mở thư mục này trong Finder.
+Thư viện mặc định nằm ở `~/Library/Application Support/InkNote/`. Đổi thư mục này trong Cài đặt (⌘,); biến `INKNOTE_LIBRARY_ROOT` luôn thắng thư mục đã chọn. Nút **Lưu trên máy này** ở cuối thanh bên mở thư mục này trong Finder.
 
 Mỗi sổ là một thư mục `Notebooks/<uuid>/` chứa các file:
 
@@ -197,6 +212,9 @@ INKNOTE_LIBRARY_ROOT=/tmp/samplelib .build/debug/InkNote
 | `INKNOTE_LIBRARY_ROOT` | Dùng thư mục này làm thư viện thay cho Application Support (có tác dụng cả với bản release). Nếu thư mục không dùng được, app cảnh báo rồi dùng thư viện mặc định. |
 | `INKNOTE_SNAPSHOT_DIR` | Chỉ bản debug. App tự chạy các kịch bản giao diện, chụp cửa sổ của chính nó vào thư mục này rồi thoát. Bắt buộc phải đặt cùng `INKNOTE_LIBRARY_ROOT`; app từ chối chạy kịch bản trên thư viện thật. |
 | `INKNOTE_SNAPSHOT_ONLY` | Chỉ chạy một kịch bản: `main`, `tabs`, `switch`, `windows`, `drag`, `keep`, `tabanim`, `tabsearch`, `trash`, `clipboard`, `scale`, `shapes`, `pens`, `textmove`, `gotopage`, `viewpos`, `journal`, `lifecycle`. |
+| `INKNOTE_SETTINGS_PROBE` | Chỉ bản debug. Đường dẫn file JSON: app mở Cài đặt, tự kiểm tra rồi ghi kết quả (`true`/`false`) vào đó. Cần `INKNOTE_LIBRARY_ROOT` trỏ vào thư mục tạm; không thì từ chối (`{"refused":true}`). |
+| `INKNOTE_SETTINGS_PROBE_PHASE` | Pha của probe Cài đặt: `main` (mặc định), `login` (mô phỏng khởi động lúc đăng nhập, chế độ nền), `login-window` (đăng nhập có cửa sổ). |
+| `INKNOTE_FAKE_LOGIN_LAUNCH` | Chỉ bản debug. Đặt `1` để app coi như vừa được mở lúc đăng nhập. |
 | `INKNOTE_SNAPSHOT_APPEARANCE` | `light` hoặc `dark`: ép giao diện sáng hoặc tối khi chụp. |
 
 Ví dụ chạy kịch bản kiểm tra tính năng nhớ vị trí xem. Mỗi kịch bản in ra các dòng `SNAP …` và lưu ảnh chụp vào thư mục chỉ định:
