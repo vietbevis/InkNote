@@ -1,5 +1,7 @@
 # Vẽ trên màn hình (screen overlay): design
 
+> **Superseded** by `docs/superpowers/specs/2026-11-28-screen-overlay-design.md` (revision 2: reuse the editor's own tools). Kept for history.
+
 Date: 2026-11-25. Status: approved (user: "ok ổn, lập kế hoạch trước đi").
 
 ## Purpose

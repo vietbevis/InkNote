@@ -1,5 +1,7 @@
 # Vẽ trên màn hình (screen overlay) — Implementation Plan
 
+> **Superseded** by `docs/superpowers/plans/2026-11-28-screen-overlay.md` (revision 2: reuse the editor's own tools). Kept for history.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A transparent drawing layer over every display, with Vẽ / Dùng máy modes, a floating toolbar, study tools (pen, highlighter, lines, arrows, curves, shapes, text, stickers, counters, laser, eraser, select), a Bảng tạm, drawings kept in `overlay.json`, and "Chụp vào sổ tay".
