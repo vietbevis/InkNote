@@ -63,4 +63,5 @@ public enum ScreenOverlayHotKey {
     public static let keyCode: UInt32 = 2 // kVK_ANSI_D
     public static let carbonModifiers: UInt32 = 0x1800 // controlKey | optionKey
     public static let display = "⌃⌥D"
+    public static let registrationFailedMessage = "Không đăng ký được phím tắt ⌃⌥D — có thể ứng dụng khác đang dùng."
 }

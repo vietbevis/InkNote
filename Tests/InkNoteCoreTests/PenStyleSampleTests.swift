@@ -35,6 +35,13 @@ final class PenStyleSampleTests: XCTestCase {
         XCTAssertEqual(solidEmpty, 0)
     }
 
+    func testColoredSampleUsesColor() throws {
+        let img = try XCTUnwrap(PenStyleSample.image(for: .ballpoint, color: RGBA(1, 0, 0, 1), width: 3, scale: 2))
+        let b = bytes(img)
+        let hit = stride(from: 0, to: b.count, by: 4).contains { b[$0 + 3] == 255 && b[$0] > 200 && b[$0 + 2] < 60 }
+        XCTAssertTrue(hit)
+    }
+
     func testRenderingIsDeterministic() throws {
         for s in PenStyle.allCases {
             XCTAssertEqual(bytes(try XCTUnwrap(PenStyleSample.image(for: s, scale: 2))),

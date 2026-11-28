@@ -39,7 +39,8 @@ public enum ScreenOverlayError: LocalizedError {
 extension NotebookEditor {
     /// Mở (hoặc tạo) sổ ẩn của lớp vẽ màn hình. Sổ có sẵn mà không giải mã được thì báo lỗi và không ghi gì.
     public static func openScreenOverlay(
-        libraryRoot: URL, displays: [ScreenDisplay], penSettings: PenSettingsStore = .shared
+        libraryRoot: URL, displays: [ScreenDisplay], penSettings: PenSettingsStore = .shared,
+        appSettings: AppSettingsStore = .shared
     ) async throws -> (editor: NotebookEditor, pages: [String: UUID]) {
         let folder = ScreenOverlayStore.folder(libraryRoot: libraryRoot)
         let file = folder.appendingPathComponent("notebook.json")
@@ -55,7 +56,7 @@ extension NotebookEditor {
             try ScreenOverlayStore.writeMap(Dictionary(zip(keys, nb.pages.map(\.id)), uniquingKeysWith: { first, _ in first }), folder: folder)
         }
         let loaded = try await Task.detached(priority: .userInitiated) { try loadFromDisk(folder: folder) }.value
-        let editor = NotebookEditor(id: loaded.notebook.id, folder: folder, loaded: loaded, penSettings: penSettings)
+        let editor = NotebookEditor(id: loaded.notebook.id, folder: folder, loaded: loaded, penSettings: penSettings, appSettings: appSettings)
         editor.documentsAsImages = true
         let connected = editor.applyScreenLayout(displays)
         return (editor, connected)

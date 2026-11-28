@@ -14,6 +14,8 @@ public final class PenSettingsStore: @unchecked Sendable {
         xctestLoaded || environment["XCTestConfigurationFilePath"] != nil
             || !(environment["INKNOTE_SNAPSHOT_DIR"] ?? "").isEmpty
             || !(environment["INKNOTE_OVERLAY_PROBE"] ?? "").isEmpty
+            || !(environment["INKNOTE_SETTINGS_PROBE"] ?? "").isEmpty
+            || !(environment["INKNOTE_MENU_PROBE"] ?? "").isEmpty
     }
 
     /// Ứng dụng: `.standard`. Dưới XCTest hoặc SNAP dùng một suite tạm riêng, để test cũ dựng `NotebookEditor`
@@ -92,6 +94,20 @@ public final class PenSettingsStore: @unchecked Sendable {
     public var lastPenStyle: PenStyle? {
         get { read(PenStyle.self, Key.lastStyle) ?? pen?.style }
         set { write(newValue, Key.lastStyle) }
+    }
+
+    /// Đặt lại mọi bút theo bút mặc định (mỗi lần mở app): màu của bút mặc định cho mọi kiểu, độ dày chỉ ở kiểu mặc định
+    /// (kiểu khác về độ dày có sẵn). Bút dạ quang và màu gần đây giữ nguyên.
+    public func resetPens(to pen: DefaultPen) {
+        lock.lock(); defer { lock.unlock() }
+        for style in PenStyle.allCases {
+            let w = style == pen.style ? pen.width : DefaultPen.builtIn.width
+            write(StyleRecord(color: pen.color, width: w), Key.style(style))
+        }
+        lastPenStyle = pen.style
+        self.pen = (pen.color, CGFloat(pen.width), pen.style)
+        let s = shape
+        shape = (pen.color, s?.width ?? 2, s?.style ?? .ballpoint)
     }
 
     public func updateHighlighter(color: RGBA? = nil, width: CGFloat? = nil, current: (color: RGBA, width: CGFloat)) {

@@ -15,7 +15,7 @@ public enum PenStyleSample {
         return UUID(uuidString: "5A3F1E00-0000-4000-8000-00000000000\(i)")!
     }
 
-    public static func stroke(for style: PenStyle) -> Stroke {
+    public static func stroke(for style: PenStyle, color: RGBA = RGBA(0, 0, 0, 1), width: CGFloat = PenStyleSample.width) -> Stroke {
         let id = id(for: style)
         let n = 96
         let x0: CGFloat = 4, span = size.width - 8, mid = size.height / 2, amp: CGFloat = 9
@@ -23,12 +23,17 @@ public enum PenStyleSample {
             let t = CGFloat(i) / CGFloat(n)
             return InkPoint(x: x0 + span * t, y: mid - amp * sin(3 * .pi * t), pressure: 1)
         }
-        return Stroke(id: id, kind: .pen, color: RGBA(0, 0, 0, 1), width: width, points: pts, style: style)
+        return Stroke(id: id, kind: .pen, color: color, width: width, points: pts, style: style)
     }
 
     /// Ảnh RGBA (premultiplied) trong suốt, `scale` pixel trên point; nil nếu không tạo được bitmap.
     public static func image(for style: PenStyle, scale: CGFloat) -> CGImage? {
         render(stroke(for: style), scale: scale)
+    }
+
+    /// Cùng nét lượn S, vẽ đúng màu và độ dày (không phải ảnh template).
+    public static func image(for style: PenStyle, color: RGBA, width: CGFloat, scale: CGFloat) -> CGImage? {
+        render(stroke(for: style, color: color, width: width), scale: scale)
     }
 
     private static func render(_ stroke: Stroke, scale: CGFloat) -> CGImage? {

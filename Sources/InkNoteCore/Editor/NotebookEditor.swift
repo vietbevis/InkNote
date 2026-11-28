@@ -24,7 +24,8 @@ public final class NotebookEditor: ObservableObject {
     }
 
     /// Giá trị mặc định của một ô bút/hình chưa lưu gì.
-    private static let defaultPen: (color: RGBA, width: CGFloat, style: PenStyle) = (.ink, 2.0, .ballpoint)
+    private static let defaultPen: (color: RGBA, width: CGFloat, style: PenStyle) =
+        (DefaultPen.builtIn.color, CGFloat(DefaultPen.builtIn.width), DefaultPen.builtIn.style)
 
     // Công cụ
     @Published public var tool: Tool = .pen {
@@ -178,20 +179,25 @@ public final class NotebookEditor: ObservableObject {
     }
 
     /// Mở đồng bộ (đọc đĩa trên main) — dùng cho test/công cụ; UI dùng `open(id:library:)`.
-    public convenience init(id: UUID, library: LibraryStore, penSettings: PenSettingsStore = .shared) throws {
+    public convenience init(id: UUID, library: LibraryStore, penSettings: PenSettingsStore = .shared,
+                            appSettings: AppSettingsStore = .shared) throws {
         let folder = library.folder(for: id)
-        self.init(id: id, folder: folder, loaded: try Self.loadFromDisk(folder: folder), penSettings: penSettings)
+        self.init(id: id, folder: folder, loaded: try Self.loadFromDisk(folder: folder), penSettings: penSettings,
+                  appSettings: appSettings)
     }
 
     /// Mở sổ: đọc + giải mã trên luồng nền, chỉ dựng editor trên main.
-    public static func open(id: UUID, library: LibraryStore, penSettings: PenSettingsStore = .shared) async throws -> NotebookEditor {
+    public static func open(id: UUID, library: LibraryStore, penSettings: PenSettingsStore = .shared,
+                            appSettings: AppSettingsStore = .shared) async throws -> NotebookEditor {
         let folder = library.folder(for: id)
         let loaded = try await Task.detached(priority: .userInitiated) { try loadFromDisk(folder: folder) }.value
-        return NotebookEditor(id: id, folder: folder, loaded: loaded, penSettings: penSettings)
+        return NotebookEditor(id: id, folder: folder, loaded: loaded, penSettings: penSettings, appSettings: appSettings)
     }
 
-    init(id: UUID, folder: URL, loaded: LoadedNotebook, penSettings: PenSettingsStore = .shared) {
+    init(id: UUID, folder: URL, loaded: LoadedNotebook, penSettings: PenSettingsStore = .shared,
+         appSettings: AppSettingsStore = .shared) {
         self.penSettings = penSettings
+        textDefaults = appSettings.defaultText
         let style = penSettings.lastPenStyle ?? Self.defaultPen.style
         penStyle = style
         if let p = penSettings.pen(for: style) { penColor = p.color; penWidth = p.width }
@@ -204,6 +210,7 @@ public final class NotebookEditor: ObservableObject {
         self.assets = AssetStore(notebookFolder: folder)
         self.ioQueue = Self.ioQueue(for: folder)
         self.journalWriter = NotebookJournalWriter(folder: folder, persisted: loaded.persisted)
+        textStyle.setIfChanged(current: textDefaults.styles(in: nil), align: textDefaults.align)
     }
 
     private nonisolated(unsafe) static var ioQueues: [String: DispatchQueue] = [:]
@@ -261,6 +268,11 @@ public final class NotebookEditor: ObservableObject {
         } else {
             penSettings.updatePen(penStyle, color: color, width: width, current: (penColor, penWidth))
         }
+    }
+
+    /// Nạp lại ô bút/hình đang dùng từ kho (sau khi kho bị đặt lại), không ghi ngược.
+    public func reloadPenSlot() {
+        if tool == .shape { loadShapeSlot() } else { loadPenSlot(penSettings.lastPenStyle ?? Self.defaultPen.style) }
     }
 
     /// Nạp màu/độ dày đã nhớ của một kiểu bút (chưa có thì mặc định) mà không ghi ngược.
