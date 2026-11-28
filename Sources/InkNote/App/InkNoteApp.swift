@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pendingOpen: [URL] = []
     /// Đã dựng xong cửa sổ đầu tiên; trước đó `application(_:open:)` chỉ xếp hàng vào `pendingOpen`.
     private var didFinishLaunching = false
+    private var screenOverlayStatusItem: ScreenOverlayStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Cần khi chạy trực tiếp bằng `swift run` (chưa đóng gói .app).
@@ -21,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         manager.startTrashPurgeSchedule()   // trước khi dựng thư viện: lần vẽ đầu không còn mục quá hạn
         manager.newWindow()
         didFinishLaunching = true
+        installScreenOverlayEntryPoints()
         if !pendingOpen.isEmpty {
             let urls = pendingOpen
             pendingOpen = []
@@ -35,6 +37,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ScrollBench.runIfRequested(manager: manager)
         BoardPanBench.runIfRequested(manager: manager)
         #endif
+    }
+
+    /// ⌃⌥D và mục trên thanh menu; bỏ qua khi chạy chụp ảnh / probe (không đăng ký phím tắt thật của máy).
+    private func installScreenOverlayEntryPoints() {
+        let env = ProcessInfo.processInfo.environment
+        guard env["INKNOTE_SNAPSHOT_DIR"] == nil, env["INKNOTE_OVERLAY_PROBE"] == nil else { return }
+        let hotKeys = HotKeyCenter.shared
+        hotKeys.onPress = { ScreenOverlayController.shared.toggle() }
+        let ok = hotKeys.register(keyCode: ScreenOverlayHotKey.keyCode, modifiers: ScreenOverlayHotKey.carbonModifiers)
+        screenOverlayStatusItem = ScreenOverlayStatusItem(hotKeyRegistered: ok)
     }
 
     /// Thoát app: lưu mọi sổ ở mọi cửa sổ; có tab bận hoặc sổ lưu lỗi → huỷ thoát (xem `WindowManager.shouldTerminate`).
@@ -145,6 +157,8 @@ struct InkNoteCommands: Commands {
         }
 
         CommandGroup(before: .windowList) {
+            // Không gán `keyboardShortcut`: ⌃⌥D thuộc về phím tắt toàn hệ thống (Carbon).
+            Button("Vẽ trên màn hình (\(ScreenOverlayHotKey.display))") { ScreenOverlayController.shared.toggle() }
             Button("Tab kế") { manager.front?.selectNeighbor(1) }
                 .keyboardShortcut(.tab, modifiers: .control)
             Button("Tab trước") { manager.front?.selectNeighbor(-1) }

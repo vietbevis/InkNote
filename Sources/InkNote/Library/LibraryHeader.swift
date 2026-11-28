@@ -34,6 +34,8 @@ struct LibraryHeader: View {
                 PillButton(title: "Dọn sạch", symbol: "trash", kind: .danger, action: onEmptyTrash)
                     .disabled(!canEmptyTrash || busy)
             } else {
+                PillButton(title: "Vẽ trên màn hình", symbol: "pencil.and.scribble") { ScreenOverlayController.shared.toggle() }
+                    .help("Vẽ trên màn hình (\(ScreenOverlayHotKey.display))")
                 sortMenu
                 newMenu
             }
