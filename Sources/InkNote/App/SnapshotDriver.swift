@@ -107,6 +107,7 @@ enum SnapshotDriver {
             if shouldRun("scale") { await scaleScene(manager: manager, dir: dir) }
             if shouldRun("shapes") { await shapesScene(manager: manager, dir: dir) }
             if shouldRun("pens") { await pensScene(manager: manager, dir: dir) }
+            if shouldRun("gotopage") { await gotopageScene(manager: manager, dir: dir) }
             // `lifecycle` đóng mọi editor (`.terminateNow`): không nằm trong lượt chạy mặc định.
             if ProcessInfo.processInfo.environment[onlyVariable] == "lifecycle" { await lifecycleScene(manager: manager) }
             NSApp.terminate(nil)
@@ -2472,6 +2473,78 @@ enum SnapshotDriver {
               let png = NSBitmapImageRep(cgImage: out).representation(using: .png, properties: [:]) else { return }
         try? png.write(to: dir.appendingPathComponent("pens-style-samples.png"))
         emit("SNAP pens style-samples ok=\(styles.count)")
+    }
+
+    /// Cảnh `gotopage`: bấm số trang trên viên số trang, gõ số, Enter → tới trang đó (kẹp vào phạm vi);
+    /// Esc huỷ. Gõ số không được đổi công cụ.
+    private static func gotopageScene(manager: WindowManager, dir: URL) async {
+        guard let c = manager.windows.first else { emit("SNAP gotopage no window"); return }
+        c.window.setContentSize(NSSize(width: 1280, height: 800))
+        guard let id = try? manager.library.createNotebook(title: "GoTo — Sổ", style: .lined, size: .a4Portrait, paperColor: .white) else {
+            emit("SNAP gotopage setup ok=false"); return
+        }
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        let tab = TabModel()
+        c.insertTabAfterSelected(tab)
+        manager.open(id, in: tab)
+        for _ in 0..<80 where tab.editor == nil { await wait(0.1) }
+        guard let e = tab.editor else { emit("SNAP gotopage setup ok=false"); return }
+        c.select(tab.id)
+        await wait(1)
+        for _ in 0..<11 { e.addPage() }
+        e.goToPage(0)
+        e.tool = .pen
+        await wait(1)
+        let window = c.window
+        let count = e.notebook.pages.count
+        func send(_ type: NSEvent.EventType, _ p: NSPoint = .zero, chars: String = "", code: UInt16 = 0) {
+            let ev: NSEvent?
+            switch type {
+            case .keyDown, .keyUp:
+                ev = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                      windowNumber: window.windowNumber, context: nil, characters: chars,
+                                      charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
+            default:
+                ev = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                        pressure: type == .leftMouseUp ? 0 : 1)
+            }
+            if let ev { window.sendEvent(ev) }
+        }
+        func key(_ chars: String, code: UInt16) { send(.keyDown, chars: chars, code: code); send(.keyUp, chars: chars, code: code) }
+        func clickNumber() async {
+            let p = NSPoint(x: 723, y: 33)
+            send(.leftMouseDown, p); send(.leftMouseUp, p)
+            await wait(0.5)
+        }
+        func type(_ digits: String) async {
+            for ch in digits { key(String(ch), code: 0); await wait(0.05) }
+            await wait(0.3)
+        }
+        func log(_ tag: String) {
+            emit("SNAP gotopage \(tag) page=\(e.currentPageIndex + 1) count=\(count) tool=\(e.tool)")
+        }
+        let tool0 = e.tool
+        log("start")
+        await clickNumber()
+        await type("7")
+        capture("gotopage-editing.png", dir: dir)
+        key("\r", code: 36)
+        await wait(0.8)
+        log("enter7")
+        emit("SNAP gotopage toolUnchanged=\(e.tool == tool0)")
+        await clickNumber()
+        await type("99")
+        key("\r", code: 36)
+        await wait(0.8)
+        log("enter99")
+        await clickNumber()
+        await type("3")
+        key("\u{1b}", code: 53)
+        await wait(0.5)
+        log("esc3")
+        capture("gotopage-after.png", dir: dir)
+        emit("SNAP gotopage toolUnchanged=\(e.tool == tool0)")
     }
 
     /// Cảnh `pens`: 4 kiểu nét (đường cong S + đường thẳng), nét đứt chậm bị tẩy một phần, bảng trắng ở

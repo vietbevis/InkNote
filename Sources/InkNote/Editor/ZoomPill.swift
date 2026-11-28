@@ -49,6 +49,17 @@ struct PagePill: View {
     let editor: NotebookEditor
     @ObservedObject var cursor: PageCursor
     let count: Int
+    @State private var editing = false
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    /// Bề ngang vùng số trang: đủ cho số trang lớn nhất, để viên không đổi kích thước khi gõ.
+    private var numberWidth: CGFloat { CGFloat(max(String(count).count, 2)) * 9 + 4 }
+
+    private func commit() {
+        if let target = PageNumberInput.target(from: text, pageCount: count) { editor.goToPage(target) }
+        editing = false
+    }
 
     var body: some View {
         let index = cursor.index
@@ -56,11 +67,43 @@ struct PagePill: View {
             HStack(spacing: 0) {
                 IconButton(symbol: "chevron.up", size: 28, help: "Trang trước") { editor.goToPage(index - 1) }
                     .disabled(index <= 0)
-                Text("\(index + 1) / \(count)")
-                    .font(Theme.Fonts.number)
-                    .foregroundStyle(Theme.textPrimary)
-                    .frame(minWidth: 56)
-                    .accessibilityLabel("Trang \(index + 1) trên \(count)")
+                HStack(spacing: 4) {
+                    Group {
+                        if editing {
+                            TextField("", text: $text)
+                                .textFieldStyle(.plain)
+                                .multilineTextAlignment(.trailing)
+                                .focused($focused)
+                                .onChange(of: text) { _, new in
+                                    let clean = PageNumberInput.sanitized(new)
+                                    if clean != new { text = clean }
+                                }
+                                .onSubmit { commit() }
+                                .onExitCommand { editing = false }
+                                .onChange(of: focused) { _, now in if !now { editing = false } }
+                        } else {
+                            Text("\(index + 1)")
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    text = "\(index + 1)"
+                                    editing = true
+                                    focused = true
+                                    DispatchQueue.main.async { NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil) }
+                                }
+                                .help("Bấm để tới trang…")
+                                .accessibilityAddTraits(.isButton)
+                        }
+                    }
+                    .frame(width: numberWidth)
+                    Text("/ \(count)")
+                }
+                .font(Theme.Fonts.number)
+                .foregroundStyle(Theme.textPrimary)
+                .frame(minWidth: 56)
+                .padding(.horizontal, 4)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Trang \(index + 1) trên \(count)")
                 IconButton(symbol: "chevron.down", size: 28, help: "Trang sau") { editor.goToPage(index + 1) }
                     .disabled(index >= count - 1)
             }
