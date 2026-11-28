@@ -382,6 +382,20 @@ public final class NotebookEditor: ObservableObject {
         structureDidChange()
     }
 
+    /// Thêm trang không tạo bước undo (lớp vẽ màn hình: không có giao diện danh sách trang nên không có snapshot `.pages` bị đè).
+    func appendPagesWithoutUndo(_ pages: [Page]) {
+        guard !pages.isEmpty else { return }
+        notebook.pages.append(contentsOf: pages)
+        structureDidChange()
+    }
+
+    /// Đổi cỡ trang không tạo bước undo.
+    func resizePageWithoutUndo(_ id: UUID, to size: CGSize) {
+        guard let i = pageIndex(id), notebook.pages[i].size != size else { return }
+        notebook.pages[i].size = size
+        structureDidChange()
+    }
+
     public func undo() {
         endAllTextEditing()
         let resume = suspendGesture()
