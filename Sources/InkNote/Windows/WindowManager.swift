@@ -47,6 +47,7 @@ final class WindowManager: ObservableObject {
 
     private var frontWatch: Set<AnyCancellable> = []
     private var tabWatch: AnyCancellable?
+    private var penDefaultWatch: AnyCancellable?
     /// Theo dõi `didSave` của từng sổ đang mở (theo id sổ) để làm mới thumbnail trong thư viện.
     private var saveWatch: [UUID: AnyCancellable] = [:]
 
@@ -67,6 +68,15 @@ final class WindowManager: ObservableObject {
         self.library = library
         recentlyClosed = RecentlyClosedStore(storage: FileRecentlyClosedStorage(
             url: library.root.appendingPathComponent(Self.recentlyClosedFile)))
+        // Đổi bút mặc định trong Cài đặt: đặt lại kho bút rồi nạp lại ô bút của mọi editor đang mở. `$` phát trước khi
+        // giá trị đổi, nên dùng giá trị nhận được.
+        penDefaultWatch = AppSettingsStore.shared.$defaultPen.dropFirst().sink { [weak self] pen in
+            PenSettingsStore.shared.resetPens(to: pen)
+            for window in self?.windows ?? [] {
+                for tab in window.orderedTabs { tab.editor?.reloadPenSlot() }
+            }
+            ScreenOverlayController.shared.editor?.reloadPenSlot()
+        }
     }
 
     var activeTab: TabModel? { front?.selectedTab }
@@ -385,6 +395,26 @@ final class WindowManager: ObservableObject {
             .store(in: &frontWatch)
     }
 
+    // MARK: - Cài đặt
+
+    /// Tab Cài đặt duy nhất của cả app (không ở cửa sổ nào thì nil).
+    var settingsTab: TabModel? { windows.lazy.flatMap(\.orderedTabs).first { $0.isSettings } }
+    var isSettingsOpen: Bool { settingsTab != nil }
+
+    /// ⌘,: đã có tab Cài đặt → chọn nó và đưa cửa sổ của nó lên trước; chưa có → thêm vào cửa sổ trước (chưa có cửa sổ
+    /// nào → cửa sổ mới chỉ có tab đó). Không ghi vào "Đã đóng gần đây".
+    func showSettings() {
+        if let tab = settingsTab { reveal(tabID: tab.id); return }
+        let tab = TabModel()
+        tab.setSettings()
+        if let c = front ?? windows.first {
+            c.insertTabAfterSelected(tab)
+            reveal(tabID: tab.id)
+        } else {
+            _ = newWindow(tabs: [tab])
+        }
+    }
+
     // MARK: - Tìm tab
 
     /// Mọi tab đang mở: `front` trước, rồi các cửa sổ còn lại theo thứ tự; tab của mỗi cửa sổ theo thứ tự trên dải. Tab
@@ -397,6 +427,7 @@ final class WindowManager: ObservableObject {
                 case .library: nil
                 case .whiteboard: .whiteboard
                 case .notebook: .notebook
+                case .settings: nil
                 }
                 return TabSearch.OpenItem(id: tab.id, window: c.id, title: tab.title, kind: kind,
                                           lastViewed: c.strip.selected == tab.id ? now : tab.lastViewed)

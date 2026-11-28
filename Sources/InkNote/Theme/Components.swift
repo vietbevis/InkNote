@@ -195,6 +195,9 @@ struct WidthDot: View {
     let help: String
     let action: () -> Void
 
+    /// Đường kính chấm cho một độ dày nét (dùng chung thanh tuỳ chọn và cửa sổ Cài đặt).
+    static func diameter(forWidth w: CGFloat) -> CGFloat { min(18, w > 6 ? 4 + w * 0.6 : 3 + w * 2) }
+
     var body: some View {
         Button(action: action) {
             Circle()

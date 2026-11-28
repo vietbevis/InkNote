@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var screenOverlayStatusItem: ScreenOverlayStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        PenSettingsStore.shared.resetPens(to: AppSettingsStore.shared.defaultPen)
         // Cần khi chạy trực tiếp bằng `swift run` (chưa đóng gói .app).
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
@@ -32,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SnapshotDriver.runIfRequested(manager: manager)
         MenuProbe.runIfRequested(manager: manager)
         ScreenOverlayProbe.runIfRequested(manager: manager)
+        SettingsProbe.runIfRequested(manager: manager)
         #endif
         #if DEBUG || INKNOTE_PROBE
         ScrollBench.runIfRequested(manager: manager)
@@ -42,7 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// ⌃⌥D và mục trên thanh menu; bỏ qua khi chạy chụp ảnh / probe (không đăng ký phím tắt thật của máy).
     private func installScreenOverlayEntryPoints() {
         let env = ProcessInfo.processInfo.environment
-        guard env["INKNOTE_SNAPSHOT_DIR"] == nil, env["INKNOTE_OVERLAY_PROBE"] == nil else { return }
+        guard env["INKNOTE_SNAPSHOT_DIR"] == nil, env["INKNOTE_OVERLAY_PROBE"] == nil,
+              env["INKNOTE_SETTINGS_PROBE"] == nil else { return }
         let hotKeys = HotKeyCenter.shared
         hotKeys.onPress = { ScreenOverlayController.shared.toggle() }
         let ok = hotKeys.register(keyCode: ScreenOverlayHotKey.keyCode, modifiers: ScreenOverlayHotKey.carbonModifiers)
@@ -138,7 +141,10 @@ struct InkNoteCommands: Commands {
     private func commandTab() -> TabModel? { manager.activeTab ?? manager.ensureFront().selectedTab }
 
     var body: some Commands {
-        CommandGroup(replacing: .appSettings) {}
+        CommandGroup(replacing: .appSettings) {
+            Button("Cài đặt…") { BackgroundMode.openSettings() }
+                .keyboardShortcut(",")
+        }
 
         CommandGroup(replacing: .newItem) {
             Button("Tab mới") { manager.ensureFront().newLibraryTab() }   // chặn khi còn sheet (trong `newLibraryTab`)

@@ -6,15 +6,16 @@ import InkNoteCore
 /// của thư viện). Tab chuyển được giữa các cửa sổ, editor đi theo.
 @MainActor
 final class TabModel: ObservableObject, Identifiable {
-    enum Content { case library, opening(UUID), editor(NotebookEditor) }
+    enum Content { case library, opening(UUID), editor(NotebookEditor), settings }
 
     enum Kind {
-        case library, notebook, whiteboard
+        case library, notebook, whiteboard, settings
         var symbol: String {
             switch self {
             case .library: return "square.grid.2x2"
             case .notebook: return "book.closed"
             case .whiteboard: return "scribble.variable"
+            case .settings: return "gearshape"
             }
         }
     }
@@ -23,6 +24,7 @@ final class TabModel: ObservableObject, Identifiable {
     enum PendingClose { case backToLibrary, closeTab, closeWindow, quit }
 
     static let libraryTitle = "Thư viện"
+    static let settingsTitle = "Cài đặt"
     static let untitled = "Không tên"
     private static let sortKey = "librarySort"
 
@@ -65,7 +67,7 @@ final class TabModel: ObservableObject, Identifiable {
     /// Sổ của tab: `.opening(id)` → id, `.editor(e)` → `e.id`, `.library` → nil.
     var notebookID: UUID? {
         switch content {
-        case .library: return nil
+        case .library, .settings: return nil
         case .opening(let id): return id
         case .editor(let e): return e.id
         }
@@ -74,6 +76,20 @@ final class TabModel: ObservableObject, Identifiable {
     var isLibrary: Bool {
         if case .library = content { return true }
         return false
+    }
+
+    var isSettings: Bool {
+        if case .settings = content { return true }
+        return false
+    }
+
+    /// Tab Cài đặt (không mở sổ): tên "Cài đặt", biểu tượng bánh răng.
+    func setSettings() {
+        editorWatch = []
+        isBusy = false
+        content = .settings
+        title = Self.settingsTitle
+        kind = .settings
     }
 
     func setOpening(_ notebook: UUID, title: String, kind: Kind = .notebook) {

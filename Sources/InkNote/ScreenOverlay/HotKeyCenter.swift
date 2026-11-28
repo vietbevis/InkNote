@@ -9,11 +9,19 @@ final class HotKeyCenter {
     private static let signature: OSType = 0x494E4B4E // 'INKN'
     private var hotKeyRef: EventHotKeyRef?
     private var handlerInstalled = false
+    /// Lần `register` gần nhất bị hệ thống từ chối (Cài đặt hiện thông báo lỗi).
+    private(set) var registrationFailed = false
 
     private init() {}
 
     /// `false` khi hệ thống từ chối (thường vì ứng dụng khác đã giữ tổ hợp này).
     func register(keyCode: UInt32, modifiers: UInt32) -> Bool {
+        let ok = registerHotKey(keyCode: keyCode, modifiers: modifiers)
+        registrationFailed = !ok
+        return ok
+    }
+
+    private func registerHotKey(keyCode: UInt32, modifiers: UInt32) -> Bool {
         if !handlerInstalled {
             var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
             let status = InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in

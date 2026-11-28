@@ -54,7 +54,7 @@ struct ToolRail: View {
 }
 
 /// Đường chéo nét đứt, cùng cỡ/độ đậm với các biểu tượng 14 pt khác của thanh.
-private struct DashedGlyph: View {
+struct DashedGlyph: View {
     var body: some View {
         Path { p in
             p.move(to: CGPoint(x: 9, y: 23))

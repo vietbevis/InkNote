@@ -30,7 +30,7 @@ struct ToolOptionsBar: View {
             }
             .padding(.trailing, 4)
         case .colors:
-            if tool == .text { TextColorControls(editor: editor, style: editor.textStyle) } else { colors(for: tool) }
+            if tool == .text { TextColorControls(style: editor.textStyle, apply: { editor.applyTextStyle($0) }) } else { colors(for: tool) }
         case .widths: widths(for: tool)
         case .penStyle:
             IconMenu(symbol: editor.penStyle.symbol, help: "Kiểu nét", dashed: editor.penStyle == .dashed) {
@@ -65,10 +65,10 @@ struct ToolOptionsBar: View {
             .padding(.leading, 6)
             .help("Cỡ tẩy")
         case .textSize:
-            TextSizeControls(editor: editor, style: editor.textStyle)
-        case .textStyle: TextStyleControls(editor: editor, style: editor.textStyle)
-        case .textHighlight: TextHighlightControls(editor: editor, style: editor.textStyle)
-        case .textAlign: TextAlignControls(editor: editor, style: editor.textStyle)
+            TextSizeControls(style: editor.textStyle, apply: { editor.applyTextStyle($0) })
+        case .textStyle: TextStyleControls(style: editor.textStyle, apply: { editor.applyTextStyle($0) })
+        case .textHighlight: TextHighlightControls(style: editor.textStyle, apply: { editor.applyTextStyle($0) })
+        case .textAlign: TextAlignControls(style: editor.textStyle, apply: { editor.applyTextStyle($0) })
         case .hint:
             Text(ToolOptionsModel.hint(for: tool) ?? "")
                 .font(.system(size: 12))
@@ -132,7 +132,7 @@ struct ToolOptionsBar: View {
         let color = (tool == .highlighter ? editor.highlighterColor : editor.penColor).withAlpha(1)
         return HStack(spacing: 0) {
             ForEach(ToolOptionsModel.widths(for: tool), id: \.self) { w in
-                WidthDot(diameter: min(18, w > 6 ? 4 + w * 0.6 : 3 + w * 2),
+                WidthDot(diameter: WidthDot.diameter(forWidth: w),
                          color: dotColor(color),
                          selected: abs(current - w) < 0.01,
                          help: "Độ dày \(String(format: "%g", Double(w))) pt") {
