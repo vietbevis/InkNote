@@ -51,7 +51,7 @@ Everything revision 1 had beyond the editor's tools: stickers, counters, laser, 
 
 **Highlighter.** The editor multiplies the highlighter onto paper. Over a transparent window the window server blends normally, so on screen it is a 50 % tint. That is accepted.
 
-**Toolbar.** One non-activating `NSPanel` (level `.statusBar + 1`), dragged by its header, position remembered. Header: mode switch "Vẽ | Dùng máy", Hoàn tác, Làm lại, ⏻ Tắt. In Vẽ the rail and the options capsule show under the header. In Dùng máy only the header shows, so less of the screen is covered.
+**Toolbar.** One non-activating `NSPanel` (level `.statusBar + 1`), dragged by its header, position remembered. Header: mode switch "Vẽ | Dùng máy", Hoàn tác, Làm lại, ⏻ Tắt. Everything sits in one horizontal row of fixed height, anchored at its top-left: header, then (in Vẽ) the rail laid out horizontally (same buttons, same order), then the options capsule. Switching tools only lengthens or shortens the row's right end. In Dùng máy only the header shows, so less of the screen is covered.
 
 **Keys.** The main menu targets tab editors, so the overlay panel answers ⌘Z, ⇧⌘Z, ⌘X, ⌘C and ⌘V itself (unless a text box is being edited, which keeps its own text undo and clipboard). Everything else goes through the existing `CanvasKeys`.
 
