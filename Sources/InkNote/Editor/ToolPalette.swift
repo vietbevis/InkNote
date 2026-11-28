@@ -23,7 +23,7 @@ struct ToolPalette: View {
     }
 }
 
-private struct ToolOptionsCapsule: View {
+struct ToolOptionsCapsule: View {
     @ObservedObject var editor: NotebookEditor
     let set: ToolOptionSet
 

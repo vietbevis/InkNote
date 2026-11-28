@@ -19,6 +19,7 @@ final class ScreenOverlayController: ObservableObject {
     private(set) var openTask: Task<Void, Never>?
     /// Panel theo thứ tự màn hình (`NSScreen.screens`).
     private(set) var panels: [ScreenOverlayPanel] = []
+    private(set) var toolbarPanel: ScreenOverlayToolbarPanel?
 
     private var machine = ScreenOverlayModeMachine(lastDrawItem: .pen(.ballpoint))
     private var panelsByKey: [String: ScreenOverlayPanel] = [:]
@@ -169,6 +170,7 @@ final class ScreenOverlayController: ObservableObject {
             ordered.append(panel)
         }
         panels = ordered
+        if toolbarPanel == nil { toolbarPanel = ScreenOverlayToolbarPanel(controller: self, editor: editor) }
         apply()
     }
 
@@ -189,11 +191,13 @@ final class ScreenOverlayController: ObservableObject {
         guard machine.panelsVisible else {
             let hadKey = panels.contains { $0.isKeyWindow }
             for p in panels where p.isVisible { p.orderOut(nil) }
+            toolbarPanel?.orderOut(nil)
             if hadKey { restoreKeyboard() }
             return
         }
         // Đổi công cụ trong cùng chế độ (hoặc thêm màn hình) chỉ hiện panel còn ẩn: không giành key của thanh công cụ.
         for p in panels where !p.isVisible { p.orderFrontRegardless() }
+        if let bar = toolbarPanel, !bar.isVisible { bar.orderFrontRegardless() }
         if target == .draw, !wasDrawing {
             let front = NSWorkspace.shared.frontmostApplication
             appBeforeDraw = front == NSRunningApplication.current ? nil : front

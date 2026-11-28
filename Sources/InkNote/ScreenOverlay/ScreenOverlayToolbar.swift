@@ -1,0 +1,131 @@
+import AppKit
+import InkNoteCore
+import SwiftUI
+
+/// Thanh công cụ nổi của lớp vẽ trên màn hình: đầu thanh (công tắc Vẽ | Dùng máy, hoàn tác, tắt), và ở chế độ Vẽ
+/// có thêm đúng `ToolRail` + viên tuỳ chọn của editor.
+struct ScreenOverlayToolbar: View {
+    @ObservedObject var controller: ScreenOverlayController
+    @ObservedObject var editor: NotebookEditor
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            if controller.mode == .draw {
+                HStack(alignment: .top, spacing: 8) {
+                    ToolRail(editor: editor)
+                    options
+                }
+            }
+        }
+        .fixedSize()
+    }
+
+    private var header: some View {
+        FloatingPanel(padding: EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 6)) {
+            HStack(spacing: 8) {
+                Image(systemName: "line.3.horizontal")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                SegmentedPills(selection: modeBinding, options: [(.draw, "Vẽ"), (.useComputer, "Dùng máy")])
+                IconButton(symbol: "arrow.uturn.backward", help: "Hoàn tác (⌘Z)") { editor.undo() }
+                IconButton(symbol: "arrow.uturn.forward", help: "Làm lại (⇧⌘Z)") { editor.redo() }
+                IconButton(symbol: "power", help: "Tắt vẽ trên màn hình (⌃⌥D để bật lại)") { controller.request(.off) }
+            }
+        }
+    }
+
+    /// Dựng đúng như `ToolPalette`.
+    @ViewBuilder private var options: some View {
+        let set = ToolOptionSet(tool: editor.tool,
+                                sections: ToolOptionsModel.sections(for: editor.tool, hasSelection: editor.selection != nil,
+                                                                    selectionHasText: editor.selectionHasText))
+        if !set.sections.isEmpty {
+            ToolOptionsCapsule(editor: editor, set: set)
+                .padding(.vertical, 16)
+        }
+    }
+
+    private var modeBinding: Binding<ScreenOverlayMode> {
+        Binding(get: { controller.mode == .useComputer ? .useComputer : .draw },
+                set: { controller.request($0) })
+    }
+}
+
+/// Báo khi kích thước mong muốn của nội dung SwiftUI đổi.
+private final class ToolbarHostingView: NSHostingView<ScreenOverlayToolbar> {
+    var onContentSizeChange: (() -> Void)?
+    override func invalidateIntrinsicContentSize() {
+        super.invalidateIntrinsicContentSize()
+        onContentSizeChange?()
+    }
+    override func layout() {
+        super.layout()
+        onContentSizeChange?()
+    }
+}
+
+/// Panel chứa thanh công cụ: không kích hoạt app, nổi trên các panel vẽ, kéo được bằng nền, lớn nhỏ theo nội dung
+/// nhưng giữ nguyên góc trên-trái.
+final class ScreenOverlayToolbarPanel: NSPanel {
+    static let autosaveName = "InkNoteScreenOverlayToolbar"
+    private let host: ToolbarHostingView
+    private var resizing = false
+
+    init(controller: ScreenOverlayController, editor: NotebookEditor) {
+        host = ToolbarHostingView(rootView: ScreenOverlayToolbar(controller: controller, editor: editor))
+        host.sizingOptions = [.intrinsicContentSize, .preferredContentSize]
+        let size = host.fittingSize
+        super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        animationBehavior = .none
+        isMovableByWindowBackground = true
+        host.setFrameSize(size)
+        contentView = host
+        setContentSize(size)
+        place()
+        host.onContentSizeChange = { [weak self] in
+            // Sau lượt layout hiện tại: `fittingSize` mới mới chính xác.
+            DispatchQueue.main.async { self?.contentChanged() }
+        }
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
+    /// Vị trí đã lưu nếu còn nằm trên một màn hình đang nối; không thì 24 pt từ góc trên-trái màn hình chính.
+    /// Probe không bao giờ ghi UserDefaults thật.
+    private func place() {
+        var restored = false
+        if ProcessInfo.processInfo.environment["INKNOTE_OVERLAY_PROBE"] == nil {
+            restored = setFrameUsingName(Self.autosaveName)
+                && NSScreen.screens.contains { $0.visibleFrame.intersects(frame) }
+            setFrameAutosaveName(Self.autosaveName)
+        }
+        if !restored { placeInitially() }
+    }
+
+    private func placeInitially() {
+        guard let main = NSScreen.main ?? NSScreen.screens.first else { return }
+        setFrameTopLeftPoint(NSPoint(x: main.visibleFrame.minX + 24, y: main.visibleFrame.maxY - 24))
+    }
+
+    private func contentChanged() {
+        guard !resizing else { return }
+        let size = host.fittingSize
+        guard size.width > 0, size.height > 0, size != frame.size else { return }
+        resizing = true
+        defer { resizing = false }
+        let topLeft = NSPoint(x: frame.minX, y: frame.maxY)
+        setContentSize(size)
+        setFrameTopLeftPoint(topLeft)
+    }
+}

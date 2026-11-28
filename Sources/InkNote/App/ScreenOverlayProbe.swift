@@ -84,6 +84,29 @@ enum ScreenOverlayProbe {
         editor.select(.tool(.lasso))
         results.append(("railSelectSwitchesMode", afterHand == .useComputer && c.mode == .draw))
 
+        // Thanh công cụ nổi: hiện khi bật; ở Dùng máy vẫn nhận chuột và thấp hơn; ở Vẽ có thanh công cụ của editor.
+        var toolbarVisibleWhenOn = false
+        let bar = c.toolbarPanel
+        let drawHeight = bar?.frame.height ?? 0
+        let drawVisible = bar?.isVisible == true
+        let railHeight: CGFloat = 10 * 32
+        var shown = false
+        if let bar {
+            bar.displayIfNeeded()
+            if let img = WindowImage.capture(windowNumber: bar.windowNumber) { shown = !WindowImage.isBlank(img) }
+        }
+        results.append(("toolbarShowsEditorRail", shown && drawHeight >= railHeight))
+        editor.select(.tool(.hand))
+        try? await Task.sleep(for: .milliseconds(300))
+        let useVisible = c.toolbarPanel?.isVisible == true
+        let useHeight = c.toolbarPanel?.frame.height ?? .infinity
+        results.append(("toolbarClickableInUseComputer", c.mode == .useComputer && useVisible
+            && c.toolbarPanel?.ignoresMouseEvents == false && useHeight < drawHeight))
+        c.request(.draw)
+        try? await Task.sleep(for: .milliseconds(200))
+        results.append(("headerSwitchDraws", c.mode == .draw && editor.tool == .lasso))
+        toolbarVisibleWhenOn = drawVisible && useVisible
+
         // ⌘Z / ⇧⌘Z gửi thẳng vào panel.
         let undone = panel.performKeyEquivalent(with: key("z", mods: .command)) && strokes() == 0
         let redone = panel.performKeyEquivalent(with: key("Z", mods: [.command, .shift])) && strokes() == 1
@@ -93,9 +116,11 @@ enum ScreenOverlayProbe {
         c.request(.off)
         try? await Task.sleep(for: .milliseconds(200))
         let hidden = c.mode == .off && !c.panels.contains { $0.isVisible }
+        let barHidden = c.toolbarPanel?.isVisible == false
         c.toggle()
         await c.openTask?.value
         try? await Task.sleep(for: .milliseconds(200))
+        results.append(("toolbarVisibleWhenOn", toolbarVisibleWhenOn && barHidden))
         results.append(("offKeepsDrawings", hidden && c.mode == .draw && strokes() == 1))
     }
 
