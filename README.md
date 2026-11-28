@@ -165,9 +165,9 @@ Nút `?` ở góc trên bên phải trong sổ hoặc bảng mở bảng phím t
 
 ## Dữ liệu được lưu ở đâu
 
-Thư viện mặc định nằm ở `~/Library/Application Support/InkNote/`. Đổi thư mục này trong Cài đặt (⌘,); biến `INKNOTE_LIBRARY_ROOT` luôn thắng thư mục đã chọn. Nút **Lưu trên máy này** ở cuối thanh bên mở thư mục này trong Finder.
+Thư viện mặc định nằm ở `~/Library/Application Support/InkNote/`. Đổi thư mục này trong Cài đặt (⌘,); biến `INKNOTE_LIBRARY_ROOT` luôn thắng thư mục đã chọn. Nút **Lưu trên máy này** ở cuối thanh bên mở Cài đặt; mở thư mục này trong Finder bằng Cài đặt › Thư mục lưu sổ › **Hiện trong Finder**.
 
-Mỗi sổ là một thư mục `Notebooks/<uuid>/` chứa các file:
+Mỗi sổ là một thư mục `<uuid>/` chứa các file (trong thư mục mặc định, các thư mục này nằm dưới `Notebooks/`; thư mục bạn chọn chứa chúng trực tiếp):
 
 | File | Nội dung |
 |---|---|
