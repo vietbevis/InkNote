@@ -82,7 +82,25 @@ Dữ liệu nằm hoàn toàn trên máy của bạn, app không gửi gì ra m�
 
 ## Cài đặt
 
-Hiện chưa có bản dựng sẵn để tải, bạn tự build từ mã nguồn.
+### Tải bản dựng sẵn
+
+Bản dựng sẵn chạy trên máy Mac dùng chip Apple (M1 trở lên), macOS 14 trở lên.
+
+1. Tải file `InkNote-<phiên bản>-arm64.zip` ở trang [Releases](https://github.com/vietbevis/InkNote/releases/latest).
+2. Giải nén, rồi kéo `InkNote.app` vào thư mục **Applications**.
+3. Mở app. App chưa được Apple công chứng (notarize), nên lần đầu macOS sẽ chặn:
+   - **macOS 15 trở lên**: mở **Cài đặt hệ thống → Quyền riêng tư & Bảo mật**, kéo xuống, bấm **Vẫn mở** cạnh dòng về InkNote, rồi xác nhận.
+   - **macOS 14**: chuột phải vào `InkNote.app`, chọn **Mở**, rồi bấm **Mở** lần nữa.
+
+   Cách khác là gỡ cờ cách ly bằng Terminal:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/InkNote.app
+   ```
+
+Chỉ lần mở đầu cần làm vậy. Máy Mac chip Intel chưa có bản dựng sẵn; bạn build từ mã nguồn.
+
+### Build từ mã nguồn
 
 Cần:
 - macOS 14 Sonoma trở lên,
@@ -94,9 +112,7 @@ cd InkNote
 ./build_app.sh install        # build bản release rồi chép vào ~/Applications/InkNote.app
 ```
 
-Bỏ chữ `install` nếu bạn chỉ muốn build: app nằm ở `build/InkNote.app`.
-
-Script build cho Apple Silicon (`arm64`) và chỉ ký ad-hoc, nên app chỉ chạy trên máy đã build ra nó. Nếu mang `.app` sang máy khác, Gatekeeper sẽ chặn; khi đó chuột phải vào app, chọn **Mở**, hoặc tự build lại trên máy đó.
+Bỏ chữ `install` nếu bạn chỉ muốn build: app nằm ở `build/InkNote.app`. Script build cho Apple Silicon (`arm64`) và ký ad-hoc. Trên máy Intel, sửa `--arch arm64` trong `build_app.sh` thành `--arch x86_64`.
 
 ## Phím tắt
 
@@ -221,7 +237,7 @@ Rất hoan nghênh báo lỗi, đề xuất và pull request.
 
 ## Giới hạn đã biết
 
-- Chỉ chạy trên macOS 14 trở lên. Script build mặc định cho Apple Silicon và chỉ ký ad-hoc; chưa có bản phát hành đã ký và notarize.
+- Chỉ chạy trên macOS 14 trở lên. Bản dựng sẵn chỉ có cho Apple Silicon, ký ad-hoc và chưa notarize, nên lần đầu mở phải cho phép thủ công (xem [Cài đặt](#cài-đặt)).
 - Giao diện chỉ có tiếng Việt.
 - Không có đồng bộ iCloud. Mỗi sổ chỉ mở được ở một tab tại một thời điểm.
 - Chưa có nhận dạng chữ viết tay, và chưa tìm được nội dung bên trong sổ (thư viện chỉ tìm theo tên).
