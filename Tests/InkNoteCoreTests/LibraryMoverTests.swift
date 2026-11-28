@@ -44,6 +44,41 @@ final class LibraryMoverTests: XCTestCase {
         XCTAssertTrue(exists(source))
     }
 
+    private final class Events: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [String] = []
+        func add(_ e: String) { lock.lock(); items.append(e); lock.unlock() }
+        var all: [String] { lock.lock(); defer { lock.unlock() }; return items }
+    }
+
+    func testCommitRunsAfterCopyAndBeforeRemoval() throws {
+        let events = Events()
+        let src = source!, dst = dest
+        let names = try FileManager.default.contentsOfDirectory(atPath: src.path).filter { $0 != ".DS_Store" }
+        try LibraryMover().move(from: src, to: dst, commit: {
+            let left = (try? FileManager.default.contentsOfDirectory(atPath: src.path).filter { $0 != ".DS_Store" }) ?? []
+            let copied = (try? FileManager.default.contentsOfDirectory(atPath: dst.path)) ?? []
+            events.add("commit originals=\(left.count) copies=\(copied.count)")
+        })
+        XCTAssertEqual(events.all, ["commit originals=\(names.count) copies=\(names.count)"])
+        XCTAssertFalse(exists(source.appendingPathComponent("recently-closed.json")))
+    }
+
+    func testCommitFailureRollsBackAndKeepsOriginals() throws {
+        struct Boom: Error {}
+        let before = tree(source)
+        XCTAssertThrowsError(try LibraryMover().move(from: source, to: dest, commit: { throw Boom() }))
+        XCTAssertEqual(tree(source), before)
+        XCTAssertFalse(exists(dest))
+    }
+
+    func testCommitDoesNotRunWhenCopyFails() throws {
+        let events = Events()
+        let mover = LibraryMover(copy: { _, _ in throw CocoaError(.fileWriteUnknown) })
+        XCTAssertThrowsError(try mover.move(from: source, to: dest, commit: { events.add("commit") }))
+        XCTAssertEqual(events.all, [])
+    }
+
     func testInjectedCopyFailureRollsBack() throws {
         let before = tree(source)
         struct Boom: Error {}

@@ -21,7 +21,7 @@ public enum LibraryMoveError: LocalizedError, Equatable {
     }
 }
 
-/// Chuyển thư viện: chép hết, kiểm tra từng mục, chỉ sau đó mới xoá bản gốc. Lỗi ở bước chép/kiểm tra thì xoá các bản
+/// Chuyển thư viện: chép hết, kiểm tra từng mục, chỉ sau đó mới gọi `commit` (lưu vị trí mới) rồi xoá bản gốc. Lỗi ở bước chép/kiểm tra thì xoá các bản
 /// đã chép và để nguyên thư mục cũ. Chạy đồng bộ; gọi ngoài luồng chính.
 public struct LibraryMover: Sendable {
     public typealias Copy = @Sendable (URL, URL) throws -> Void
@@ -32,7 +32,8 @@ public struct LibraryMover: Sendable {
     }
 
     public func move(from source: URL, to destination: URL,
-                     progress: @Sendable (Double) -> Void = { _ in }) throws -> LibraryMoveResult {
+                     progress: @Sendable (Double) -> Void = { _ in },
+                     commit: @Sendable () throws -> Void = {}) throws -> LibraryMoveResult {
         let fm = FileManager.default
         var destExists: ObjCBool = false
         let existed = fm.fileExists(atPath: destination.path, isDirectory: &destExists)
@@ -70,6 +71,12 @@ public struct LibraryMover: Sendable {
                 }
             }
         } catch {
+            rollback()
+            throw error
+        }
+
+        // Mọi mục đã chép và kiểm tra xong: lưu đường dẫn mới trước khi xoá bản gốc. Lỗi ở đây thì xoá bản chép, giữ thư mục cũ.
+        do { try commit() } catch {
             rollback()
             throw error
         }

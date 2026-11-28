@@ -169,15 +169,25 @@ extension WindowManager {
             return await finish(false)
         }
 
+        let defaultRoot = LibraryStore.applicationSupportRoot()
+        let isDefault = Self.samePath(destination, defaultRoot)
         if moving {
             let sheet = LibraryMoveProgressSheet(message: Self.libraryMoveMessage)
             sheet.begin(on: sheetParent)
             let mover = currentMover()
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
-                    try mover.move(from: old, to: destination) { value in
+                    try mover.move(from: old, to: destination, progress: { value in
                         Task { @MainActor in sheet.progress = value }
-                    }
+                    }, commit: {
+                        // Lưu vị trí mới trước khi xoá bản gốc: nếu app chết giữa chừng, lần mở sau vẫn thấy đủ sổ.
+                        DispatchQueue.main.sync {
+                            MainActor.assumeIsolated {
+                                AppSettingsStore.shared.libraryPath = isDefault ? nil : destination.path
+                                self.cachedLocation = isDefault ? .applicationSupport(destination) : .stored(destination)
+                            }
+                        }
+                    })
                 }.value
                 sheet.end()
                 leftovers = result.leftovers
@@ -189,8 +199,6 @@ extension WindowManager {
             }
         }
 
-        let defaultRoot = LibraryStore.applicationSupportRoot()
-        let isDefault = Self.samePath(destination, defaultRoot)
         AppSettingsStore.shared.libraryPath = isDefault ? nil : destination.path
         library.relocate(to: destination)
         recentlyClosed.relocate(to: FileRecentlyClosedStorage(url: destination.appendingPathComponent(Self.recentlyClosedFile)))
