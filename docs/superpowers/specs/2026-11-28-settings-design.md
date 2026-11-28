@@ -6,7 +6,7 @@ User decision on defaults: **A**. Every app launch starts with the pen, colour a
 
 ## Goals
 
-1. A Settings screen opened by ⌘, (InkNote menu "Cài đặt…") and from the menu-bar item. **User decision (2026-11-28): it is not a separate window; it opens as a tab inside the current InkNote window** ("nó là 1 màn trong app hiện tại luôn"). Two sections: **Ứng dụng** and **Vẽ trên màn hình**. Changes apply immediately (no Save button).
+1. A Settings screen opened by ⌘, (InkNote menu "Cài đặt…") and from the menu-bar item. **User decisions (2026-11-28):** it is not a separate window ("nó là 1 màn trong app hiện tại luôn"), and it is not a tab of its own either. It is a pane of the Library screen, with the library sidebar still visible; clicking the sidebar's storage footer opens it ("cài đặt nên là ở màn thư viện này luôn để có sidebar như kia, không làm thành 1 tab riêng"). Two sections: **Ứng dụng** and **Vẽ trên màn hình**. Changes apply immediately (no Save button).
 2. **Default pen** (style, colour, width) and **default text format** (the options the text capsule already has: colour, size, bold, italic, underline, highlight, alignment).
 3. **Closing the last window does not quit InkNote** (checkbox).
 4. **Storage folder** can be changed, reset to the default, and shown in Finder.
@@ -58,11 +58,17 @@ It publishes changes, so the Settings UI and the app react.
 - Each new `NotebookEditor`, including the overlay editor, starts its `textDefaults` from the default text format instead of the hard-coded 16 pt / ink.
 - Changing a default in Settings while the app runs (Claude's call): the pen store is reset immediately, as at launch (current pen and all styles), and text defaults apply to editors opened afterwards. Open editors keep their in-session text defaults.
 
-### Settings tab (App)
+### Settings pane in the Library screen (App)
 
-- Settings is a tab kind in the window's custom tab bar (`TabModel.Content.settings`), titled "Cài đặt" with a gear symbol, showing a SwiftUI `SettingsView`. Only one settings tab exists app-wide.
-- ⌘, ("Cài đặt…", replacing the empty `.appSettings` group) selects the existing settings tab and brings its window forward. Otherwise it adds a settings tab to the front window, or opens a window whose only tab is Settings.
-- It closes like any tab (✕, ⌘W). It is not recorded in recently-closed, not restored on relaunch, and never blocks quitting.
+- Settings is a pane of the library view, not a tab kind. A library tab shows either a browsing section (Tất cả, Sổ tay, Bảng trắng, Gần đây, Đã xoá gần đây) or Settings in its main area. The sidebar stays visible in both cases.
+- **Entry point in the sidebar:** the storage footer at the bottom of the sidebar ("Lưu trên máy này", subtitle changed from "Mở thư mục trong Finder" to "Cài đặt"). It becomes a button that opens Settings and shows the selected state while Settings is showing. "Hiện trong Finder" stays available in Settings › Thư mục lưu sổ (Claude's call: the footer can no longer do both).
+- Clicking any sidebar section leaves Settings. While Settings shows, the library header's search, sort and new-item controls are hidden or disabled (Claude's call; the builder picks whichever fits the existing header).
+- ⌘, ("Cài đặt…", replacing the empty `.appSettings` group) and the menu-bar item's "Cài đặt…" do this:
+  - if the front window's selected tab is a library tab, it switches to Settings;
+  - otherwise, if the front window has a library tab, that tab is selected and switched to Settings;
+  - otherwise a new library tab showing Settings is added to the front window;
+  - with no window, a window opens whose library tab shows Settings.
+- The pane is per tab, like the selected section. It is not restored on relaunch: a relaunched library opens on its section, never on Settings.
 - Controls reuse the app's existing views where they fit:
   - pen style buttons with the rail's symbols;
   - the existing colour swatches and colour popover;
@@ -97,7 +103,7 @@ It publishes changes, so the Settings UI and the app react.
   - "Mở InkNote" is chosen in the menu-bar item;
   - the user launches the app again (Dock, Finder, Spotlight → `applicationShouldHandleReopen`);
   - or ⌘, is used.
-  - Any of these switches to `.regular` and opens a window (with the Settings tab for ⌘, / "Cài đặt…").
+  - Any of these switches to `.regular` and opens a window (showing Settings in the library for ⌘, / "Cài đặt…").
 - **Closing the last window:**
   - InkNote quits unless "keep running" is on, screen drawing is on, or "screen drawing ready at login" is on.
   - Claude's call for the last case: otherwise ✕ would kill the hotkey the user wants available.
@@ -135,5 +141,5 @@ It publishes changes, so the Settings UI and the app react.
   - library location resolution (env > stored > default);
   - folder classification (current / library / empty / other);
   - move with verification and rollback on an injected failure.
-- **App:** a DEBUG probe or snapshot for the Settings tab, the background-mode launch (`INKNOTE_FAKE_LOGIN_LAUNCH`), and the window lifecycle, run against a temp library.
+- **App:** a DEBUG probe or snapshot for the Settings pane, the background-mode launch (`INKNOTE_FAKE_LOGIN_LAUNCH`), and the window lifecycle, run against a temp library.
 - **Manual checklist:** real login launch, the approval flow, and moving a library to another volume.
