@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         SettingsProbe.seedIfRequested()
         #endif
         let settings = AppSettingsStore.shared
+        LoginItemModel.shared.refresh()   // chỉ đọc trạng thái: mục đăng nhập đã bị gỡ trong Cài đặt hệ thống thì cập nhật cờ
         PenSettingsStore.shared.resetPens(to: settings.defaultPen)
         let mode = AppLifecycleRules.launchMode(isLoginLaunch: isLoginLaunch, openWindowAtLogin: settings.openWindowAtLogin,
                                                 overlayReadyAtLogin: settings.overlayReadyAtLogin)
