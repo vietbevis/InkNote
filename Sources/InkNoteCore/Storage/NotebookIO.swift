@@ -21,7 +21,18 @@ public enum NotebookIO {
         stamped.journalBase = base
         let data = try JSONEncoder().encode(stamped)
         let url = folder.appendingPathComponent("notebook.json")
-        try data.write(to: url, options: .atomic)
+        // Base mới là bản duy nhất sau khi xoá journal → ghi file tạm, F_FULLFSYNC, rồi rename nguyên tử.
+        let tmp = folder.appendingPathComponent(".notebook.json.\(UUID().uuidString).tmp")
+        do {
+            try data.write(to: tmp)
+            let h = try FileHandle(forWritingTo: tmp)
+            defer { try? h.close() }
+            try NotebookJournal.fullSync(h)
+            guard Darwin.rename(tmp.path, url.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        } catch {
+            try? fm.removeItem(at: tmp)
+            throw error
+        }
         try? fm.removeItem(at: NotebookJournal.url(in: folder))
         var mirror = nb
         mirror.journalBase = nil
@@ -48,11 +59,21 @@ public enum NotebookIO {
         let base = nb.journalBase
         nb.journalBase = nil
         let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
-        var length = 0
-        if let base, let journal = try? Data(contentsOf: NotebookJournal.url(in: folder)) {
-            (nb, length) = NotebookJournal.replay(journal, base: base, onto: nb)
+        var length = 0, recovery = false
+        if let base {
+            // Chỉ "không có file" mới là không có journal; lỗi đọc khác ném ra → mở sổ thất bại, không ghi đè gì.
+            let journal: Data?
+            do {
+                journal = try Data(contentsOf: NotebookJournal.url(in: folder))
+            } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+                journal = nil
+            }
+            if let journal {
+                (nb, length, recovery) = NotebookJournal.replay(journal, base: base, onto: nb)
+            }
         }
-        return PersistedNotebook(notebook: nb, baseID: base, baseSize: data.count, baseModified: modified, journalLength: length)
+        return PersistedNotebook(notebook: nb, baseID: base, baseSize: data.count, baseModified: modified,
+                                 journalLength: length, journalNeedsRecovery: recovery)
     }
 
     public static func readMeta(from folder: URL) throws -> NotebookMeta {
@@ -63,7 +84,9 @@ public enum NotebookIO {
     /// Đổi tên: tiêu đề nằm ở cả notebook.json (nguồn chính khi mở) lẫn meta.json (danh sách), nên ghi lại cả hai.
     /// Sổ cũ chưa có meta.json cũng được ghi meta. Nặng với sổ lớn → gọi ngoài main thread. `title` đã được cắt khoảng trắng.
     public static func rename(folder: URL, to title: String) throws {
-        var nb = try read(from: folder)
+        let p = try readPersisted(from: folder)
+        if p.journalNeedsRecovery { try NotebookJournal.preserve(in: folder) }
+        var nb = p.notebook
         nb.title = title
         try write(nb, to: folder, thumbnail: nil)
     }

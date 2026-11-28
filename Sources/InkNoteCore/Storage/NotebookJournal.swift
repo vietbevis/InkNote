@@ -36,27 +36,56 @@ enum NotebookJournal {
         return d
     }
 
-    /// Replay `data` (nội dung journal.bin) lên `base`. Trả về sổ sau các bản ghi hợp lệ và độ dài phần hợp lệ
-    /// (0 = header sai/lệch base: cả file bị bỏ, lần nối sau ghi đè từ đầu).
-    static func replay(_ data: Data, base: UUID, onto notebook: Notebook) -> (notebook: Notebook, length: Int) {
+    /// Replay `data` (nội dung journal.bin) lên `base`. Trả về sổ sau các bản ghi hợp lệ, độ dài phần hợp lệ
+    /// (0 = cả file bị bỏ, lần nối sau ghi đè từ đầu) và `needsRecovery`.
+    ///
+    /// Chỉ phần đuôi có thể do ghi đứt mới được coi là rác bỏ được: frame cuối cụt chạy tới EOF, hoặc frame cuối sai
+    /// CRC kết thúc đúng EOF; header cụt; journal của base khác (crash giữa ghi base và xoá journal — nội dung đã
+    /// nằm trong base). Mọi trường hợp khác (bản ghi CRC đúng mà không giải mã/áp được, hỏng giữa file, magic/phiên
+    /// bản lạ) là dữ liệu thật: replay dừng ở đó và `needsRecovery = true` để writer giữ bản sao trước khi ghi.
+    static func replay(_ data: Data, base: UUID, onto notebook: Notebook)
+        -> (notebook: Notebook, length: Int, needsRecovery: Bool) {
         let bytes = [UInt8](data)
-        guard bytes.count >= headerSize, Data(bytes[0..<headerSize]) == header(base: base) else { return (notebook, 0) }
+        guard bytes.count >= headerSize else { return (notebook, 0, false) }
+        guard Array(bytes[0..<magic.count]) == magic, bytes[magic.count] == version else { return (notebook, 0, true) }
+        guard Data(bytes[0..<headerSize]) == header(base: base) else { return (notebook, 0, false) }
         var nb = notebook
         var off = headerSize
         let dec = JSONDecoder()
-        while bytes.count - off >= frameOverhead {
+        while off < bytes.count {
+            guard bytes.count - off >= frameOverhead else { return (nb, off, false) }     // khung cuối cụt
             let len = Int(readLE(bytes, off)), crc = readLE(bytes, off + 4)
             let start = off + frameOverhead
-            guard bytes.count - start >= len else { break }            // bản ghi cuối bị cắt
-            let payload = Data(bytes[start..<(start + len)])
-            guard crc32(payload) == crc,
-                  let rec = try? dec.decode(JournalRecord.self, from: payload) else { break }
-            var next = nb
-            guard (try? rec.apply(to: &next)) != nil else { break }
-            nb = next
-            off = start + len
+            guard bytes.count - start >= len else { return (nb, off, false) }             // bản ghi cuối cụt
+            let end = start + len
+            let payload = Data(bytes[start..<end])
+            guard crc32(payload) == crc else { return (nb, off, end != bytes.count) }
+            // Kiểm trước rồi áp tại chỗ: không chép mảng nét của trang cho mỗi bản ghi.
+            guard let rec = try? dec.decode(JournalRecord.self, from: payload), rec.isApplicable(to: nb) else {
+                return (nb, off, true)
+            }
+            rec.apply(to: &nb)
+            off = end
         }
-        return (nb, off)
+        return (nb, off, false)
+    }
+
+    /// Chép `journal.bin` sang `journal.bin.recovered-<thời điểm>` (giữ nguyên byte) trước khi bị ghi đè/xoá.
+    static func preserve(in folder: URL) throws {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd-HHmmss-SSS"
+        let dst = folder.appendingPathComponent("\(fileName).recovered-\(f.string(from: Date()))-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.copyItem(at: url(in: folder), to: dst)
+        NSLog("InkNote: journal hỏng/không áp được trong \(folder.lastPathComponent); đã giữ bản sao \(dst.lastPathComponent)")
+    }
+
+    /// Nối đuôi journal không khớp với offset writer biết (file ngắn hơn / bị xoá) → không nối, phải ghi đầy đủ.
+    struct MismatchError: Error {}
+
+    /// Đẩy dữ liệu xuống tận đĩa (F_FULLFSYNC: fsync trên macOS không xả cache của ổ); không được thì fsync.
+    static func fullSync(_ h: FileHandle) throws {
+        if fcntl(h.fileDescriptor, F_FULLFSYNC) == -1 { try h.synchronize() }
     }
 
     // MARK: CRC32 (IEEE, đa thức đảo 0xEDB88320)
@@ -101,34 +130,52 @@ struct JournalRecord: Codable {
     var pages: [Page]?
     var deltas: [PageDelta]?
 
-    struct ApplyError: Error {}
+    /// Mọi id trang mà bản ghi tham chiếu đều tồn tại (sau khi tính `order`/`pages`) → `apply` không thể hỏng giữa chừng.
+    func isApplicable(to nb: Notebook) -> Bool {
+        let existing = Set(nb.pages.lazy.map(\.id))
+        let full = (pages ?? []).map(\.id)
+        let fullSet = Set(full)
+        guard fullSet.count == full.count else { return false }
+        let result: Set<UUID>
+        if let order {
+            let os = Set(order)
+            guard os.count == order.count, fullSet.isSubset(of: os),
+                  os.allSatisfy({ existing.contains($0) || fullSet.contains($0) }) else { return false }
+            result = os
+        } else {
+            guard fullSet.isSubset(of: existing) else { return false }
+            result = existing
+        }
+        return (deltas ?? []).allSatisfy { result.contains($0.page) }
+    }
 
-    func apply(to nb: inout Notebook) throws {
+    /// Áp tại chỗ. Chỉ gọi sau `isApplicable(to:)`.
+    func apply(to nb: inout Notebook) {
         nb.modified = modified
         if let title { nb.title = title }
         if let kind { nb.kind = kind }
         if let order {
-            var byID: [UUID: Page] = [:]
-            for p in nb.pages { byID[p.id] = p }
-            for p in pages ?? [] { byID[p.id] = p }
-            nb.pages = try order.map { id in
-                guard let p = byID[id] else { throw ApplyError() }
-                return p
-            }
+            nb.pages = Self.reordered(nb.pages, order: order, replacing: pages ?? [])
         } else if let pages {
             for p in pages {
-                guard let i = nb.pages.firstIndex(where: { $0.id == p.id }) else { throw ApplyError() }
-                nb.pages[i] = p
+                if let i = nb.pages.firstIndex(where: { $0.id == p.id }) { nb.pages[i] = p }
             }
         }
         if let deltas, !deltas.isEmpty {
             var index: [UUID: Int] = [:]
             for (i, p) in nb.pages.enumerated() { index[p.id] = i }
             for d in deltas {
-                guard let i = index[d.page] else { throw ApplyError() }
-                d.apply(&nb.pages[i])
+                if let i = index[d.page] { d.apply(&nb.pages[i]) }
             }
         }
+    }
+
+    /// Hàm riêng để bảng tra được giải phóng trước khi áp delta (giữ trang tham chiếu duy nhất → sửa tại chỗ).
+    private static func reordered(_ old: [Page], order: [UUID], replacing full: [Page]) -> [Page] {
+        var byID: [UUID: Page] = [:]
+        for p in old { byID[p.id] = p }
+        for p in full { byID[p.id] = p }
+        return order.compactMap { byID[$0] }
     }
 
     /// Kết quả so trạng thái đã lưu với sổ hiện tại.
@@ -287,6 +334,8 @@ struct PersistedNotebook: Sendable {
     var baseModified: Date?
     /// Độ dài phần hợp lệ của journal.bin (gồm header); 0 = chưa có journal dùng được.
     var journalLength: Int
+    /// Journal có dữ liệu không phải đuôi ghi đứt mà không replay được → phải giữ bản sao trước lần ghi kế tiếp.
+    var journalNeedsRecovery = false
 }
 
 /// Kết quả một lần lưu qua `NotebookJournalWriter` (số byte phần sổ: bản ghi nối hoặc cả notebook.json).
@@ -326,6 +375,11 @@ final class NotebookJournalWriter: @unchecked Sendable {
     }
 
     private func saveNotebook(_ nb: Notebook) throws -> JournalSaveResult {
+        if state?.journalNeedsRecovery == true {
+            // Journal có dữ liệu không replay được: giữ bản sao trước, rồi mới ghi đầy đủ (xoá journal).
+            try NotebookJournal.preserve(in: folder)
+            return try compact(nb)
+        }
         guard let s = state, let baseID = s.baseID, onDiskMatches(s, baseID: baseID) else { return try compact(nb) }
         let rec: JournalRecord
         switch JournalRecord.diff(from: s.notebook, to: nb) {
@@ -336,7 +390,7 @@ final class NotebookJournalWriter: @unchecked Sendable {
         var bytes = s.journalLength == 0 ? NotebookJournal.header(base: baseID) : Data()
         bytes.append(NotebookJournal.frame(try JSONEncoder().encode(rec)))
         guard s.journalLength + bytes.count <= threshold(baseSize: s.baseSize) else { return try compact(nb) }
-        try append(bytes, at: s.journalLength)
+        do { try append(bytes, at: s.journalLength) } catch is NotebookJournal.MismatchError { return try compact(nb) }
         // Bản ghi đã xuống đĩa: tiến trạng thái ngay (kể cả khi ghi meta/thumb sau đó lỗi), nếu không lần sau sẽ áp lại.
         state?.notebook = nb
         state?.journalLength = s.journalLength + bytes.count
@@ -367,9 +421,11 @@ final class NotebookJournalWriter: @unchecked Sendable {
     }
 
     /// Nối `bytes` tại `offset` (cắt phần thừa sau offset tốt cuối cùng — rác của lần ghi đứt trước), rồi fsync.
-    private func append(_ bytes: Data, at offset: Int) throws {
+    /// Không bao giờ kéo dài file (tạo mới ở offset > 0, hoặc file ngắn hơn offset) → `MismatchError`.
+    func append(_ bytes: Data, at offset: Int) throws {
         let url = NotebookJournal.url(in: folder)
         if !FileManager.default.fileExists(atPath: url.path) {
+            guard offset == 0 else { throw NotebookJournal.MismatchError() }
             guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
                 throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
             }
@@ -377,11 +433,12 @@ final class NotebookJournalWriter: @unchecked Sendable {
         let h = try FileHandle(forWritingTo: url)
         defer { try? h.close() }
         let end = try h.seekToEnd()
-        if end != UInt64(offset) {
+        guard end >= UInt64(offset) else { throw NotebookJournal.MismatchError() }
+        if end > UInt64(offset) {
             try h.truncate(atOffset: UInt64(offset))
             try h.seek(toOffset: UInt64(offset))
         }
         try h.write(contentsOf: bytes)
-        try h.synchronize()
+        try NotebookJournal.fullSync(h)
     }
 }

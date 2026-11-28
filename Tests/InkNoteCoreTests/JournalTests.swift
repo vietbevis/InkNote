@@ -550,6 +550,167 @@ final class JournalTests: XCTestCase {
         XCTAssertEqual(NotebookJournal.crc32(Data()), 0)
     }
 
+    // MARK: Read errors / corruption that is not a torn tail
+
+    private func recoveredCopies(_ dir: URL) -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix(NotebookJournal.fileName + ".recovered-") }
+    }
+
+    func testUnreadableJournalFailsOpenAndLeavesJournalUntouched() throws {
+        let (lib, id, nb) = try libraryWithPendingJournal()
+        let url = journalURL(lib.folder(for: id))
+        let original = try Data(contentsOf: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path) }
+        XCTAssertThrowsError(try NotebookIO.readPersisted(from: lib.folder(for: id)), "lỗi đọc ≠ không có journal")
+        XCTAssertThrowsError(try NotebookEditor(id: id, library: lib), "mở sổ phải thất bại, không ghi gì")
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        try assertSame(try NotebookIO.read(from: lib.folder(for: id)), nb)
+    }
+
+    func testMissingJournalIsNotAnError() throws {
+        let dir = tempDir()
+        var nb = notebook()
+        try NotebookIO.write(nb, to: dir, thumbnail: nil)
+        let p = try NotebookIO.readPersisted(from: dir)
+        XCTAssertEqual(p.journalLength, 0)
+        XCTAssertFalse(p.journalNeedsRecovery)
+        _ = try writer(dir, &nb)
+    }
+
+    /// threeSaves rồi thay bản ghi thứ 2 bằng một frame CRC hợp lệ không áp được (trang lạ trong `order`).
+    private func journalWithUnapplicableMiddleRecord() throws -> (URL, [Notebook], Data) {
+        let (dir, states, sizes) = try threeSaves()
+        let data = try Data(contentsOf: journalURL(dir))
+        let bad = JournalRecord(modified: Date(), order: [UUID()])
+        var crafted = data.prefix(sizes[0])
+        crafted.append(NotebookJournal.frame(try JSONEncoder().encode(bad)))
+        crafted.append(data[sizes[1]..<sizes[2]])
+        try crafted.write(to: journalURL(dir))
+        return (dir, states, crafted)
+    }
+
+    func testUnapplicableRecordIsPreservedBeforeNextSave() throws {
+        let (dir, states, original) = try journalWithUnapplicableMiddleRecord()
+        let p = try NotebookIO.readPersisted(from: dir)
+        try assertSame(p.notebook, states[0])
+        XCTAssertTrue(p.journalNeedsRecovery)
+        XCTAssertTrue(recoveredCopies(dir).isEmpty, "chỉ đọc thì không chép gì")
+        var nb = p.notebook
+        let w = NotebookJournalWriter(folder: dir, persisted: p)
+        nb.title = "sau khi hỏng"
+        guard case .compacted = try w.save(nb, thumbnail: nil) else { return XCTFail("phải ghi đầy đủ sau khi giữ bản sao") }
+        let copies = recoveredCopies(dir)
+        XCTAssertEqual(copies.count, 1)
+        XCTAssertEqual(try copies.first.map { try Data(contentsOf: $0) }, original, "bản sao giữ nguyên byte gốc")
+        try assertSame(try NotebookIO.read(from: dir), nb)
+        // Lần lưu sau: ghi nối bình thường, không chép thêm.
+        nb.title = "tiếp"
+        guard case .appended = try w.save(nb, thumbnail: nil) else { return XCTFail() }
+        XCTAssertEqual(recoveredCopies(dir).count, 1)
+    }
+
+    func testMidFileCRCMismatchIsPreservedBeforeNextSave() throws {
+        let (dir, states, sizes) = try threeSaves()
+        var data = try Data(contentsOf: journalURL(dir))
+        data[sizes[0] + 8 + 5] ^= 0xFF          // bản ghi 2 hỏng, bản ghi 3 phía sau còn nguyên
+        try data.write(to: journalURL(dir))
+        var nb = states[0]
+        let w = try writer(dir, &nb)
+        nb.title = "x"
+        guard case .compacted = try w.save(nb, thumbnail: nil) else { return XCTFail() }
+        XCTAssertEqual(try recoveredCopies(dir).first.map { try Data(contentsOf: $0) }, data)
+        try assertSame(try NotebookIO.read(from: dir), nb)
+    }
+
+    func testTornTailIsNotPreserved() throws {
+        // Frame cuối cụt tới EOF, và frame cuối sai CRC kết thúc đúng EOF: cả hai là ghi đứt → cắt bỏ, không chép.
+        for corruptFinalCRC in [false, true] {
+            let (dir, states, sizes) = try threeSaves()
+            if corruptFinalCRC {
+                var data = try Data(contentsOf: journalURL(dir))
+                data[sizes[1] + 8 + 5] ^= 0xFF
+                try data.write(to: journalURL(dir))
+            } else {
+                let h = try FileHandle(forWritingTo: journalURL(dir))
+                try h.truncate(atOffset: UInt64(sizes[2] - 7))
+                try h.close()
+            }
+            let p = try NotebookIO.readPersisted(from: dir)
+            XCTAssertFalse(p.journalNeedsRecovery)
+            var nb = states[1]
+            let w = try writer(dir, &nb)
+            nb.title = "y"
+            guard case .appended = try w.save(nb, thumbnail: nil) else { return XCTFail() }
+            XCTAssertTrue(recoveredCopies(dir).isEmpty)
+            try assertSame(try NotebookIO.read(from: dir), nb)
+        }
+    }
+
+    func testUnknownJournalVersionIsPreservedBeforeNextSave() throws {
+        let (dir, _, _) = try threeSaves()
+        var data = try Data(contentsOf: journalURL(dir))
+        data[4] = 2                             // bản app mới hơn?
+        try data.write(to: journalURL(dir))
+        var nb = try NotebookIO.read(from: dir)
+        XCTAssertTrue(try NotebookIO.readPersisted(from: dir).journalNeedsRecovery)
+        let w = try writer(dir, &nb)
+        nb.title = "z"
+        _ = try w.save(nb, thumbnail: nil)
+        XCTAssertEqual(try recoveredCopies(dir).first.map { try Data(contentsOf: $0) }, data)
+    }
+
+    func testRenamePreservesCorruptJournal() async throws {
+        let lib = LibraryStore(root: tempDir("lib"), moveToTrash: false)
+        let id = try lib.createNotebook(title: "A", style: .lined, size: .a4Portrait, paperColor: .white)
+        let dir = lib.folder(for: id)
+        let junk = NotebookJournal.header(base: try XCTUnwrap(NotebookIO.readPersisted(from: dir).baseID))
+            + NotebookJournal.frame(Data("{\"nope\":1}".utf8)) + Data(repeating: 7, count: 40)
+        try junk.write(to: journalURL(dir))
+        await lib.rename(id, to: "B")
+        XCTAssertEqual(try NotebookIO.read(from: dir).title, "B")
+        XCTAssertEqual(try recoveredCopies(dir).first.map { try Data(contentsOf: $0) }, junk)
+    }
+
+    func testEditorPreservesCorruptJournalOnFirstSave() throws {
+        let lib = LibraryStore(root: tempDir("lib"), moveToTrash: false)
+        let id = try lib.createNotebook(title: "A", style: .lined, size: .a4Portrait, paperColor: .white)
+        let dir = lib.folder(for: id)
+        let junk = NotebookJournal.header(base: try XCTUnwrap(NotebookIO.readPersisted(from: dir).baseID))
+            + NotebookJournal.frame(Data("{\"nope\":1}".utf8)) + NotebookJournal.frame(Data("{}".utf8))
+        try junk.write(to: journalURL(dir))
+        let ed = try NotebookEditor(id: id, library: lib)
+        ed.addStroke(Fixtures.line(from: 0, to: 9, y: 9), to: ed.notebook.pages[0].id)
+        XCTAssertTrue(ed.close())
+        XCTAssertEqual(try recoveredCopies(dir).first.map { try Data(contentsOf: $0) }, junk)
+        XCTAssertEqual(try NotebookIO.read(from: dir).pages[0].strokes.count, 1)
+    }
+
+    func testAppendRefusesToExtendShortOrMissingJournal() throws {
+        let dir = tempDir()
+        let w = NotebookJournalWriter(folder: dir, persisted: nil)
+        XCTAssertThrowsError(try w.append(Data([1, 2, 3]), at: 100), "không tạo file mới ở offset > 0")
+        XCTAssertFalse(exists(journalURL(dir)))
+        try Data(repeating: 1, count: 10).write(to: journalURL(dir))
+        XCTAssertThrowsError(try w.append(Data([1, 2, 3]), at: 100), "không kéo dài file bằng số 0")
+        XCTAssertEqual(fileSize(journalURL(dir)), 10)
+    }
+
+    func testShortJournalBehindWritersBackForcesCompaction() throws {
+        let dir = tempDir()
+        var nb = notebook()
+        try NotebookIO.write(nb, to: dir, thumbnail: nil)
+        let w = try writer(dir, &nb)
+        nb.title = "1"
+        _ = try w.save(nb, thumbnail: nil)
+        try FileManager.default.removeItem(at: journalURL(dir))
+        nb.title = "2"
+        guard case .compacted = try w.save(nb, thumbnail: nil) else { return XCTFail() }
+        XCTAssertEqual(try NotebookIO.read(from: dir).title, "2")
+    }
+
     // MARK: Library operations
 
     private func libraryWithPendingJournal() throws -> (LibraryStore, UUID, Notebook) {
@@ -668,8 +829,29 @@ final class JournalTests: XCTestCase {
         let journalMS = Date().timeIntervalSince(t1) * 1000
         guard case .appended(let journalBytes) = r else { return XCTFail("phải ghi nối: \(r)") }
         XCTAssertLessThan(journalBytes, 4_000)
-        print(String(format: "JOURNAL-BENCH strokes=50000 full: %d bytes %.1f ms | journal (+1 stroke): %d bytes %.1f ms",
-                     fullBytes, fullMS, journalBytes, journalMS))
         XCTAssertEqual(try NotebookIO.read(from: dir).pages[0].strokes.count, 50_001)
+
+        // Mở sổ khi journal gần ngưỡng: base mới + 2000 bản ghi một nét (dựng thẳng, không qua diff cho nhanh).
+        try NotebookIO.write(nb, to: dir, thumbnail: nil)
+        let t2 = Date()
+        let bare = try NotebookIO.readPersisted(from: dir)
+        let openBaseMS = Date().timeIntervalSince(t2) * 1000
+        let pid = nb.pages[0].id
+        var journal = NotebookJournal.header(base: try XCTUnwrap(bare.baseID))
+        let enc = JSONEncoder()
+        for k in 0..<2000 {
+            let s = Fixtures.line(from: 0, to: 300, y: CGFloat(k), n: 40)
+            let rec = JournalRecord(modified: Date(), deltas: [PageDelta(page: pid, strokes: [.init(i: 50_001 + k, s: s)])])
+            journal.append(NotebookJournal.frame(try enc.encode(rec)))
+        }
+        try journal.write(to: journalURL(dir))
+        let t3 = Date()
+        let opened = try NotebookIO.readPersisted(from: dir)
+        let openJournalMS = Date().timeIntervalSince(t3) * 1000
+        XCTAssertEqual(opened.notebook.pages[0].strokes.count, 52_001)
+        XCTAssertEqual(opened.journalLength, journal.count)
+        print(String(format: "JOURNAL-BENCH strokes=50000 full: %d bytes %.1f ms | journal (+1 stroke): %d bytes %.1f ms"
+                     + " | open base: %.1f ms | open +2000 records (%d bytes): %.1f ms",
+                     fullBytes, fullMS, journalBytes, journalMS, openBaseMS, journal.count, openJournalMS))
     }
 }
