@@ -1,7 +1,7 @@
 import InkNoteCore
 import SwiftUI
 
-/// Mục đang xem của trang Cài đặt (nhớ khi đổi tab; probe đặt trực tiếp).
+/// Mục đang xem của trang Cài đặt (dùng chung mọi tab; probe đặt trực tiếp).
 @MainActor
 final class SettingsPage: ObservableObject {
     static let shared = SettingsPage()
@@ -9,7 +9,8 @@ final class SettingsPage: ObservableObject {
     @Published var section: Section = .app
 }
 
-/// Nội dung tab Cài đặt: tiêu đề lớn, hai mục "Ứng dụng" / "Vẽ trên màn hình", mỗi nhóm là một thẻ.
+/// Cài đặt trong vùng chính của thư viện (cạnh thanh bên, trong một ScrollView): tiêu đề lớn ở cùng chỗ tiêu đề mục
+/// thư viện, hai mục "Ứng dụng" / "Vẽ trên màn hình", mỗi nhóm là một thẻ.
 struct SettingsView: View {
     @ObservedObject var settings: AppSettingsStore
     @ObservedObject private var page = SettingsPage.shared
@@ -31,11 +32,13 @@ struct SettingsView: View {
             case .overlay: overlaySection
             }
         }
-        .frame(maxWidth: 600, alignment: .topLeading)
-        .padding(.horizontal, Theme.Space.xl)
-        .padding(.top, Theme.Chrome.tabBarHeight + Theme.Space.xxl)
+        .frame(maxWidth: 640, alignment: .topLeading)
+        // Lề như đầu trang thư viện (`LibraryHeader`): đổi giữa một mục và Cài đặt, tiêu đề không nhảy chỗ.
+        .padding(.leading, 32)
+        .padding(.trailing, 24)
+        .padding(.top, Theme.Chrome.tabBarHeight + 18)
         .padding(.bottom, 40)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: Ứng dụng

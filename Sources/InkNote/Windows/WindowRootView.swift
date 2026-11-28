@@ -84,8 +84,6 @@ struct TabContentView: View {
             case .opening:
                 LibraryView(tab: tab)
                     .overlay { BusyOverlay(message: "Đang mở sổ tay…") }
-            case .settings:
-                ScrollView { SettingsView(settings: .shared) }
             case .editor(let editor):
                 EditorView(editor: editor) { manager.backToLibrary(tab) }
                     .id(editor.id)

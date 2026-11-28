@@ -2,20 +2,22 @@ import Combine
 import Foundation
 import InkNoteCore
 
+/// Vùng chính của thư viện: các mục sổ, hoặc Cài đặt.
+enum LibraryPane { case browse, settings }
+
 /// Một tab: thư viện | đang mở sổ X | sổ đang mở. Giữ trạng thái riêng của tab (sheet sổ mới, lỗi, mục/tìm/sắp xếp
-/// của thư viện). Tab chuyển được giữa các cửa sổ, editor đi theo.
+/// của thư viện, vùng Cài đặt). Tab chuyển được giữa các cửa sổ, editor đi theo.
 @MainActor
 final class TabModel: ObservableObject, Identifiable {
-    enum Content { case library, opening(UUID), editor(NotebookEditor), settings }
+    enum Content { case library, opening(UUID), editor(NotebookEditor) }
 
     enum Kind {
-        case library, notebook, whiteboard, settings
+        case library, notebook, whiteboard
         var symbol: String {
             switch self {
             case .library: return "square.grid.2x2"
             case .notebook: return "book.closed"
             case .whiteboard: return "scribble.variable"
-            case .settings: return "gearshape"
             }
         }
     }
@@ -24,7 +26,6 @@ final class TabModel: ObservableObject, Identifiable {
     enum PendingClose { case backToLibrary, closeTab, closeWindow, quit }
 
     static let libraryTitle = "Thư viện"
-    static let settingsTitle = "Cài đặt"
     static let untitled = "Không tên"
     private static let sortKey = "librarySort"
 
@@ -41,7 +42,12 @@ final class TabModel: ObservableObject, Identifiable {
     @Published var errorMessage: String?
     /// Thông báo "Có lỗi" kèm nút "Đóng không lưu"; `action` là thao tác đã thất bại.
     @Published var closeFailure: (message: String, action: PendingClose)?
-    @Published var librarySection: LibrarySection = .all
+    /// Vùng chính của tab thư viện: xem sổ theo mục, hay Cài đặt (thanh bên vẫn hiện). Theo tab, không lưu khi mở lại app.
+    @Published var libraryPane: LibraryPane = .browse
+    /// Đặt mục (bấm một mục ở thanh bên) thì rời Cài đặt.
+    @Published var librarySection: LibrarySection = .all {
+        didSet { libraryPane = .browse }
+    }
     @Published var libraryQuery = ""
     @Published var librarySort: LibrarySort {
         didSet { UserDefaults.standard.set(librarySort.rawValue, forKey: Self.sortKey) }
@@ -67,7 +73,7 @@ final class TabModel: ObservableObject, Identifiable {
     /// Sổ của tab: `.opening(id)` → id, `.editor(e)` → `e.id`, `.library` → nil.
     var notebookID: UUID? {
         switch content {
-        case .library, .settings: return nil
+        case .library: return nil
         case .opening(let id): return id
         case .editor(let e): return e.id
         }
@@ -78,24 +84,11 @@ final class TabModel: ObservableObject, Identifiable {
         return false
     }
 
-    var isSettings: Bool {
-        if case .settings = content { return true }
-        return false
-    }
-
-    /// Tab Cài đặt (không mở sổ): tên "Cài đặt", biểu tượng bánh răng.
-    func setSettings() {
-        editorWatch = []
-        isBusy = false
-        content = .settings
-        title = Self.settingsTitle
-        kind = .settings
-    }
-
     func setOpening(_ notebook: UUID, title: String, kind: Kind = .notebook) {
         editorWatch = []
         isBusy = false
         content = .opening(notebook)
+        libraryPane = .browse   // quay về thư viện sau khi đóng sổ: xem sổ, không phải Cài đặt
         self.title = Self.displayTitle(title)
         self.kind = kind
     }

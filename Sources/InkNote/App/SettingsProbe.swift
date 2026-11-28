@@ -52,17 +52,22 @@ enum SettingsProbe {
         for _ in 0..<60 where tabA.editor == nil { try? await Task.sleep(for: .milliseconds(100)) }
         guard let editorA = tabA.editor else { results.append(("setup", false)); return }
 
-        // ⌘, qua menu chính: tab Cài đặt được chọn ở cửa sổ trước; ⌘, lần nữa vẫn chỉ một tab Cài đặt, không cửa sổ mới.
+        // ⌘, qua menu chính khi cửa sổ chỉ có tab sổ: thêm đúng một tab thư viện đang hiện Cài đặt, được chọn; ⌘, lần
+        // nữa không thêm tab, không thêm cửa sổ.
         let windowsBefore = NSApp.windows.count
+        let tabsBefore = controller.strip.count
         let handled = NSApp.mainMenu?.performKeyEquivalent(with: key(",", code: 43, mods: .command)) ?? false
         try? await Task.sleep(for: .milliseconds(500))
-        let settingsTab = manager.settingsTab
-        let selectedFirst = controller.selectedTab === settingsTab && settingsTab != nil
+        guard let settingsTab = controller.selectedTab, settingsTab !== tabA else {
+            results.append(("settingsOpensWithCommand", false)); return
+        }
+        let addedOne = controller.strip.count == tabsBefore + 1 && settingsTab.isLibrary
+            && settingsTab.libraryPane == .settings && manager.isSettingsOpen
         _ = NSApp.mainMenu?.performKeyEquivalent(with: key(",", code: 43, mods: .command))
         try? await Task.sleep(for: .milliseconds(300))
-        let count = manager.windows.flatMap(\.orderedTabs).filter(\.isSettings).count
-        results.append(("settingsOpensWithCommand", handled && selectedFirst && count == 1
-            && controller.selectedTab === settingsTab && NSApp.windows.count == windowsBefore))
+        results.append(("settingsOpensWithCommand", handled && addedOne && controller.strip.count == tabsBefore + 1
+            && controller.selectedTab === settingsTab && settingsTab.libraryPane == .settings
+            && NSApp.windows.count == windowsBefore))
 
         func shot(_ name: String) -> Bool {
             controller.window.contentView?.layoutSubtreeIfNeeded()
@@ -126,9 +131,35 @@ enum SettingsProbe {
         let ok = tabB.editor.map { $0.textDefaults.fontSize == 24 && $0.textDefaults.bold } ?? false
         results.append(("newEditorUsesDefaultText", ok && editorA.textDefaults.fontSize == 16))
 
-        // ⌘W khi tab Cài đặt đang chọn: tab Cài đặt biến mất, tab sổ A còn, cửa sổ còn mở.
+        // Bấm một mục ở thanh bên (đặt mục): rời Cài đặt, về xem sổ.
+        manager.reveal(tabID: settingsTab.id)
+        settingsTab.librarySection = .all
+        try? await Task.sleep(for: .milliseconds(300))
+        results.append(("sectionLeavesSettings", settingsTab.libraryPane == .browse && !manager.isSettingsOpen))
+
+        // Tab đang chọn là tab sổ, cửa sổ có tab thư viện → chọn tab thư viện đó và chuyển sang Cài đặt, không thêm tab.
+        manager.reveal(tabID: tabB.id)
+        let tabCount = controller.strip.count
+        manager.showSettings()
+        try? await Task.sleep(for: .milliseconds(300))
+        results.append(("settingsSelectsLibraryTab", controller.selectedTab === settingsTab
+            && settingsTab.libraryPane == .settings && controller.strip.count == tabCount))
+
+        // Tab đang chọn là tab thư viện (đang xem sổ) → chính tab đó chuyển sang Cài đặt, không thêm tab.
+        settingsTab.librarySection = .recent
+        try? await Task.sleep(for: .milliseconds(200))
+        let browsing = settingsTab.libraryPane == .browse
         manager.showSettings()
         try? await Task.sleep(for: .milliseconds(400))
+        results.append(("settingsFromLibraryTab", browsing && controller.selectedTab === settingsTab
+            && settingsTab.libraryPane == .settings && controller.strip.count == tabCount))
+
+        // Cài đặt là một vùng của tab thư viện: tab vẫn là "Thư viện" (biểu tượng, tên), không có loại tab Cài đặt.
+        let items = manager.openTabItems(now: Date())
+        results.append(("settingsStaysLibraryTab", settingsTab.kind == .library && settingsTab.title == TabModel.libraryTitle
+            && manager.windows.flatMap(\.orderedTabs).allSatisfy { $0.isLibrary || $0.editor != nil }
+            && !items.contains { $0.title == "Cài đặt" }))
+
         // Ảnh hàng "Thư mục lưu sổ" (cuối mục Ứng dụng): cuộn xuống cuối rồi chụp.
         if let scroll = largestScrollView(in: controller.window.contentView), let doc = scroll.documentView {
             let bottom = doc.isFlipped ? max(0, doc.bounds.height - scroll.contentView.bounds.height) : 0
@@ -137,11 +168,6 @@ enum SettingsProbe {
             try? await Task.sleep(for: .milliseconds(300))
             _ = shot("app-folder.png")
         }
-        let wasSelected = controller.selectedTab?.isSettings == true
-        _ = NSApp.mainMenu?.performKeyEquivalent(with: key("w", code: 13, mods: .command))
-        try? await Task.sleep(for: .milliseconds(500))
-        results.append(("cmdWClosesSettings", wasSelected && !manager.isSettingsOpen
-            && controller.tabs[tabA.id] != nil && manager.windows.contains { $0 === controller } && controller.window.isVisible))
 
         await runFolderChecks(manager: manager, controller: controller, tabA: tabA, notebookA: a,
                               outDir: shots.deletingLastPathComponent(), into: &results)
@@ -174,7 +200,8 @@ enum SettingsProbe {
         try? await Task.sleep(for: .milliseconds(500))
         let settingsWindow = manager.windows.first
         results.append(("settingsFromBackground", !BackgroundMode.isActive && manager.windows.count == 1
-            && manager.isSettingsOpen && settingsWindow?.window.isVisible == true))
+            && manager.isSettingsOpen && settingsWindow?.window.isVisible == true && settingsWindow?.strip.count == 1
+            && settingsWindow?.selectedTab?.libraryPane == .settings))
 
         settingsWindow?.window.performClose(nil)
         try? await Task.sleep(for: .milliseconds(500))

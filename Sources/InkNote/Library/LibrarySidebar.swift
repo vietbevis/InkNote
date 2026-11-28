@@ -2,11 +2,13 @@ import AppKit
 import InkNoteCore
 import SwiftUI
 
-/// Thanh bên thư viện (220 pt, vật liệu mờ): logo, các mục có đếm số, chỗ lưu ở dưới cùng.
+/// Thanh bên thư viện (220 pt, vật liệu mờ): logo, các mục có đếm số, chỗ lưu ở dưới cùng (mở Cài đặt).
+/// Đang hiện Cài đặt: không mục nào chọn, chỗ lưu chọn; bấm một mục là rời Cài đặt.
 struct LibrarySidebar: View {
     @Binding var section: LibrarySection
     let counts: [LibrarySection: Int]
-    let root: URL
+    let showsSettings: Bool
+    let onSettings: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -24,15 +26,17 @@ struct LibrarySidebar: View {
 
             VStack(spacing: 2) {
                 ForEach(LibrarySection.browsing) { s in
-                    SidebarRow(section: s, count: counts[s] ?? 0, selected: s == section) { section = s }
+                    SidebarRow(section: s, count: counts[s] ?? 0, selected: !showsSettings && s == section) { section = s }
                 }
                 Divider().padding(.vertical, 6)
-                SidebarRow(section: .trash, count: counts[.trash] ?? 0, selected: section == .trash) { section = .trash }
+                SidebarRow(section: .trash, count: counts[.trash] ?? 0, selected: !showsSettings && section == .trash) {
+                    section = .trash
+                }
             }
             .padding(.horizontal, 10)
 
             Spacer(minLength: 16)
-            StorageFooter(root: root)
+            StorageFooter(selected: showsSettings, action: onSettings)
                 .padding(10)
         }
         .frame(width: 220)
@@ -97,35 +101,38 @@ private struct SidebarRow: View {
     }
 }
 
+/// "Lưu trên máy này" · "Cài đặt": mở Cài đặt trong vùng chính (thư mục lưu sổ, bút và chữ mặc định…).
 private struct StorageFooter: View {
-    let root: URL
+    let selected: Bool
+    let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
-        Button {
-            NSWorkspace.shared.activateFileViewerSelecting([root])
-        } label: {
+        Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: "internaldrive")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.textTertiary)
+                Image(systemName: "gearshape")
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 18)
+                    .foregroundStyle(selected ? Theme.accent : Theme.textTertiary)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Lưu trên máy này")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Theme.textSecondary)
-                    Text("Mở thư mục trong Finder")
+                        .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Theme.accent : Theme.textSecondary)
+                    Text("Cài đặt")
                         .font(.system(size: 10))
-                        .foregroundStyle(Theme.textTertiary)
+                        .foregroundStyle(selected ? Theme.accent.opacity(0.8) : Theme.textTertiary)
                 }
                 Spacer(minLength: 0)
             }
             .padding(8)
             .background(RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous)
-                .fill(hovering ? Theme.hover : .clear))
+                .fill(selected ? Theme.accentSoft : (hovering ? Theme.hover : .clear)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help(root.path)
+        .help("Cài đặt (⌘,)")
+        .accessibilityLabel("Lưu trên máy này, Cài đặt")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

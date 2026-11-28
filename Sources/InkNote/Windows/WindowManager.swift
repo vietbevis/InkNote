@@ -425,22 +425,34 @@ final class WindowManager: ObservableObject {
 
     // MARK: - Cài đặt
 
-    /// Tab Cài đặt duy nhất của cả app (không ở cửa sổ nào thì nil).
-    var settingsTab: TabModel? { windows.lazy.flatMap(\.orderedTabs).first { $0.isSettings } }
+    /// Tab thư viện đang hiện Cài đặt (cửa sổ trước trước); không có thì nil.
+    var settingsTab: TabModel? {
+        let ordered = (front.map { [$0] } ?? []) + windows.filter { $0 !== front }
+        return ordered.lazy.flatMap(\.orderedTabs).first { $0.isLibrary && $0.libraryPane == .settings }
+    }
     var isSettingsOpen: Bool { settingsTab != nil }
 
-    /// ⌘,: đã có tab Cài đặt → chọn nó và đưa cửa sổ của nó lên trước; chưa có → thêm vào cửa sổ trước (chưa có cửa sổ
-    /// nào → cửa sổ mới chỉ có tab đó). Không ghi vào "Đã đóng gần đây".
+    /// ⌘, / "Cài đặt…": Cài đặt là một vùng của tab thư viện (thanh bên vẫn hiện). Tab đang chọn của cửa sổ trước là tab
+    /// thư viện → chuyển nó sang Cài đặt; không thì chọn tab thư viện đầu tiên của cửa sổ đó; không có thì thêm một tab
+    /// thư viện; chưa có cửa sổ nào → cửa sổ mới với một tab thư viện đang hiện Cài đặt. Luôn đưa cửa sổ lên trước.
     func showSettings() {
-        if let tab = settingsTab { reveal(tabID: tab.id); return }
-        let tab = TabModel()
-        tab.setSettings()
-        if let c = front ?? windows.first {
-            c.insertTabAfterSelected(tab)
-            reveal(tabID: tab.id)
-        } else {
-            _ = newWindow(tabs: [tab])
+        guard let c = front ?? windows.first else {
+            let tab = TabModel()
+            tab.libraryPane = .settings
+            newWindow(tabs: [tab])
+            return
         }
+        let tab: TabModel
+        if let selected = c.selectedTab, selected.isLibrary {
+            tab = selected
+        } else if let library = c.orderedTabs.first(where: \.isLibrary) {
+            tab = library
+        } else {
+            tab = TabModel()
+            c.insertTabAfterSelected(tab)
+        }
+        tab.libraryPane = .settings
+        reveal(tabID: tab.id)
     }
 
     // MARK: - Tìm tab
@@ -455,7 +467,6 @@ final class WindowManager: ObservableObject {
                 case .library: nil
                 case .whiteboard: .whiteboard
                 case .notebook: .notebook
-                case .settings: nil
                 }
                 return TabSearch.OpenItem(id: tab.id, window: c.id, title: tab.title, kind: kind,
                                           lastViewed: c.strip.selected == tab.id ? now : tab.lastViewed)

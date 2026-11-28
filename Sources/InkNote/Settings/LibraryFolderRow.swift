@@ -60,7 +60,7 @@ struct LibraryFolderRow: View {
         }
     }
 
-    /// Cửa sổ giữ tab Cài đặt: sheet chọn thư mục và sheet tiến độ gắn vào đó.
+    /// Cửa sổ đang hiện Cài đặt: sheet chọn thư mục và sheet tiến độ gắn vào đó.
     private var window: NSWindow? {
         hostWindow ?? manager.settingsTab.flatMap { manager.controller(containing: $0.id)?.window }
     }

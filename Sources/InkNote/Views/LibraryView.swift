@@ -27,6 +27,8 @@ struct LibraryView: View {
     }
 
     private var section: LibrarySection { tab.librarySection }
+    /// Vùng chính đang hiện Cài đặt (đầu trang thư viện ẩn, các mục ở thanh bên không chọn).
+    private var showsSettings: Bool { tab.libraryPane == .settings }
     private var query: String { tab.libraryQuery }
     private var sort: LibrarySort { tab.librarySort }
     /// Tác vụ thư viện đang chạy (ở bất kỳ tab nào) → khoá tạo, nhập, đổi tên, nhân bản, xoá.
@@ -64,45 +66,17 @@ struct LibraryView: View {
         let inTrash = section == .trash
         let now = Date()
         HStack(spacing: 0) {
-            LibrarySidebar(section: $tab.librarySection, counts: counts, root: library.root)
-            VStack(spacing: 0) {
-                LibraryHeader(section: section, count: inTrash ? trash.count : items.count,
-                              query: $tab.libraryQuery, sort: $tab.librarySort,
-                              busy: libraryBusy, overlayBlocked: manager.isChangingLibrary,
-                              onNewNotebook: newNotebook, onNewWhiteboard: newWhiteboard, onImport: importDocument,
-                              canEmptyTrash: !library.trashed.isEmpty, onEmptyTrash: { confirmEmptyTrash = true })
-                if inTrash ? trash.isEmpty : items.isEmpty {
-                    LibraryEmptyState(section: section, query: debouncedQuery,
-                                      onNewNotebook: newNotebook, onNewWhiteboard: newWhiteboard,
-                                      onImport: importDocument, onClearSearch: { tab.libraryQuery = "" })
-                } else if inTrash {
-                    LibraryGrid(items: trash) { item in
-                        TrashCard(item: item, thumbnailURL: library.trashThumbnailURL(for: item.id),
-                                  version: library.thumbnailVersion, now: now, actions: trashActions(for: item))
-                    }
+            LibrarySidebar(section: $tab.librarySection, counts: counts, showsSettings: showsSettings,
+                           onSettings: { tab.libraryPane = .settings })
+            Group {
+                if showsSettings {
+                    ScrollView { SettingsView(settings: .shared) }
                 } else {
-                    LibraryGrid(items: items) { nb in
-                        NotebookCard(meta: nb, thumbnailURL: library.thumbnailURL(for: nb.id),
-                                     version: library.thumbnailVersion, actions: actions(for: nb))
-                    }
+                    browsePane(items: items, trash: trash, inTrash: inTrash, now: now)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.canvasBackground)
-            // Thả file vào thư viện: mỗi tài liệu → một sổ, mọi ảnh → một bảng trắng.
-            .dropDestination(for: URL.self) { urls, _ in
-                manager.importDroppedFiles(urls, from: tab)
-                return !urls.isEmpty
-            } isTargeted: { dropTargeted = $0 }
-            .overlay {
-                if dropTargeted {
-                    RoundedRectangle(cornerRadius: Theme.Radius.md)
-                        .fill(Theme.accentSoft.opacity(0.35))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).stroke(Theme.accent, lineWidth: 2))
-                        .padding(8)
-                        .allowsHitTesting(false)
-                }
-            }
         }
         .onAppear { recompute(rebuildIndex: true) }
         .onChange(of: library.notebooks) { recompute(rebuildIndex: true) }
@@ -145,6 +119,48 @@ struct LibraryView: View {
             Button("Dọn sạch", role: .destructive) { manager.emptyTrash(from: tab) }
         } message: {
             Text("\(library.trashed.count) mục sẽ rời InkNote và được chuyển vào Thùng rác của macOS.")
+        }
+    }
+
+    /// Đầu trang + lưới thẻ / trạng thái trống của mục đang chọn; nhận file thả vào để nhập.
+    private func browsePane(items: [NotebookMeta], trash: [TrashedNotebook], inTrash: Bool, now: Date) -> some View {
+        VStack(spacing: 0) {
+            LibraryHeader(section: section, count: inTrash ? trash.count : items.count,
+                          query: $tab.libraryQuery, sort: $tab.librarySort,
+                          busy: libraryBusy, overlayBlocked: manager.isChangingLibrary,
+                          onNewNotebook: newNotebook, onNewWhiteboard: newWhiteboard, onImport: importDocument,
+                          canEmptyTrash: !library.trashed.isEmpty, onEmptyTrash: { confirmEmptyTrash = true })
+            if inTrash ? trash.isEmpty : items.isEmpty {
+                LibraryEmptyState(section: section, query: debouncedQuery,
+                                  onNewNotebook: newNotebook, onNewWhiteboard: newWhiteboard,
+                                  onImport: importDocument, onClearSearch: { tab.libraryQuery = "" })
+            } else if inTrash {
+                LibraryGrid(items: trash) { item in
+                    TrashCard(item: item, thumbnailURL: library.trashThumbnailURL(for: item.id),
+                              version: library.thumbnailVersion, now: now, actions: trashActions(for: item))
+                }
+            } else {
+                LibraryGrid(items: items) { nb in
+                    NotebookCard(meta: nb, thumbnailURL: library.thumbnailURL(for: nb.id),
+                                 version: library.thumbnailVersion, actions: actions(for: nb))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.canvasBackground)
+        // Thả file vào thư viện: mỗi tài liệu → một sổ, mọi ảnh → một bảng trắng.
+        .dropDestination(for: URL.self) { urls, _ in
+            manager.importDroppedFiles(urls, from: tab)
+            return !urls.isEmpty
+        } isTargeted: { dropTargeted = $0 }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: Theme.Radius.md)
+                    .fill(Theme.accentSoft.opacity(0.35))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md).stroke(Theme.accent, lineWidth: 2))
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
         }
     }
 

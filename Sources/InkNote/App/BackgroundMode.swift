@@ -12,7 +12,7 @@ enum BackgroundMode {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    /// Chỉ vào nền khi không còn cửa sổ InkNote nào (kể cả tab Cài đặt, vì nó nằm trong một cửa sổ).
+    /// Chỉ vào nền khi không còn cửa sổ InkNote nào (kể cả cửa sổ đang hiện Cài đặt).
     static func enterIfIdle() {
         guard WindowManager.shared.windows.isEmpty else { return }
         enter()
