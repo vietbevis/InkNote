@@ -107,6 +107,7 @@ enum SnapshotDriver {
             if shouldRun("scale") { await scaleScene(manager: manager, dir: dir) }
             if shouldRun("shapes") { await shapesScene(manager: manager, dir: dir) }
             if shouldRun("pens") { await pensScene(manager: manager, dir: dir) }
+            if shouldRun("textmove") { await textmoveScene(manager: manager, dir: dir) }
             if shouldRun("gotopage") { await gotopageScene(manager: manager, dir: dir) }
             // `lifecycle` đóng mọi editor (`.terminateNow`): không nằm trong lượt chạy mặc định.
             if ProcessInfo.processInfo.environment[onlyVariable] == "lifecycle" { await lifecycleScene(manager: manager) }
@@ -2821,6 +2822,71 @@ enum SnapshotDriver {
         await wait(0.5)
         let addedU = (eb.notebook.pages.first?.elements.count ?? 0) - beforeU
         emit("SNAP clipboard menu-cmdV-unfocused handled=\(handledU) added=\(addedU)")
+    }
+
+    /// Dời hộp chữ đang soạn bằng cách kéo dải lề (sự kiện chuột thật qua `NSWindow.sendEvent`) trên sổ tay và bảng trắng:
+    /// log `SNAP textmove …`, ảnh `textmove-<loại>-hover.png` (con trỏ ở dải lề) và `textmove-<loại>-moved.png`.
+    private static func textmoveScene(manager: WindowManager, dir: URL) async {
+        guard let c = manager.windows.first else { emit("SNAP textmove no window"); return }
+        let library = manager.library
+        c.window.setContentSize(NSSize(width: 1280, height: 800))
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        guard let a = try? library.createNotebook(title: "Textmove — Sổ", style: .blank, size: .a4Portrait, paperColor: .white),
+              let b = try? library.createWhiteboard(title: "Textmove — Bảng") else { emit("SNAP textmove setup ok=false"); return }
+        for (kind, id) in [("page", a), ("board", b)] {
+            let tab = TabModel()
+            c.insertTabAfterSelected(tab)
+            manager.open(id, in: tab)
+            for _ in 0..<80 where tab.editor == nil { await wait(0.1) }
+            guard let e = tab.editor, let pid = e.notebook.pages.first?.id else { emit("SNAP textmove \(kind) setup ok=false"); continue }
+            c.select(tab.id)
+            await wait(1)
+            let el = PageElement(frame: CGRect(x: 200, y: 240, width: 260, height: 50),
+                                 content: .text(TextContent(string: "Kéo lề để dời hộp chữ", fontSize: 20, color: .ink)))
+            e.mutatePage(pid) { $0.elements.append(el) }
+            e.tool = .text
+            await wait(0.8)
+            guard let root = selectedContentView(of: c.window) else { continue }
+            var found: NSView?
+            func walk(_ v: NSView) { if found == nil, v is PageCanvasView || v is WhiteboardView { found = v }; v.subviews.forEach(walk) }
+            walk(root)
+            guard let v = found, let window = v.window, let content = window.contentView else { emit("SNAP textmove \(kind) no canvas"); continue }
+            let mid = CGPoint(x: el.frame.midX, y: el.frame.midY)
+            (v as? PageCanvasView)?.beginTextEditing(existing: el, at: mid)
+            (v as? WhiteboardView)?.beginTextEditing(existing: el, at: mid)
+            let current: () -> NSTextView? = { (v as? PageCanvasView)?.textView ?? (v as? WhiteboardView)?.editingTextView }
+            guard let tv = current(), let host = tv.superview else { emit("SNAP textmove \(kind) no text view"); continue }
+            let range = NSRange(location: 3, length: 5)
+            tv.setSelectedRange(range)
+            await wait(0.5)
+            func send(_ t: NSEvent.EventType, _ p: NSPoint) {
+                guard let ev = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                                  pressure: t == .leftMouseUp ? 0 : 1) else { return }
+                window.sendEvent(ev)
+            }
+            let before = tv.frame
+            let bp = CGPoint(x: before.midX, y: before.minY + TextMetrics.boxPadding.height / 2)
+            let start = host.convert(bp, to: nil)
+            let hitBand = content.hitTest(content.superview?.convert(start, from: nil) ?? start).map { String(describing: type(of: $0)) } ?? "nil"
+            send(.mouseMoved, start)
+            await wait(0.3)
+            capture("textmove-\(kind)-hover.png", dir: dir)
+            send(.leftMouseDown, start)
+            for i in 1...3 { send(.leftMouseDragged, NSPoint(x: start.x + CGFloat(40 * i), y: start.y - CGFloat(25 * i))) }
+            send(.leftMouseUp, NSPoint(x: start.x + 120, y: start.y - 75))
+            let after = tv.frame
+            let editing = current() === tv && tv.superview != nil && window.firstResponder === tv && tv.selectedRange() == range
+            await wait(0.4)
+            capture("textmove-\(kind)-moved.png", dir: dir)
+            (v as? PageCanvasHost)?.commitTextEditing()
+            let committed = e.page(pid)?.elements.first { $0.id == el.id }?.frame ?? .null
+            e.undo()
+            let undone = e.page(pid)?.elements.first { $0.id == el.id }?.frame ?? .null
+            let steps = undone == el.frame ? 1 : 0
+            emit("SNAP textmove \(kind) hit=\(hitBand) before=\(before) after=\(after) editing=\(editing) committed=\(committed) undo=\(steps)")
+            await wait(0.4)
+        }
     }
 
     private static func emit(_ line: String) {

@@ -850,6 +850,7 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
         let tv = RichTextView(frame: .zero)
         RichTextEditing.configure(tv, content: editingContent, zoom: 1, paper: page?.paperColor.nsColor ?? .white, insertionColor: Theme.NS.accent)
         tv.resizeHandle = makeResizeHandle()
+        tv.moveBand = makeMoveBand(for: tv.resizeHandle)
         RichTextEditing.layout(tv, textFrame: editingFrame, scale: 1, pointSize: 1 / camera.zoom)
         tv.delegate = self
         tv.styleHandler = { [weak self] change in self?.editor?.applyTextStyle(change) }
@@ -873,6 +874,14 @@ final class WhiteboardView: NSView, NSTextViewDelegate, PageCanvasHost {
             self.redraw(old.union(tv.frame).insetBy(dx: -slop, dy: -slop))
         }
         return h
+    }
+
+    /// Dải lề của ô soạn: kéo = dời ô (cùng đường cập nhật `editingFrame` như đổi cỡ; chốt chung nội dung khi kết thúc soạn,
+    /// một bước hoàn tác). Bấm không kéo không đổi gì.
+    private func makeMoveBand(for handle: TextResizeHandleView?) -> TextMoveBandView {
+        let b = TextMoveBandView()
+        b.onMove = handle?.onResize
+        return b
     }
 
     // MARK: Style (PageCanvasHost)

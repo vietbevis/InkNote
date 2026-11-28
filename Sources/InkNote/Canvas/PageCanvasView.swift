@@ -582,6 +582,7 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
         let tv = RichTextView(frame: editingFrame)
         RichTextEditing.configure(tv, content: editingContent, zoom: 1, paper: page.paperColor.nsColor, insertionColor: Theme.NS.accent)
         tv.resizeHandle = makeResizeHandle()
+        tv.moveBand = makeMoveBand(for: tv.resizeHandle)
         RichTextEditing.layout(tv, textFrame: editingFrame, scale: 1, pointSize: 1 / magnification)
         tv.delegate = self
         tv.styleHandler = { [weak self] change in self?.editor?.applyTextStyle(change) }
@@ -605,6 +606,14 @@ final class PageCanvasView: NSView, NSTextViewDelegate, PageCanvasHost {
             self.setNeedsDisplay(old.union(tv.frame).insetBy(dx: -self.chromeSlop, dy: -self.chromeSlop))
         }
         return h
+    }
+
+    /// Dải lề của ô soạn: kéo = dời ô (cùng đường cập nhật `editingFrame` như đổi cỡ; chốt chung nội dung khi kết thúc soạn,
+    /// một bước hoàn tác). Bấm không kéo không đổi gì.
+    private func makeMoveBand(for handle: TextResizeHandleView?) -> TextMoveBandView {
+        let b = TextMoveBandView()
+        b.onMove = handle?.onResize
+        return b
     }
 
     /// Lề vẽ lại quanh ô soạn: nửa tay nắm (5 pt màn hình) + khử răng cưa, đổi theo độ phóng.

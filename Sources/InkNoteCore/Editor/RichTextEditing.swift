@@ -13,16 +13,32 @@ public final class RichTextView: NSTextView {
         }
     }
 
+    /// Dải lề trong (giữa viền đứt và chữ): kéo để dời cả ô. View anh em nằm trên text view, dưới tay nắm đổi cỡ.
+    public var moveBand: TextMoveBandView? {
+        didSet {
+            guard oldValue !== moveBand else { return }
+            oldValue?.removeFromSuperview()
+            moveBand?.textView = self
+            attachResizeHandle()
+        }
+    }
+
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
         attachResizeHandle()
     }
 
     private func attachResizeHandle() {
-        guard let h = resizeHandle else { return }
-        guard let sv = superview else { h.removeFromSuperview(); return }
-        sv.addSubview(h, positioned: .above, relativeTo: self)
-        h.place()
+        guard let sv = superview else { moveBand?.removeFromSuperview(); resizeHandle?.removeFromSuperview(); return }
+        // Thứ tự từ dưới lên: text view, dải dời, tay nắm đổi cỡ (tay nắm giữ ưu tiên ở góc).
+        if let b = moveBand {
+            sv.addSubview(b, positioned: .above, relativeTo: self)
+            b.place()
+        }
+        if let h = resizeHandle {
+            sv.addSubview(h, positioned: .above, relativeTo: moveBand ?? self)
+            h.place()
+        }
     }
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -141,6 +157,82 @@ public final class TextResizeHandleView: NSView {
     }
 }
 
+/// Dải lề trong của ô đang soạn (khoảng giữa viền đứt và chữ): kéo = dời cả ô, chữ giữ focus và vùng chọn.
+/// Cùng cách làm với `TextResizeHandleView` (view riêng không nhận first responder). Chỉ trúng ở dải lề
+/// (`RichTextEditing.hitsBand`): chữ vẫn nhận con trỏ/bôi đen, tay nắm góc giữ ưu tiên.
+public final class TextMoveBandView: NSView {
+    /// Khung chữ mới (toạ độ superview) sau mỗi bước kéo, và khung text view trước đó (để vẽ lại vùng cũ).
+    public var onMove: ((_ textFrame: CGRect, _ oldChrome: CGRect) -> Void)?
+    /// Thả chuột sau khi bấm/kéo; `moved` = có dời thật không (bấm không kéo → false).
+    public var onEnd: ((_ moved: Bool) -> Void)?
+
+    public internal(set) weak var textView: NSTextView?
+    public internal(set) var scale: CGFloat = 1
+    public internal(set) var pointSize: CGFloat = 1
+    private var drag: (original: CGRect, from: CGPoint, moved: Bool)?
+    public var isDragging: Bool { drag != nil }
+
+    public override var isFlipped: Bool { true }
+    public override var acceptsFirstResponder: Bool { false }
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    public override var mouseDownCanMoveWindow: Bool { false }
+
+    /// Con trỏ khi rê lên dải / khi đang kéo (cùng bộ bàn tay với công cụ tay).
+    public static var hoverCursor: NSCursor { .openHand }
+    public static var dragCursor: NSCursor { .closedHand }
+
+    func place() {
+        guard let tv = textView else { return }
+        frame = tv.frame
+        window?.invalidateCursorRects(for: self)
+    }
+
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, let tv = textView, tv.superview === superview,
+              RichTextEditing.hitsBand(point, chrome: tv.frame, pointSize: pointSize, scale: scale) else { return nil }
+        return self
+    }
+
+    /// Bốn dải riêng (không phủ chữ) → con trỏ bàn tay chỉ hiện trên lề, chữ giữ con trỏ I-beam.
+    public override func resetCursorRects() {
+        guard let tv = textView else { return }
+        let o = RichTextEditing.padding(scale: scale)
+        for r in RichTextEditing.bandRects(chrome: CGRect(origin: .zero, size: tv.frame.size), padding: o) {
+            addCursorRect(r, cursor: Self.hoverCursor)
+        }
+    }
+
+    private func location(_ event: NSEvent) -> CGPoint? {
+        superview?.convert(event.locationInWindow, from: nil)
+    }
+
+    public override func mouseDown(with event: NSEvent) {
+        guard let tv = textView, let p = location(event) else { return }
+        drag = (RichTextEditing.textFrame(of: tv, scale: scale), p, false)
+        Self.dragCursor.set()
+    }
+
+    public override func mouseDragged(with event: NSEvent) {
+        guard var d = drag, let tv = textView, let p = location(event) else { return }
+        let dx = p.x - d.from.x, dy = p.y - d.from.y
+        guard d.moved || dx != 0 || dy != 0 else { return }
+        d.moved = true
+        drag = d
+        let old = tv.frame
+        let f = d.original.offsetBy(dx: dx, dy: dy)
+        RichTextEditing.layout(tv, textFrame: f, scale: scale, pointSize: pointSize)
+        onMove?(f, old)
+        Self.dragCursor.set()
+    }
+
+    public override func mouseUp(with event: NSEvent) {
+        guard let d = drag else { return }
+        drag = nil
+        Self.hoverCursor.set()
+        onEnd?(d.moved)
+    }
+}
+
 /// Lớp phủ trong suốt của bảng trắng chứa ô soạn chữ. `bounds` = vùng thế giới đang nhìn, nên NSTextView bên trong
 /// có toạ độ và cỡ chữ thế giới (như trang sổ tay trong NSScrollView phóng to) và được phóng bằng bounds — bố cục
 /// chữ khi soạn trùng hệ với CoreText khi chốt ở mọi zoom. Bấm ngoài ô soạn đi thẳng xuống canvas.
@@ -209,6 +301,11 @@ public enum RichTextEditing {
             h.pointSize = pointSize
             h.place()
         }
+        if let b = (tv as? RichTextView)?.moveBand {
+            b.scale = scale
+            b.pointSize = pointSize
+            b.place()
+        }
     }
 
     /// Khung chữ (không gồm lề) của text view đang soạn, theo toạ độ superview.
@@ -230,6 +327,22 @@ public enum RichTextEditing {
         let text = chrome.insetBy(dx: o.width, dy: o.height)
         if text.contains(p) { return false }
         return handleRect(chrome: chrome, pointSize: pointSize).insetBy(dx: -4 * pointSize, dy: -4 * pointSize).contains(p)
+    }
+
+    /// Điểm `p` (toạ độ của `chrome`) có nằm trong dải lề không: trong khung soạn, ngoài khung chữ và không trúng tay nắm.
+    public static func hitsBand(_ p: CGPoint, chrome: CGRect, pointSize: CGFloat, scale: CGFloat = 1) -> Bool {
+        let o = padding(scale: scale)
+        guard chrome.contains(p), !chrome.insetBy(dx: o.width, dy: o.height).contains(p) else { return false }
+        return !hitsHandle(p, chrome: chrome, pointSize: pointSize, scale: scale)
+    }
+
+    /// Bốn dải lề (trên, dưới, trái, phải; không chồng nhau) của khung `chrome` với lề `padding`.
+    static func bandRects(chrome: CGRect, padding o: CGSize) -> [CGRect] {
+        let w = min(o.width, chrome.width / 2), h = min(o.height, chrome.height / 2)
+        return [CGRect(x: chrome.minX, y: chrome.minY, width: chrome.width, height: h),
+                CGRect(x: chrome.minX, y: chrome.maxY - h, width: chrome.width, height: h),
+                CGRect(x: chrome.minX, y: chrome.minY + h, width: w, height: chrome.height - 2 * h),
+                CGRect(x: chrome.maxX - w, y: chrome.minY + h, width: w, height: chrome.height - 2 * h)]
     }
 
     /// Chiều cao nội dung (đơn vị text view, cộng lề dưới 4 pt trang như `TextMetrics.contentHeight`) đo bằng
