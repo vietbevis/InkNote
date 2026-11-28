@@ -2,23 +2,27 @@ import AppKit
 import InkNoteCore
 import SwiftUI
 
-/// Thanh công cụ nổi của lớp vẽ trên màn hình: đầu thanh (công tắc Vẽ | Dùng máy, hoàn tác, tắt), và ở chế độ Vẽ
-/// có thêm đúng `ToolRail` + viên tuỳ chọn của editor.
+/// Thanh công cụ nổi của lớp vẽ trên màn hình, một hàng ngang: đầu thanh (công tắc Vẽ | Dùng máy, hoàn tác, tắt),
+/// và ở chế độ Vẽ thêm đúng `ToolRail` (nằm ngang) + viên tuỳ chọn của editor.
+/// Hàng cao cố định và neo trái: đổi công cụ chỉ làm đuôi bên phải (viên tuỳ chọn) dài/ngắn lại, phần trước không xê dịch.
 struct ScreenOverlayToolbar: View {
     @ObservedObject var controller: ScreenOverlayController
     @ObservedObject var editor: NotebookEditor
 
+    static let rowHeight: CGFloat = 44
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        HStack(alignment: .center, spacing: 8) {
             header
             if controller.mode == .draw {
-                HStack(alignment: .top, spacing: 8) {
-                    ToolRail(editor: editor)
-                    options
-                }
+                ToolRail(editor: editor, axis: .horizontal)
+                options
             }
         }
+        .frame(height: Self.rowHeight)
         .fixedSize()
+        // Panel đổi cỡ sau lượt layout này: trong lúc đó vẫn bám góc trên-trái thay vì căn giữa khung cũ.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var header: some View {
@@ -42,7 +46,6 @@ struct ScreenOverlayToolbar: View {
                                                                     selectionHasText: editor.selectionHasText))
         if !set.sections.isEmpty {
             ToolOptionsCapsule(editor: editor, set: set)
-                .padding(.vertical, 16)
         }
     }
 

@@ -24,7 +24,7 @@ enum ScreenOverlayProbe {
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1))
             var results: [(String, Bool)] = []
-            await run(into: &results)
+            await run(into: &results, shots: out.deletingLastPathComponent().appendingPathComponent("toolbar-shots"))
             let body = results.map { "\"\($0.0)\":\($0.1)" }.joined(separator: ",")
             write("{\(body)}", to: out)
             ScreenOverlayController.shared.request(.off)
@@ -33,7 +33,7 @@ enum ScreenOverlayProbe {
         }
     }
 
-    private static func run(into results: inout [(String, Bool)]) async {
+    private static func run(into results: inout [(String, Bool)], shots: URL) async {
         let c = ScreenOverlayController.shared
 
         // Bật: Vẽ, một panel hiện cho mỗi màn hình, panel nhận chuột.
@@ -84,24 +84,52 @@ enum ScreenOverlayProbe {
         editor.select(.tool(.lasso))
         results.append(("railSelectSwitchesMode", afterHand == .useComputer && c.mode == .draw))
 
-        // Thanh công cụ nổi: hiện khi bật; ở Dùng máy vẫn nhận chuột và thấp hơn; ở Vẽ có thanh công cụ của editor.
+        // Thanh công cụ nổi: hiện khi bật; ở Dùng máy vẫn nhận chuột và ngắn hơn; ở Vẽ có thanh công cụ của editor,
+        // một hàng ngang.
         var toolbarVisibleWhenOn = false
         let bar = c.toolbarPanel
-        let drawHeight = bar?.frame.height ?? 0
+        try? await Task.sleep(for: .milliseconds(200))
+        let drawWidth = bar?.frame.width ?? 0
         let drawVisible = bar?.isVisible == true
-        let railHeight: CGFloat = 10 * 32
+        let railWidth: CGFloat = 10 * 32
         var shown = false
         if let bar {
             bar.displayIfNeeded()
             if let img = WindowImage.capture(windowNumber: bar.windowNumber) { shown = !WindowImage.isBlank(img) }
         }
-        results.append(("toolbarShowsEditorRail", shown && drawHeight >= railHeight))
+        results.append(("toolbarShowsEditorRail", shown && drawWidth >= railWidth
+            && (bar?.frame.height ?? .infinity) <= ScreenOverlayToolbar.rowHeight + 1))
+
+        // Đổi qua từng công cụ (trừ Cuộn): góc trên-trái và chiều cao thanh không đổi; chỉ chiều rộng co giãn.
+        var stable = bar != nil
+        if let bar {
+            let topLeft = NSPoint(x: bar.frame.minX, y: bar.frame.maxY)
+            let height = bar.frame.height
+            try? FileManager.default.createDirectory(at: shots, withIntermediateDirectories: true)
+            for (i, item) in (RailItem.pens + RailItem.tools).enumerated() where item != .tool(.hand) {
+                editor.select(item)
+                try? await Task.sleep(for: .milliseconds(250))
+                bar.displayIfNeeded()
+                if let img = WindowImage.capture(windowNumber: bar.windowNumber) {
+                    savePNG(img, to: shots.appendingPathComponent("toolbar-\(i).png"))
+                }
+                let tl = NSPoint(x: bar.frame.minX, y: bar.frame.maxY)
+                if abs(tl.x - topLeft.x) > 0.5 || abs(tl.y - topLeft.y) > 0.5 || abs(bar.frame.height - height) > 0.5 {
+                    NSLog("ScreenOverlayProbe: toolbar moved at \(item): \(bar.frame)")
+                    stable = false
+                }
+            }
+            editor.select(.tool(.lasso))
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        results.append(("toolbarStableAcrossTools", stable))
+
         editor.select(.tool(.hand))
         try? await Task.sleep(for: .milliseconds(300))
         let useVisible = c.toolbarPanel?.isVisible == true
-        let useHeight = c.toolbarPanel?.frame.height ?? .infinity
+        let useWidth = c.toolbarPanel?.frame.width ?? .infinity
         results.append(("toolbarClickableInUseComputer", c.mode == .useComputer && useVisible
-            && c.toolbarPanel?.ignoresMouseEvents == false && useHeight < drawHeight))
+            && c.toolbarPanel?.ignoresMouseEvents == false && useWidth < drawWidth))
         c.request(.draw)
         try? await Task.sleep(for: .milliseconds(200))
         results.append(("headerSwitchDraws", c.mode == .draw && editor.tool == .lasso))
@@ -138,6 +166,10 @@ enum ScreenOverlayProbe {
         let rect = CGRect(x: onScreen.x - 20, y: mainHeight - onScreen.y - 20, width: 40, height: 40)
         guard let image = WindowImage.capture(windowNumber: panel.windowNumber, rect: rect) else { return false }
         return !WindowImage.isBlank(image)
+    }
+
+    private static func savePNG(_ image: CGImage, to url: URL) {
+        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
     }
 
     private static func write(_ json: String, to url: URL) {

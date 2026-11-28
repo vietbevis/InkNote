@@ -3,26 +3,37 @@ import SwiftUI
 
 /// Thanh công cụ dọc cách mép trái canvas `ToolbarLayout.railMargin`: mỗi bút một nút, đường kẻ, rồi các công cụ còn lại.
 /// Căn giữa theo chiều cao; canvas thấp hơn thanh (+ 2 × 16 pt lề trên/dưới) thì thanh cuộn dọc thay vì bị cắt.
+/// `.horizontal` (lớp vẽ trên màn hình): đúng các nút đó, cùng thứ tự, xếp thành một hàng, không lề ngoài.
 struct ToolRail: View {
     @ObservedObject var editor: NotebookEditor
+    var axis: Axis = .vertical
 
     var body: some View {
-        FloatingPanel(padding: EdgeInsets(top: 6, leading: 5, bottom: 6, trailing: 5)) {
-            ViewThatFits(in: .vertical) {
-                stack
-                ScrollView(.vertical, showsIndicators: false) { stack }
+        if axis == .horizontal {
+            FloatingPanel(padding: EdgeInsets(top: 5, leading: 6, bottom: 5, trailing: 6)) {
+                HStack(spacing: 2) { items(divider: Divider().frame(height: 20).padding(.horizontal, 4)) }
+                    .fixedSize()
             }
+        } else {
+            FloatingPanel(padding: EdgeInsets(top: 6, leading: 5, bottom: 6, trailing: 5)) {
+                ViewThatFits(in: .vertical) {
+                    stack
+                    ScrollView(.vertical, showsIndicators: false) { stack }
+                }
+            }
+            .padding(.vertical, 16)
         }
-        .padding(.vertical, 16)
     }
 
     private var stack: some View {
-        VStack(spacing: 2) {
-            ForEach(RailItem.pens, id: \.self) { button($0) }
-            Divider().frame(width: 20).padding(.vertical, 4)
-            ForEach(RailItem.tools, id: \.self) { button($0) }
-        }
-        .fixedSize()
+        VStack(spacing: 2) { items(divider: Divider().frame(width: 20).padding(.vertical, 4)) }
+            .fixedSize()
+    }
+
+    @ViewBuilder private func items(divider: some View) -> some View {
+        ForEach(RailItem.pens, id: \.self) { button($0) }
+        divider
+        ForEach(RailItem.tools, id: \.self) { button($0) }
     }
 
     private func button(_ item: RailItem) -> some View {
