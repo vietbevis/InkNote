@@ -322,6 +322,9 @@ public struct Notebook: Identifiable, Codable, Sendable {
     public var kind: NotebookKind
     /// Chỉ để đọc file cũ: camera nay lưu ở `camera.json` (xem `CameraFile`); editor chuyển trường này sang đó rồi bỏ.
     public var boardCamera: Camera?
+    /// Id của bản base hiện tại trong `notebook.json` (mới mỗi lần ghi đầy đủ); `journal.bin` chỉ được replay khi
+    /// header của nó mang đúng id này. Chỉ `NotebookIO` đặt/đọc; sổ trong bộ nhớ luôn để nil. Khoá tuỳ chọn → bản cũ vẫn đọc được.
+    var journalBase: UUID?
 
     public var isWhiteboard: Bool { kind == .whiteboard }
 
@@ -330,7 +333,7 @@ public struct Notebook: Identifiable, Codable, Sendable {
         self.pages = pages; self.kind = kind
     }
 
-    private enum CodingKeys: String, CodingKey { case id, title, created, modified, pages, kind, boardCamera }
+    private enum CodingKeys: String, CodingKey { case id, title, created, modified, pages, kind, boardCamera, journalBase }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -341,6 +344,7 @@ public struct Notebook: Identifiable, Codable, Sendable {
         pages = try c.decode([Page].self, forKey: .pages)
         kind = (try? c.decodeIfPresent(NotebookKind.self, forKey: .kind)) ?? .notebook
         boardCamera = try? c.decodeIfPresent(Camera.self, forKey: .boardCamera)
+        journalBase = try? c.decodeIfPresent(UUID.self, forKey: .journalBase)
     }
 }
 

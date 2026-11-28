@@ -1,22 +1,58 @@
 import Foundation
 
 public enum NotebookIO {
+    /// Ghi đầy đủ: `notebook.json` (base mới, `journalBase` mới) + xoá `journal.bin`, rồi `meta.json` và `thumb.png`.
+    /// Dùng cho tạo/nhập sổ, đổi tên, nhân bản, mẫu và khi editor nén journal.
     public static func write(_ nb: Notebook, to folder: URL, thumbnail: Data?) throws {
-        let fm = FileManager.default
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        let enc = JSONEncoder()
-        try enc.encode(nb).write(to: folder.appendingPathComponent("notebook.json"), options: .atomic)
-        let meta = NotebookMeta(id: nb.id, title: nb.title, modified: nb.modified,
-                                pageCount: nb.pages.count, kind: nb.kind)
-        try enc.encode(meta).write(to: folder.appendingPathComponent("meta.json"), options: .atomic)
+        _ = try writeBase(nb, to: folder)
+        try writeMeta(nb, to: folder)
         if let thumbnail {
             try thumbnail.write(to: folder.appendingPathComponent("thumb.png"), options: .atomic)
         }
     }
 
+    /// Ghi base nguyên tử với `journalBase` mới rồi xoá journal (crash giữa hai bước: journal cũ lệch id → bị bỏ qua).
+    /// Trả về trạng thái đã lưu tương ứng (sổ trong bộ nhớ, không có journal).
+    static func writeBase(_ nb: Notebook, to folder: URL) throws -> PersistedNotebook {
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        var stamped = nb
+        let base = UUID()
+        stamped.journalBase = base
+        let data = try JSONEncoder().encode(stamped)
+        let url = folder.appendingPathComponent("notebook.json")
+        try data.write(to: url, options: .atomic)
+        try? fm.removeItem(at: NotebookJournal.url(in: folder))
+        var mirror = nb
+        mirror.journalBase = nil
+        let modified = (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        return PersistedNotebook(notebook: mirror, baseID: base, baseSize: data.count, baseModified: modified, journalLength: 0)
+    }
+
+    static func writeMeta(_ nb: Notebook, to folder: URL) throws {
+        let meta = NotebookMeta(id: nb.id, title: nb.title, modified: nb.modified,
+                                pageCount: nb.pages.count, kind: nb.kind)
+        try JSONEncoder().encode(meta).write(to: folder.appendingPathComponent("meta.json"), options: .atomic)
+    }
+
+    /// Đường đọc duy nhất của sổ: base + replay `journal.bin`.
     public static func read(from folder: URL) throws -> Notebook {
-        let data = try Data(contentsOf: folder.appendingPathComponent("notebook.json"))
-        return try JSONDecoder().decode(Notebook.self, from: data)
+        try readPersisted(from: folder).notebook
+    }
+
+    /// Đọc base + replay journal, kèm trạng thái cần cho writer (id base, cỡ, ngày sửa, độ dài journal hợp lệ).
+    static func readPersisted(from folder: URL) throws -> PersistedNotebook {
+        let url = folder.appendingPathComponent("notebook.json")
+        let data = try Data(contentsOf: url)
+        var nb = try JSONDecoder().decode(Notebook.self, from: data)
+        let base = nb.journalBase
+        nb.journalBase = nil
+        let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        var length = 0
+        if let base, let journal = try? Data(contentsOf: NotebookJournal.url(in: folder)) {
+            (nb, length) = NotebookJournal.replay(journal, base: base, onto: nb)
+        }
+        return PersistedNotebook(notebook: nb, baseID: base, baseSize: data.count, baseModified: modified, journalLength: length)
     }
 
     public static func readMeta(from folder: URL) throws -> NotebookMeta {

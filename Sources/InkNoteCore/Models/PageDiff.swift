@@ -143,7 +143,8 @@ public struct PageDiff: Sendable {
         page.size = m.size
     }
 
-    private static func transform(_ page: inout Page,
+    /// Xoá theo id rồi chèn theo chỉ số tăng dần — dùng chung với replay của `journal.bin` (chỉ lưu id phần bị xoá).
+    static func transform(_ page: inout Page,
                                   remove: [UUID], insert: [(index: Int, stroke: Stroke)],
                                   removeEl: [UUID], insertEl: [(index: Int, element: PageElement)]) {
         if !remove.isEmpty {
