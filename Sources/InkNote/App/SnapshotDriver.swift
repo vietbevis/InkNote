@@ -2869,6 +2869,27 @@ enum SnapshotDriver {
             let bp = CGPoint(x: before.midX, y: before.minY + TextMetrics.boxPadding.height / 2)
             let start = host.convert(bp, to: nil)
             let hitBand = content.hitTest(content.superview?.convert(start, from: nil) ?? start).map { String(describing: type(of: $0)) } ?? "nil"
+            // Con trỏ: gọi thẳng mouseMoved của text view (first responder nhận mouseMoved khi đang soạn) — dải lề giữ
+            // bàn tay qua nhiều lần di chuột, vào vùng chữ về I-beam, quay lại dải lại là bàn tay.
+            func cursorName() -> String {
+                let c = NSCursor.current
+                let known: [(String, NSCursor)] = [("openHand", .openHand), ("closedHand", .closedHand), ("iBeam", .iBeam),
+                                                   ("arrow", .arrow), ("crosshair", .crosshair)]
+                return known.first { $0.1 == c }?.0 ?? "other"
+            }
+            func move(_ p: NSPoint) {
+                guard let ev = NSEvent.mouseEvent(with: .mouseMoved, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)
+                else { return }
+                tv.mouseMoved(with: ev)
+            }
+            for i in 0..<4 { move(NSPoint(x: start.x + CGFloat(i * 3), y: start.y)) }
+            let bandCursor = cursorName()
+            let textPoint = host.convert(CGPoint(x: before.minX + TextMetrics.boxPadding.width + 20, y: before.midY), to: nil)
+            for i in 0..<3 { move(NSPoint(x: textPoint.x + CGFloat(i * 3), y: textPoint.y)) }
+            let textCursor = cursorName()
+            for i in 0..<3 { move(NSPoint(x: start.x + CGFloat(i * 3), y: start.y)) }
+            emit("SNAP textmove \(kind) cursor band=\(bandCursor) text=\(textCursor) backToBand=\(cursorName())")
             send(.mouseMoved, start)
             await wait(0.3)
             capture("textmove-\(kind)-hover.png", dir: dir)

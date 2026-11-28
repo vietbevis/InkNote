@@ -28,6 +28,29 @@ public final class RichTextView: NSTextView {
         attachResizeHandle()
     }
 
+    /// NSTextView (first responder) tự đặt I-beam ở mỗi lần di chuột/cursorUpdate trên toàn khung của nó — kể cả dải lề
+    /// nằm trong khung — nên bàn tay của `moveBand` chỉ nháy lên rồi mất. Chuột ở dải lề → giữ bàn tay, không gọi super.
+    /// Trả về true nếu đã đặt con trỏ bàn tay.
+    @discardableResult
+    func applyBandCursor(atWindowPoint p: NSPoint) -> Bool {
+        guard let b = moveBand, let sv = b.superview, !b.isHidden,
+              b.hitTest(sv.convert(p, from: nil)) != nil else { return false }
+        (b.isDragging ? TextMoveBandView.dragCursor : TextMoveBandView.hoverCursor).set()
+        return true
+    }
+
+    public override func mouseMoved(with event: NSEvent) {
+        if applyBandCursor(atWindowPoint: event.locationInWindow) { return }
+        super.mouseMoved(with: event)
+        // Vừa rời dải lề vào vùng chữ: NSTextView có thể không đặt lại con trỏ (chưa vượt biên cursor rect của nó).
+        if NSCursor.current == TextMoveBandView.hoverCursor { NSCursor.iBeam.set() }
+    }
+
+    public override func cursorUpdate(with event: NSEvent) {
+        if applyBandCursor(atWindowPoint: event.locationInWindow) { return }
+        super.cursorUpdate(with: event)
+    }
+
     private func attachResizeHandle() {
         guard let sv = superview else { moveBand?.removeFromSuperview(); resizeHandle?.removeFromSuperview(); return }
         // Thứ tự từ dưới lên: text view, dải dời, tay nắm đổi cỡ (tay nắm giữ ưu tiên ở góc).
