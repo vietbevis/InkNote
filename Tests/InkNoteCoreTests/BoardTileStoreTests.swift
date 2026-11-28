@@ -109,7 +109,7 @@ final class BoardTileStoreTests: XCTestCase {
         store.beforeRender = { _ in started.signal(); gate.wait() }
         let snap = snapshot(board([Fixtures.line(from: 20, to: 200, y: 100)]))
         let done = Task { await render(store, [k00], snap) }
-        started.wait()
+        blockingWait(started)
         store.invalidate(worldRect: CGRect(x: 0, y: 0, width: 50, height: 50))
         gate.signal()
         await done.value
@@ -125,7 +125,7 @@ final class BoardTileStoreTests: XCTestCase {
         let snap = snapshot(board([Fixtures.line(from: 20, to: 200, y: 100)]))
         let b = TileKey(level: 0, tx: 5, ty: 0)
         store.request([k00], snapshot: snap) { _ in }
-        started.wait()
+        blockingWait(started)
         store.request([b], snapshot: snap) { _ in }          // k00 rời tập mong muốn → rời inflight
         store.invalidate(worldRect: CGRect(x: 0, y: 0, width: 50, height: 50))
         gate.signal()
@@ -160,7 +160,7 @@ final class BoardTileStoreTests: XCTestCase {
         await render(store, children, snap)
         let phs = store.placeholders(for: k00)
         XCTAssertEqual(phs.count, 3)
-        XCTAssertEqual(Set(phs.map { $0.worldRect }), Set(children.map { TileMath.worldRect(of: $0) }))
+        XCTAssertEqual(Set(phs.map { "\($0.worldRect)" }), Set(children.map { "\(TileMath.worldRect(of: $0))" }))
         XCTAssertTrue(phs.allSatisfy { $0.sourceRect == CGRect(x: 0, y: 0, width: 512, height: 512) })
     }
 
@@ -210,7 +210,7 @@ final class BoardTileStoreTests: XCTestCase {
         let a = TileKey(level: 0, tx: 0, ty: 0), b = TileKey(level: 0, tx: 1, ty: 0)
         let c = TileKey(level: 0, tx: 2, ty: 0), d = TileKey(level: 0, tx: 3, ty: 0)
         store.request([a, b, c], snapshot: snap) { _ in }
-        started.wait()
+        blockingWait(started)
         let done = Task { await render(store, [d], snap) }   // b và c rời khỏi tập mong muốn → huỷ
         gate.signal()
         await done.value
@@ -230,7 +230,7 @@ final class BoardTileStoreTests: XCTestCase {
         let a = TileKey(level: 0, tx: 0, ty: 0), b = TileKey(level: 0, tx: 1, ty: 0)
         let c = TileKey(level: 0, tx: 2, ty: 0), d = TileKey(level: 0, tx: 3, ty: 0)
         store.request([a, b, c], snapshot: snap) { _ in }
-        started.wait()
+        blockingWait(started)
         // b vẫn trong vùng giữ (pan liên tục, vừa ra khỏi tập xin): hạ mức, không huỷ. c ra ngoài: huỷ.
         store.request([TileRequest(d, .visible)], keep: [b, d], snapshot: snap) { _ in }
         gate.signal()
@@ -253,7 +253,7 @@ final class BoardTileStoreTests: XCTestCase {
         let a = TileKey(level: 0, tx: 0, ty: 0), m = TileKey(level: 0, tx: 1, ty: 0)
         let bd = TileKey(level: -2, tx: 0, ty: 0), v = TileKey(level: 0, tx: 2, ty: 0)
         store.request([a], snapshot: snap) { _ in }
-        started.wait()
+        blockingWait(started)
         // Lề xin trước trong danh sách, nhưng ô đang thấy và nền thô gấp hơn → chạy trước.
         store.request([TileRequest(a, .visible), TileRequest(m, .margin), TileRequest(bd, .backdrop), TileRequest(v, .visible)],
                       snapshot: snap) { _ in }
@@ -432,3 +432,7 @@ final class Locked<T>: @unchecked Sendable {
     var value: T { lock.lock(); defer { lock.unlock() }; return v }
     func mutate(_ f: (inout T) -> Void) { lock.lock(); f(&v); lock.unlock() }
 }
+
+/// Chờ semaphore từ test async: gọi qua hàm đồng bộ, vì `wait()` trực tiếp trong ngữ cảnh async bị Swift 6 cấm.
+/// Ở đây chặn luồng là cố ý (job nền đã chạy tới cổng ngay sau đó).
+private func blockingWait(_ semaphore: DispatchSemaphore) { semaphore.wait() }

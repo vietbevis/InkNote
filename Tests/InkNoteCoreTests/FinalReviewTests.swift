@@ -139,7 +139,7 @@ final class AsyncLibraryIOTests: XCTestCase {
         let folder = lib.folder(for: id)
         let onMain: Bool = try await Task.detached { () -> Bool in
             _ = try NotebookEditor.loadFromDisk(folder: folder)
-            return Thread.isMainThread
+            return pthread_main_np() != 0   // `Thread.isMainThread` bị cấm trong ngữ cảnh async
         }.value
         XCTAssertFalse(onMain)
     }
