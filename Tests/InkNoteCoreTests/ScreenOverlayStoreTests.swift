@@ -156,4 +156,22 @@ final class ScreenOverlayStoreTests: XCTestCase {
         XCTAssertEqual(alpha(50, 10), 0)
         XCTAssertGreaterThan(alpha(50, 50), 0)
     }
+
+    func testDocumentDropOnOverlayAddsImagesNotPagesOrUndo() async throws {
+        let root = tempDir("lib")
+        let (ed, pages) = try await open(root, [a])
+        let pid = try XCTUnwrap(pages["A"])
+        let url = tempDir().appendingPathComponent("doc.pdf")
+        try Fixtures.pdf(pages: 2).write(to: url)
+        XCTAssertFalse(ed.canUndo)
+        ed.handleDrop([url], on: pid, at: CGPoint(x: 100, y: 100))
+        for _ in 0..<200 where (ed.page(pid)?.elements.count ?? 0) < 2 {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(ed.notebook.pages.count, 1, "overlay never gains pages from documents")
+        XCTAssertEqual(ed.page(pid)?.elements.count, 2)
+        ed.undo()
+        XCTAssertEqual(ed.notebook.pages.count, 1)
+        XCTAssertEqual(ed.page(pid)?.elements.count, 0, "undo removes only the images")
+    }
 }

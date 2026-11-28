@@ -658,6 +658,8 @@ final class WindowManager: ObservableObject {
     /// Lớp vẽ màn hình không có tab để gắn thông báo: cùng nội dung và nút như thông báo lưu lỗi của tab, dạng `NSAlert`.
     /// `true` = người dùng chọn "Đóng không lưu".
     private func confirmQuitDiscardingOverlay(_ editor: NotebookEditor) -> Bool {
+        // Ở Vẽ, panel (mức statusBar) nằm trên hộp thoại modal và nuốt chuột: về Dùng máy để bấm được nút.
+        ScreenOverlayController.shared.request(.useComputer)
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Có lỗi"

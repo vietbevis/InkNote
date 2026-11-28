@@ -59,6 +59,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         !ScreenOverlayController.shared.isOn
     }
 
+    /// Bấm biểu tượng Dock khi không còn cửa sổ InkNote (lớp vẽ giữ app chạy): mở cửa sổ mới như lúc khởi động.
+    /// Bỏ qua `hasVisibleWindows`: panel và thanh công cụ của lớp vẽ cũng tính là cửa sổ hiện.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if WindowManager.shared.windows.isEmpty { WindowManager.shared.newWindow() }
+        return true
+    }
+
     /// Thả tệp lên biểu tượng Dock (hoặc `open -a`): tạo sổ / bảng trắng trong tab mới của cửa sổ trước.
     func application(_ application: NSApplication, open urls: [URL]) {
         NSApp.activate(ignoringOtherApps: true)

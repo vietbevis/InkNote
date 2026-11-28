@@ -52,10 +52,11 @@ extension NotebookEditor {
                 pages: displays.map { ScreenOverlayLayout.transparentPage(size: $0.frame.size) }, kind: .notebook)
             try NotebookIO.write(nb, to: folder, thumbnail: nil)
             let keys = ScreenOverlayLayout.keys(for: displays)
-            try ScreenOverlayStore.writeMap(Dictionary(uniqueKeysWithValues: zip(keys, nb.pages.map(\.id))), folder: folder)
+            try ScreenOverlayStore.writeMap(Dictionary(zip(keys, nb.pages.map(\.id)), uniquingKeysWith: { first, _ in first }), folder: folder)
         }
         let loaded = try await Task.detached(priority: .userInitiated) { try loadFromDisk(folder: folder) }.value
         let editor = NotebookEditor(id: loaded.notebook.id, folder: folder, loaded: loaded, penSettings: penSettings)
+        editor.documentsAsImages = true
         let connected = editor.applyScreenLayout(displays)
         return (editor, connected)
     }
@@ -67,7 +68,11 @@ extension NotebookEditor {
         let plan = ScreenOverlayLayout.plan(displays: displays, map: oldMap, pages: notebook.pages)
         if !plan.newPages.isEmpty { appendPagesWithoutUndo(plan.newPages) }
         for (id, size) in plan.resizes { resizePageWithoutUndo(id, to: size) }
-        if plan.map != oldMap { try? ScreenOverlayStore.writeMap(plan.map, folder: folder) }
+        if plan.map != oldMap {
+            do { try ScreenOverlayStore.writeMap(plan.map, folder: folder) } catch {
+                NSLog("InkNote: không ghi được bản đồ màn hình: \(error)")
+            }
+        }
         return plan.connected
     }
 }

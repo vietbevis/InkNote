@@ -48,7 +48,15 @@ final class ScreenOverlayPanel: NSPanel {
         case ([.command], "x"): editor.cutSelection()
         case ([.command], "c"): editor.copySelection()
         case ([.command], "v"): editor.pasteFromClipboard(onto: pageID, at: nil)
-        default: return super.performKeyEquivalent(with: event)
+        default:
+            // Phím tắt của canvas (⌘D...) rồi nuốt mọi ⌘-tổ hợp còn lại, trừ ⌘Q và ⌘,: không để lệnh menu của tab/cửa sổ
+            // InkNote phía sau (⌘W, ⇧⌘N, ⌘T...) chạy khi đang vẽ trên màn hình.
+            if mods.contains(.command) {
+                if CanvasKeys.handle(event, editor: editor) { return true }
+                if mods == [.command], key == "q" || key == "," { return super.performKeyEquivalent(with: event) }
+                return true
+            }
+            return super.performKeyEquivalent(with: event)
         }
         return true
     }

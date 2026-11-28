@@ -85,7 +85,7 @@ Dữ liệu nằm hoàn toàn trên máy của bạn, app không gửi gì ra m�
 
 Vẽ lên mọi màn hình bằng chính bộ công cụ của sổ tay (bút, dạ quang, hình, tẩy, lasso, chữ), kể cả khi đang dùng app khác.
 
-- Bật / tắt bằng `⌃⌥D` ở bất kỳ đâu, bằng nút ⏻ trên thanh công cụ nổi, nút "Vẽ trên màn hình" ở thư viện, mục trong menu Cửa sổ hoặc biểu tượng trên thanh menu. `⌃⌥D` không cần quyền Trợ năng.
+- Bật bằng `⌃⌥D` ở bất kỳ đâu, nút "Vẽ trên màn hình" ở thư viện, mục trong menu Cửa sổ hoặc biểu tượng trên thanh menu. Tắt bằng nút ⏻ trên thanh công cụ nổi hoặc biểu tượng trên thanh menu. `⌃⌥D` không cần quyền Trợ năng.
 - Hai chế độ: **Vẽ** (nét vẽ ngay trên màn hình) và **Dùng máy** (chuột, bàn phím đi xuyên xuống app bên dưới, nét đã vẽ vẫn hiện). `⌃⌥D` đổi qua lại giữa hai chế độ.
 - Chọn **Cuộn** (hoặc phím `G`) cũng là Dùng máy, vì trên màn hình không có gì để cuộn. Bấm lại một công cụ vẽ để trở về Vẽ.
 - Nét vẽ được lưu theo từng màn hình và còn nguyên sau khi tắt lớp vẽ hoặc mở lại app.
@@ -131,7 +131,7 @@ Nút `?` ở góc trên bên phải trong sổ hoặc bảng mở bảng phím t
 | Phím | Việc |
 |---|---|
 | `P` `H` `S` `E` `L` `T` `G` | Bút · Dạ quang · Hình · Tẩy · Lasso · Chữ · Cuộn |
-| `⌃⌥D` | Bật / tắt vẽ trên màn hình (toàn hệ thống) |
+| `⌃⌥D` | Bật vẽ trên màn hình, rồi đổi Vẽ / Dùng máy (toàn hệ thống) |
 | giữ `Space` | Tạm chuyển sang cuộn |
 | `⌘Z` / `⇧⌘Z` | Hoàn tác / làm lại |
 | `⌘X` `⌘C` `⌘V` | Cắt · chép · dán (vùng chọn, ảnh, file, chữ) |

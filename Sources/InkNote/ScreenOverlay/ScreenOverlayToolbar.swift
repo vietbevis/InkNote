@@ -113,6 +113,11 @@ final class ScreenOverlayToolbarPanel: NSPanel {
         if !restored { placeInitially() }
     }
 
+    /// Màn hình chứa thanh bị rút: không còn giao với màn hình nào thì về chỗ đặt ban đầu.
+    func ensureOnScreen() {
+        if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(frame) }) { placeInitially() }
+    }
+
     private func placeInitially() {
         guard let main = NSScreen.main ?? NSScreen.screens.first else { return }
         setFrameTopLeftPoint(NSPoint(x: main.visibleFrame.minX + 24, y: main.visibleFrame.maxY - 24))

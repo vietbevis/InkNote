@@ -138,6 +138,7 @@ final class ScreenOverlayController: ObservableObject {
         let screens = ScreenDisplays.current()
         let pages = editor.applyScreenLayout(screens.map(\.display))
         layoutPanels(screens, pages: pages)
+        toolbarPanel?.ensureOnScreen()
     }
 
     /// Thêm, bỏ hoặc đổi khung panel cho khớp các màn hình đang nối (`pages`: khoá màn hình → id trang).

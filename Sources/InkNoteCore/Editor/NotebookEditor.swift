@@ -94,6 +94,8 @@ public final class NotebookEditor: ObservableObject {
     /// không quét phần tử ở mỗi lần editor phát thay đổi.
     @Published public private(set) var selectionHasText = false
     @Published public private(set) var canUndo = false
+    /// Sổ ẩn của lớp vẽ màn hình: tài liệu thả/dán thành ảnh trên trang hiện tại (như bảng trắng), không tạo trang.
+    public internal(set) var documentsAsImages = false
     @Published public private(set) var canRedo = false
     @Published public var errorMessage: String? = nil
 
@@ -916,7 +918,7 @@ public final class NotebookEditor: ObservableObject {
             }
         }
         guard !docs.isEmpty else { return }
-        if notebook.isWhiteboard {
+        if notebook.isWhiteboard || documentsAsImages {
             let at = point ?? viewportCenter ?? .zero
             Task { await insertDocumentsAsImages(docs, on: pageID, at: at) }
         } else if let idx = pageIndex(pageID) {
