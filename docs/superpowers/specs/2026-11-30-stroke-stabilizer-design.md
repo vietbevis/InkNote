@@ -29,7 +29,7 @@ The user writes with a separate drawing tablet (hand and eyes on different surfa
 ## UI
 
 - A small slider "Chống run tay" in the pen and highlighter tool options bar, next to "Lực nhấn", same look as the eraser-size slider, with a short label for the current level (Tắt / Nhẹ / Vừa / Mạnh range) and a help tooltip.
-- The level is global and persisted in `AppSettingsStore` (UserDefaults), so it survives restarts and applies to all notebooks.
+- The level is global and persisted in `PenSettingsStore` (UserDefaults, next to the other remembered pen settings), so it survives restarts and applies to all notebooks. Like pen colour/width today, an already-open notebook tab picks up a change made in another tab the next time it is opened.
 
 ## Decisions made by Claude
 
