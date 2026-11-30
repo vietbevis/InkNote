@@ -27,10 +27,10 @@ public enum RailItem: Hashable, Sendable {
         }
     }
 
-    /// Phím tắt một ký tự; các kiểu bút không có phím riêng.
+    /// Phím tắt một ký tự; mỗi kiểu bút có phím riêng (`PenStyle.key`).
     public var shortcut: String? {
         switch self {
-        case .pen: return nil
+        case .pen(let s): return s.key
         case .highlighter: return Tool.highlighter.key
         case .tool(let t): return t.key
         }

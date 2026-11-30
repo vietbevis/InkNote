@@ -18,10 +18,16 @@ enum CanvasKeys {
             default:
                 break
             }
-            if let ch = event.charactersIgnoringModifiers?.lowercased(),
-               let t = Tool.allCases.first(where: { $0.key == ch }) {
-                editor.tool = t
-                return true
+            if let ch = event.charactersIgnoringModifiers?.lowercased() {
+                if let t = Tool.allCases.first(where: { $0.key == ch }) {
+                    editor.tool = t
+                    return true
+                }
+                // B/C/M/N: chọn bút với kiểu đó, qua cùng đường với nút trên thanh dọc (nạp lại màu/độ dày của ô).
+                if let s = PenStyle.allCases.first(where: { $0.key == ch }) {
+                    editor.select(.pen(s))
+                    return true
+                }
             }
         }
         if mods == .command, event.charactersIgnoringModifiers?.lowercased() == "d" {

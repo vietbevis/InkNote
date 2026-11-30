@@ -145,6 +145,7 @@ Nút `?` ở góc trên bên phải trong sổ hoặc bảng mở bảng phím t
 | Phím | Việc |
 |---|---|
 | `P` `H` `S` `E` `L` `T` `G` | Bút · Dạ quang · Hình · Tẩy · Lasso · Chữ · Cuộn |
+| `B` `C` `M` `N` | Bút bi · bút chì · bút máy · nét đứt |
 | `⌃⌥D` | Bật vẽ trên màn hình, rồi đổi Vẽ / Dùng máy (toàn hệ thống) |
 | giữ `Space` | Tạm chuyển sang cuộn |
 | `⌘Z` / `⇧⌘Z` | Hoàn tác / làm lại |

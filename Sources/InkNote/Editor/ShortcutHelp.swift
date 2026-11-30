@@ -1,3 +1,4 @@
+import InkNoteCore
 import SwiftUI
 
 /// Nút "?" mở popover liệt kê phím tắt (thay cho dòng chữ ở thanh trạng thái cũ).
@@ -32,7 +33,10 @@ struct ShortcutHelp: View {
         ]
         if !board { doc.insert(("⇧ ⌘ N", "Thêm trang mới"), at: 0) }
         return [
-            ("Công cụ", [("P", "Bút"), ("H", "Bút dạ quang (giữ ⇧ để kẻ thẳng)"), ("E", "Tẩy"),
+            ("Công cụ", [("P", "Bút (kiểu đang dùng)"),
+                         ("B", PenStyle.ballpoint.title), ("C", PenStyle.pencil.title),
+                         ("M", PenStyle.fountain.title), ("N", PenStyle.dashed.title),
+                         ("H", "Bút dạ quang (giữ ⇧ để kẻ thẳng)"), ("S", "Hình"), ("E", "Tẩy"),
                          ("L", "Chọn (lasso)"), ("T", "Chữ"), ("G", "Cuộn")]),
             ("Chỉnh sửa", [("⌘ Z  /  ⇧ ⌘ Z", "Hoàn tác / làm lại"), ("⌘ D", "Nhân bản vùng chọn"),
                            ("⌫", "Xoá vùng chọn"), ("Esc", "Bỏ chọn")]),

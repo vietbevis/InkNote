@@ -63,10 +63,10 @@ struct DefaultPenControls: View {
                 DashedGlyph().frame(width: 32, height: 32)
             }
             .buttonStyle(IconButtonStyle(selected: pen.style == style, size: 32))
-            .help(item.tooltip)
-            .accessibilityLabel(item.tooltip)
+            .help(item.title)
+            .accessibilityLabel(item.title)
         } else {
-            IconButton(symbol: item.symbol, selected: pen.style == style, help: item.tooltip) {
+            IconButton(symbol: item.symbol, selected: pen.style == style, help: item.title) {
                 settings.defaultPen.style = style
             }
         }

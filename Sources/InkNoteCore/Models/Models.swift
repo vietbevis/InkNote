@@ -89,6 +89,16 @@ public enum PenStyle: String, Codable, Sendable, CaseIterable {
         case .dashed: return "line.diagonal"   // thanh dọc vẽ nét đứt riêng (ToolRail); đây là dự phòng
         }
     }
+
+    /// Phím tắt một ký tự chọn bút với kiểu này (không trùng `Tool.key`).
+    public var key: String {
+        switch self {
+        case .ballpoint: return "b"
+        case .pencil: return "c"
+        case .fountain: return "m"
+        case .dashed: return "n"
+        }
+    }
 }
 
 public struct Stroke: Identifiable, Sendable {
