@@ -1,4 +1,5 @@
 import AppKit
+import InkNoteCore
 import SwiftUI
 
 /// Bề mặt nổi: material + viền mảnh + bóng nổi, bo góc (mặc định dạng viên thuốc).
@@ -196,7 +197,7 @@ struct WidthDot: View {
     let action: () -> Void
 
     /// Đường kính chấm cho một độ dày nét (dùng chung thanh tuỳ chọn và cửa sổ Cài đặt).
-    static func diameter(forWidth w: CGFloat) -> CGFloat { min(18, w > 6 ? 4 + w * 0.6 : 3 + w * 2) }
+    static func diameter(forWidth w: CGFloat) -> CGFloat { WidthSlot.dotDiameter(forWidth: w) }
 
     var body: some View {
         Button(action: action) {

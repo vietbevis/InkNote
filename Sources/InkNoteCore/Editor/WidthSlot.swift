@@ -47,4 +47,10 @@ public enum WidthSlot: Hashable, Sendable {
     public static func isFavourite(_ w: CGFloat, in favourites: [CGFloat]) -> Bool {
         favourites.contains { abs(w - $0) < 0.01 }
     }
+
+    /// Đường kính chấm (pt) của một độ dày: một đường cong trơn, tăng ngặt, tiệm cận 18 (không bao giờ đạt).
+    public static func dotDiameter(forWidth w: CGFloat) -> CGFloat {
+        let x = max(w, 0)
+        return 3 + 15 * x / (x + 5)
+    }
 }

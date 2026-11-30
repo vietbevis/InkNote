@@ -54,4 +54,44 @@ final class PenStyleSampleTests: XCTestCase {
         let widths = g.buckets.map { $0.width }
         XCTAssertGreaterThanOrEqual(widths.max()!, 2 * widths.min()!)
     }
+
+    private func inked(_ img: CGImage) -> Int {
+        let b = bytes(img)
+        return stride(from: 3, to: b.count, by: 4).filter { b[$0] > 0 }.count
+    }
+
+    func testSampleImageReflectsWidth() throws {
+        let thin = inked(try XCTUnwrap(PenStyleSample.image(for: .ballpoint, color: RGBA(0, 0, 0, 1), width: 1, scale: 2)))
+        let thick = inked(try XCTUnwrap(PenStyleSample.image(for: .ballpoint, color: RGBA(0, 0, 0, 1), width: 6, scale: 2)))
+        let thinAgain = inked(try XCTUnwrap(PenStyleSample.image(for: .ballpoint, color: RGBA(0, 0, 0, 1), width: 1, scale: 2)))
+        XCTAssertGreaterThan(thick, thin)
+        XCTAssertEqual(thinAgain, thin)
+    }
+
+    func testPreviewFitsMaxWidth() throws {
+        for slot in [WidthSlot.pen(.ballpoint), .pen(.pencil), .highlighter] {
+            let maxW = slot.range.upperBound
+            let img = try XCTUnwrap(PenStyleSample.preview(for: .ballpoint, color: RGBA(0, 0, 0, 1),
+                                                           width: maxW, slot: slot, scale: 2))
+            let b = bytes(img)
+            func rowInked(_ y: Int) -> Bool { (0..<img.width).contains { b[(y * img.width + $0) * 4 + 3] > 0 } }
+            XCTAssertFalse(rowInked(0), "\(slot) top")
+            XCTAssertFalse(rowInked(img.height - 1), "\(slot) bottom")
+            XCTAssertTrue((0..<img.height).contains(where: rowInked))
+            XCTAssertEqual(CGFloat(img.height), PenStyleSample.previewSize(for: slot).height * 2)
+        }
+    }
+
+    func testDotDiameterMonotonicAndBounded() {
+        var prev: CGFloat = 0
+        var w: CGFloat = 0.5
+        for i in 0...395 {
+            w = 0.5 + CGFloat(i) * 0.1
+            let d = WidthSlot.dotDiameter(forWidth: w)
+            XCTAssertGreaterThan(d, prev, "w=\(w)")
+            XCTAssertGreaterThanOrEqual(d, 3)
+            XCTAssertLessThanOrEqual(d, 18)
+            prev = d
+        }
+    }
 }

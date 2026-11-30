@@ -16,6 +16,8 @@ struct CustomWidthButton: View {
     var onSaveFavourite: ((Int) -> Void)? = nil
     /// Độ dày 3 ô yêu thích hiện tại (để chú thích "Hiện là…" luôn mới).
     var favourites: [CGFloat] = []
+    /// `false` (Cài đặt): chỉ gọi `onChange` khi thả thanh trượt / nhấn Return, không gọi mỗi bước kéo.
+    var live = true
     @State private var showing = false
 
     var body: some View {
@@ -35,7 +37,8 @@ struct CustomWidthButton: View {
         .accessibilityLabel("Độ dày tuỳ chọn")
         .popover(isPresented: $showing, arrowEdge: .bottom) {
             WidthPickerPopover(initial: width, slot: slot, style: style, inkColor: inkColor,
-                               favourites: favourites, onChange: onChange, onSaveFavourite: onSaveFavourite)
+                               favourites: favourites, live: live, onChange: onChange, onSaveFavourite: onSaveFavourite)
+                .id(slot.storageID)
         }
     }
 }
@@ -45,18 +48,21 @@ struct WidthPickerPopover: View {
     let style: PenStyle
     let inkColor: RGBA
     let favourites: [CGFloat]
+    let live: Bool
     let onChange: (CGFloat) -> Void
     let onSaveFavourite: ((Int) -> Void)?
     @State private var width: CGFloat
+    @State private var committed: CGFloat
     @State private var text: String
     @Environment(\.displayScale) private var displayScale
 
-    init(initial: CGFloat, slot: WidthSlot, style: PenStyle, inkColor: RGBA, favourites: [CGFloat],
+    init(initial: CGFloat, slot: WidthSlot, style: PenStyle, inkColor: RGBA, favourites: [CGFloat], live: Bool = true,
          onChange: @escaping (CGFloat) -> Void, onSaveFavourite: ((Int) -> Void)?) {
         let w = slot.normalized(initial)
-        self.slot = slot; self.style = style; self.inkColor = inkColor; self.favourites = favourites
+        self.slot = slot; self.style = style; self.inkColor = inkColor; self.favourites = favourites; self.live = live
         self.onChange = onChange; self.onSaveFavourite = onSaveFavourite
         _width = State(initialValue: w)
+        _committed = State(initialValue: w)
         _text = State(initialValue: Self.format(w))
     }
 
@@ -79,18 +85,25 @@ struct WidthPickerPopover: View {
         let w = slot.normalized(raw)
         width = w
         text = Self.format(w)
-        onChange(w)
+        if live { onChange(w); committed = w }
+    }
+
+    /// Chế độ không trực tiếp: đẩy độ dày đang chọn ra ngoài một lần.
+    private func commit() {
+        guard !live, width != committed else { return }
+        committed = width
+        onChange(width)
     }
 
     private func submit() {
         let cleaned = text.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)
-        if let v = Double(cleaned), v.isFinite { apply(CGFloat(v)) } else { text = Self.format(width) }
+        if let v = Double(cleaned), v.isFinite { apply(CGFloat(v)); commit() } else { text = Self.format(width) }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             preview
-            Slider(value: position, in: 0...1)
+            Slider(value: position, in: 0...1, onEditingChanged: { editing in if !editing { commit() } })
                 .accessibilityLabel("Độ dày")
             HStack(spacing: 6) {
                 TextField("", text: $text)
@@ -115,20 +128,22 @@ struct WidthPickerPopover: View {
         }
         .padding(14)
         .frame(width: 228)
+        .onDisappear { commit() }
     }
 
     @ViewBuilder private var preview: some View {
         let isHL = slot == .highlighter
         let scale = max(2, displayScale)
+        let size = PenStyleSample.previewSize(for: slot)
         ZStack {
-            if let cg = PenStyleSample.image(for: isHL ? .ballpoint : style, color: inkColor.withAlpha(1),
-                                             width: width, scale: scale) {
+            if let cg = PenStyleSample.preview(for: isHL ? .ballpoint : style, color: inkColor.withAlpha(1),
+                                               width: width, slot: slot, scale: scale) {
+                // 1:1 (không co giãn) để độ dày hiển thị đúng thật.
                 Image(decorative: cg, scale: scale)
-                    .resizable().scaledToFit()
                     .opacity(isHL ? Double(PageRenderer.highlighterOpacity) : 1)
             }
         }
-        .frame(width: 160, height: 36)
+        .frame(width: size.width, height: size.height)
         .frame(maxWidth: .infinity)
         .accessibilityHidden(true)
     }

@@ -50,7 +50,7 @@ struct DefaultPenControls: View {
                                       isCustom: !WidthSlot.isFavourite(CGFloat(pen.width), in: favs),
                                       slot: slot, style: pen.style, inkColor: pen.color,
                                       onChange: { settings.defaultPen.width = Double($0) },
-                                      onSaveFavourite: nil, favourites: favs)
+                                      onSaveFavourite: nil, favourites: favs, live: false)
                 }
             }
         }

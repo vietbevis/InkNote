@@ -151,8 +151,9 @@ struct ToolOptionsBar: View {
     }
 
     private func widths(for tool: Tool) -> some View {
-        let current = editor.currentWidth
-        let favs = editor.favouriteWidths()
+        let slot = WidthSlot.slot(for: tool, penStyle: editor.penStyle)
+        let current = tool == .highlighter ? editor.highlighterWidth : editor.penWidth
+        let favs = slot.map { editor.penSettings.favouriteWidths(for: $0) } ?? []
         let ink = (tool == .highlighter ? editor.highlighterColor : editor.penColor).withAlpha(1)
         let color = dotColor(ink)
         return HStack(spacing: 0) {
@@ -164,7 +165,7 @@ struct ToolOptionsBar: View {
                     editor.setCurrentWidth(w)
                 }
             }
-            if let slot = editor.widthSlot {
+            if let slot {
                 CustomWidthButton(width: current, color: color,
                                   isCustom: !WidthSlot.isFavourite(current, in: favs),
                                   slot: slot, style: editor.penStyle, inkColor: ink,
