@@ -53,6 +53,14 @@ public final class NotebookEditor: ObservableObject {
     private var penStyleBeforeShape: PenStyle?
     @Published public var highlighterColor: RGBA = RGBA.highlighterPalette[0] { didSet { if oldValue != highlighterColor { penSettings.updateHighlighter(color: highlighterColor, current: (highlighterColor, highlighterWidth)) } } }
     @Published public var highlighterWidth: CGFloat = 14 { didSet { if oldValue != highlighterWidth { penSettings.updateHighlighter(width: highlighterWidth, current: (highlighterColor, highlighterWidth)) } } }
+    /// Mức làm mượt nét (0 = tắt ... 10), nhớ qua các lần mở.
+    @Published public var stabilizerLevel: Int = StrokeStabilizer.defaultLevel {
+        didSet {
+            let c = StrokeStabilizer.clamp(stabilizerLevel)
+            if c != stabilizerLevel { stabilizerLevel = c; return }
+            if oldValue != stabilizerLevel { penSettings.stabilizerLevel = stabilizerLevel }
+        }
+    }
     /// Nơi nhớ bút/dạ quang và màu gần đây (mặc định dùng chung toàn app; test truyền store riêng).
     public let penSettings: PenSettingsStore
     @Published public var straightHighlighter = true
@@ -202,6 +210,7 @@ public final class NotebookEditor: ObservableObject {
         let style = penSettings.lastPenStyle ?? Self.defaultPen.style
         penStyle = style
         if let p = penSettings.pen(for: style) { penColor = p.color; penWidth = p.width }
+        stabilizerLevel = StrokeStabilizer.clamp(penSettings.stabilizerLevel ?? StrokeStabilizer.defaultLevel)
         if let h = penSettings.highlighter { highlighterColor = h.color; highlighterWidth = h.width }
         self.id = id
         self.folder = folder

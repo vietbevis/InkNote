@@ -50,6 +50,8 @@ struct ToolOptionsBar: View {
             TogglePill(title: "Tự kẻ thẳng", symbol: "line.diagonal", isOn: $editor.straightHighlighter,
                        help: "Nét gần thẳng sẽ được nắn thẳng. Giữ ⇧ để luôn kẻ thẳng.")
                 .padding(.leading, 4)
+        case .stabilizer:
+            EmptyView()   // tạm thời — Task 4 thay bằng thanh trượt
         case .eraserMode:
             SegmentedPills(selection: $editor.eraserMode, options: EraserMode.allCases.map { ($0, $0.title) })
         case .eraserSize:

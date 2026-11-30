@@ -40,6 +40,7 @@ public final class PenSettingsStore: @unchecked Sendable {
         static let shape = "inknote.pen.shape"
         static let lastStyle = "inknote.pen.last"
         static func style(_ s: PenStyle) -> String { "inknote.pen.style.\(s.rawValue)" }
+        static let stabilizer = "inknote.pen.stabilizer"
         static let recent = "inknote.pen.recentColors"
     }
 
@@ -55,6 +56,12 @@ public final class PenSettingsStore: @unchecked Sendable {
     }
     private func write<T: Encodable>(_ v: T?, _ key: String) {
         if let v, let d = try? JSONEncoder().encode(v) { defaults.set(d, forKey: key) } else { defaults.removeObject(forKey: key) }
+    }
+
+    /// Mức làm mượt nét (0...10); `nil` khi chưa từng lưu.
+    public var stabilizerLevel: Int? {
+        get { defaults.object(forKey: Key.stabilizer) == nil ? nil : defaults.integer(forKey: Key.stabilizer) }
+        set { if let newValue { defaults.set(newValue, forKey: Key.stabilizer) } else { defaults.removeObject(forKey: Key.stabilizer) } }
     }
 
     public var pen: (color: RGBA, width: CGFloat, style: PenStyle)? {

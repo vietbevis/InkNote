@@ -2,15 +2,15 @@ import CoreGraphics
 
 /// Nhóm tuỳ chọn hiển thị trong bảng công cụ nổi, theo công cụ đang chọn.
 public enum ToolOptionSection: String, Sendable, Equatable {
-    case shapeKind, colors, widths, penStyle, pressure, straighten, eraserMode, eraserSize, textSize, textStyle, textHighlight, textAlign, hint, recolor, duplicate, delete
+    case shapeKind, colors, widths, penStyle, pressure, straighten, eraserMode, eraserSize, textSize, textStyle, textHighlight, textAlign, hint, recolor, duplicate, delete, stabilizer
 }
 
 /// Logic thuần của thanh tuỳ chọn theo ngữ cảnh: công cụ nào hiện nhóm nào, các mức độ dày, dòng gợi ý.
 public enum ToolOptionsModel {
     public static func sections(for tool: Tool, hasSelection: Bool, selectionHasText: Bool = false) -> [ToolOptionSection] {
         switch tool {
-        case .pen: return [.colors, .widths, .pressure]
-        case .highlighter: return [.colors, .widths, .straighten]
+        case .pen: return [.colors, .widths, .pressure, .stabilizer]
+        case .highlighter: return [.colors, .widths, .straighten, .stabilizer]
         case .shape: return [.shapeKind, .colors, .widths, .penStyle]
         case .eraser: return [.eraserMode, .eraserSize]
         case .lasso:

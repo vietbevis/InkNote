@@ -75,8 +75,29 @@ final class PenSettingsTests: XCTestCase {
     }
 
     func testSectionsForPenAndShape() {
-        XCTAssertEqual(ToolOptionsModel.sections(for: .pen, hasSelection: false), [.colors, .widths, .pressure])
+        XCTAssertEqual(ToolOptionsModel.sections(for: .pen, hasSelection: false), [.colors, .widths, .pressure, .stabilizer])
+        XCTAssertEqual(ToolOptionsModel.sections(for: .highlighter, hasSelection: false), [.colors, .widths, .straighten, .stabilizer])
         XCTAssertEqual(ToolOptionsModel.sections(for: .shape, hasSelection: false), [.shapeKind, .colors, .widths, .penStyle])
+    }
+
+    func testStabilizerDefaultsToThree() throws {
+        XCTAssertEqual(try makeEditor(makeStore()).stabilizerLevel, 3)
+    }
+
+    func testStabilizerLevelPersistsToNextEditor() throws {
+        let s = makeStore()
+        let a = try makeEditor(s)
+        a.stabilizerLevel = 7
+        XCTAssertEqual(s.stabilizerLevel, 7)
+        XCTAssertEqual(try makeEditor(s).stabilizerLevel, 7)
+    }
+
+    func testStabilizerLevelIsClamped() throws {
+        let ed = try makeEditor(makeStore())
+        ed.stabilizerLevel = 15
+        XCTAssertEqual(ed.stabilizerLevel, 10)
+        ed.stabilizerLevel = -1
+        XCTAssertEqual(ed.stabilizerLevel, 0)
     }
 
     func testTestsNeverTouchStandardDefaults() throws {
