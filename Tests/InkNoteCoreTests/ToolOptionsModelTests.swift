@@ -3,8 +3,8 @@ import XCTest
 
 final class ToolOptionsModelTests: XCTestCase {
     func testPenShowsColorsWidthsPressure() {
-        XCTAssertEqual(ToolOptionsModel.sections(for: .pen, hasSelection: false), [.colors, .widths, .pressure])
-        XCTAssertEqual(ToolOptionsModel.sections(for: .pen, hasSelection: true), [.colors, .widths, .pressure])
+        XCTAssertEqual(ToolOptionsModel.sections(for: .pen, hasSelection: false), [.colors, .widths, .pressure, .stabilizer])
+        XCTAssertEqual(ToolOptionsModel.sections(for: .pen, hasSelection: true), [.colors, .widths, .pressure, .stabilizer])
     }
 
     func testLassoDependsOnSelection() {
@@ -13,7 +13,7 @@ final class ToolOptionsModelTests: XCTestCase {
     }
 
     func testOtherTools() {
-        XCTAssertEqual(ToolOptionsModel.sections(for: .highlighter, hasSelection: false), [.colors, .widths, .straighten])
+        XCTAssertEqual(ToolOptionsModel.sections(for: .highlighter, hasSelection: false), [.colors, .widths, .straighten, .stabilizer])
         XCTAssertEqual(ToolOptionsModel.sections(for: .eraser, hasSelection: false), [.eraserMode, .eraserSize])
         XCTAssertEqual(ToolOptionsModel.sections(for: .text, hasSelection: false), [.colors, .textSize, .textStyle, .textHighlight, .textAlign])
         XCTAssertEqual(ToolOptionsModel.sections(for: .hand, hasSelection: true), [.hint])
