@@ -18,9 +18,10 @@ public enum PenStyleSample {
                            UInt8(q >> 24 & 0xFF), UInt8(q >> 16 & 0xFF), UInt8(q >> 8 & 0xFF), UInt8(q & 0xFF)))
     }
 
-    private static func curve(id: UUID, style: PenStyle, color: RGBA, width: CGFloat, size: CGSize, amp: CGFloat) -> Stroke {
+    private static func curve(id: UUID, style: PenStyle, color: RGBA, width: CGFloat, size: CGSize, amp: CGFloat,
+                              inset: CGFloat = 4) -> Stroke {
         let n = 96
-        let x0: CGFloat = 4, span = size.width - 8, mid = size.height / 2
+        let x0 = inset, span = size.width - 2 * inset, mid = size.height / 2
         let pts = (0...n).map { i -> InkPoint in
             let t = CGFloat(i) / CGFloat(n)
             return InkPoint(x: x0 + span * t, y: mid - amp * sin(3 * .pi * t), pressure: 1)
@@ -41,7 +42,9 @@ public enum PenStyleSample {
     public static func preview(for style: PenStyle, color: RGBA, width: CGFloat, slot: WidthSlot, scale: CGFloat) -> CGImage? {
         let sz = previewSize(for: slot)
         let s = curve(id: id(for: style, variant: slot == .highlighter ? 2 : 1, width: width), style: style, color: color,
-                      width: width, size: sz, amp: 5)
+                      width: width, size: sz, amp: 5,
+                      // Đầu nét tròn lồi ra nửa độ dày: chừa lề theo độ dày tối đa của ô để nét dày nhất không chạm mép.
+                      inset: slot.range.upperBound / 2 + 6)
         return render(s, size: sz, scale: scale)
     }
 

@@ -77,6 +77,9 @@ final class PenStyleSampleTests: XCTestCase {
             func rowInked(_ y: Int) -> Bool { (0..<img.width).contains { b[(y * img.width + $0) * 4 + 3] > 0 } }
             XCTAssertFalse(rowInked(0), "\(slot) top")
             XCTAssertFalse(rowInked(img.height - 1), "\(slot) bottom")
+            func colInked(_ x: Int) -> Bool { (0..<img.height).contains { b[($0 * img.width + x) * 4 + 3] > 0 } }
+            XCTAssertFalse(colInked(0), "\(slot) left")
+            XCTAssertFalse(colInked(img.width - 1), "\(slot) right")
             XCTAssertTrue((0..<img.height).contains(where: rowInked))
             XCTAssertEqual(CGFloat(img.height), PenStyleSample.previewSize(for: slot).height * 2)
         }
