@@ -63,6 +63,23 @@ public final class NotebookEditor: ObservableObject {
     }
     /// Nơi nhớ bút/dạ quang và màu gần đây (mặc định dùng chung toàn app; test truyền store riêng).
     public let penSettings: PenSettingsStore
+
+    /// Ô độ dày của công cụ đang chọn (`nil` nếu công cụ không có độ dày).
+    public var widthSlot: WidthSlot? { WidthSlot.slot(for: tool, penStyle: penStyle) }
+    /// Độ dày đang dùng: dạ quang có riêng, còn lại là `penWidth` (công cụ Hình cũng dùng ô riêng qua `penWidth`).
+    public var currentWidth: CGFloat { tool == .highlighter ? highlighterWidth : penWidth }
+    public func setCurrentWidth(_ w: CGFloat) {
+        guard let slot = widthSlot else { return }
+        let v = slot.normalized(w)
+        if slot == .highlighter { highlighterWidth = v } else { penWidth = v }
+    }
+    public func favouriteWidths() -> [CGFloat] { widthSlot.map { penSettings.favouriteWidths(for: $0) } ?? [] }
+    /// Lưu độ dày đang dùng vào ô yêu thích `index`, rồi báo giao diện vẽ lại các chấm.
+    public func saveCurrentWidthAsFavourite(at index: Int) {
+        guard let slot = widthSlot else { return }
+        penSettings.setFavouriteWidth(currentWidth, at: index, for: slot)
+        objectWillChange.send()
+    }
     @Published public var straightHighlighter = true
     @Published public var eraserMode: EraserMode = .stroke
     @Published public var eraserSize: CGFloat = 14

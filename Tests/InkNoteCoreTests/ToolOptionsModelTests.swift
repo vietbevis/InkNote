@@ -40,9 +40,9 @@ final class ToolOptionsModelTests: XCTestCase {
     }
 
     func testWidthPresetsAndHints() {
-        XCTAssertEqual(ToolOptionsModel.widths(for: .pen), [1.2, 2, 3.2, 5])
-        XCTAssertEqual(ToolOptionsModel.widths(for: .highlighter), [8, 14, 22])
-        XCTAssertEqual(ToolOptionsModel.widths(for: .eraser), [])
+        XCTAssertEqual(WidthSlot.slot(for: .pen, penStyle: .ballpoint), .pen(.ballpoint))
+        XCTAssertEqual(WidthSlot.slot(for: .highlighter, penStyle: .ballpoint), .highlighter)
+        XCTAssertNil(WidthSlot.slot(for: .eraser, penStyle: .ballpoint))
         XCTAssertNotNil(ToolOptionsModel.hint(for: .lasso))
         XCTAssertNotNil(ToolOptionsModel.hint(for: .hand))
         XCTAssertNil(ToolOptionsModel.hint(for: .pen))
@@ -56,7 +56,7 @@ final class ToolOptionsModelTests: XCTestCase {
                 let ctx = "\(tool) hasSelection=\(hasSelection)"
                 XCTAssertFalse(secs.isEmpty, "không có nhóm nào: \(ctx)")
                 XCTAssertEqual(secs.count, Set(secs).count, "nhóm trùng: \(ctx)")
-                XCTAssertEqual(secs.contains(.widths), !ToolOptionsModel.widths(for: tool).isEmpty, "widths lệch: \(ctx)")
+                XCTAssertEqual(secs.contains(.widths), (WidthSlot.slot(for: tool, penStyle: .ballpoint) != nil), "widths lệch: \(ctx)")
                 if secs.contains(.hint) { XCTAssertFalse((ToolOptionsModel.hint(for: tool) ?? "").isEmpty, "hint rỗng: \(ctx)") }
                 // Hành động trên vùng chọn chỉ xuất hiện với lasso khi đang có vùng chọn.
                 let hasActions = !selectionActions.isDisjoint(with: secs)

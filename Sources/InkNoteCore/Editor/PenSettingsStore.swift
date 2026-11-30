@@ -42,6 +42,7 @@ public final class PenSettingsStore: @unchecked Sendable {
         static func style(_ s: PenStyle) -> String { "inknote.pen.style.\(s.rawValue)" }
         static let stabilizer = "inknote.pen.stabilizer"
         static let recent = "inknote.pen.recentColors"
+        static func favourites(_ slot: WidthSlot) -> String { "inknote.pen.widthFavourites.\(slot.storageID)" }
     }
 
     private struct PenRecord: Codable { var color: RGBA; var width: Double; var style: PenStyle }
@@ -140,5 +141,23 @@ public final class PenSettingsStore: @unchecked Sendable {
         var list = recentColors.filter { $0.hex != c.hex }
         list.insert(c, at: 0)
         write(Array(list.prefix(Self.maxRecentColors)), Key.recent)
+    }
+
+    /// 3 độ dày yêu thích của một ô. Giá trị đã lưu chỉ được dùng khi đúng 3 số hữu hạn, đều trong khoảng của ô;
+    /// ngược lại dùng mặc định.
+    public func favouriteWidths(for slot: WidthSlot) -> [CGFloat] {
+        guard let raw = defaults.array(forKey: Key.favourites(slot)) as? [Double], raw.count == 3,
+              raw.allSatisfy({ $0.isFinite && slot.range.contains(CGFloat($0)) })
+        else { return slot.defaultFavourites }
+        return raw.map { CGFloat($0) }
+    }
+
+    /// Ghi độ dày (đã chuẩn hoá) vào ô yêu thích `index` (0...2); chỉ số khác → bỏ qua.
+    public func setFavouriteWidth(_ w: CGFloat, at index: Int, for slot: WidthSlot) {
+        guard (0...2).contains(index) else { return }
+        lock.lock(); defer { lock.unlock() }
+        var list = favouriteWidths(for: slot)
+        list[index] = slot.normalized(w)
+        defaults.set(list.map { Double($0) }, forKey: Key.favourites(slot))
     }
 }

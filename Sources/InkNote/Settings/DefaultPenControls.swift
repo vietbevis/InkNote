@@ -36,7 +36,7 @@ struct DefaultPenControls: View {
             SettingsDivider()
             SettingsRow(title: "Độ dày") {
                 HStack(spacing: 0) {
-                    ForEach(ToolOptionsModel.widths(for: .pen), id: \.self) { w in
+                    ForEach(WidthSlot.pen(settings.defaultPen.style).defaultFavourites, id: \.self) { w in
                         WidthDot(diameter: WidthDot.diameter(forWidth: w),
                                  color: dotColor(pen.color.withAlpha(1)),
                                  selected: abs(pen.width - Double(w)) < 0.01,

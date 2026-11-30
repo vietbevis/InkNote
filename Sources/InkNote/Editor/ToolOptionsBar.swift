@@ -154,7 +154,7 @@ struct ToolOptionsBar: View {
         let current = tool == .highlighter ? editor.highlighterWidth : editor.penWidth
         let color = (tool == .highlighter ? editor.highlighterColor : editor.penColor).withAlpha(1)
         return HStack(spacing: 0) {
-            ForEach(ToolOptionsModel.widths(for: tool), id: \.self) { w in
+            ForEach(editor.favouriteWidths(), id: \.self) { w in
                 WidthDot(diameter: WidthDot.diameter(forWidth: w),
                          color: dotColor(color),
                          selected: abs(current - w) < 0.01,

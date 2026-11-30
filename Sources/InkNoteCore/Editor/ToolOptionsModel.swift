@@ -23,14 +23,6 @@ public enum ToolOptionsModel {
         }
     }
 
-    public static func widths(for tool: Tool) -> [CGFloat] {
-        switch tool {
-        case .pen, .shape: return [1.2, 2, 3.2, 5]
-        case .highlighter: return [8, 14, 22]
-        default: return []
-        }
-    }
-
     public static func hint(for tool: Tool) -> String? {
         switch tool {
         case .lasso: return "Khoanh vùng để chọn nét, ảnh, chữ · kéo để di chuyển"
