@@ -51,7 +51,28 @@ struct ToolOptionsBar: View {
                        help: "Nét gần thẳng sẽ được nắn thẳng. Giữ ⇧ để luôn kẻ thẳng.")
                 .padding(.leading, 4)
         case .stabilizer:
-            EmptyView()   // tạm thời — Task 4 thay bằng thanh trượt
+            HStack(spacing: 6) {
+                Image(systemName: "hand.raised.slash")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.textSecondary)
+                Slider(
+                    value: Binding(
+                        get: { Double(editor.stabilizerLevel) },
+                        set: { editor.stabilizerLevel = Int($0.rounded()) }
+                    ),
+                    in: 0...Double(StrokeStabilizer.levels.upperBound),
+                    step: 1
+                )
+                .controlSize(.small)
+                .frame(width: 80)
+                .accessibilityLabel("Chống run tay")
+                Text(StrokeStabilizer.label(for: editor.stabilizerLevel))
+                    .font(Theme.Fonts.number)
+                    .foregroundStyle(Theme.textSecondary)
+                    .frame(width: 36, alignment: .leading)
+            }
+            .padding(.leading, 6)
+            .help("Chống run tay: làm mượt nét khi viết. Kéo về Tắt để vẽ đúng từng điểm bút.")
         case .eraserMode:
             SegmentedPills(selection: $editor.eraserMode, options: EraserMode.allCases.map { ($0, $0.title) })
         case .eraserSize:
