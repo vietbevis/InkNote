@@ -93,11 +93,15 @@ final class PenSettingsTests: XCTestCase {
     }
 
     func testStabilizerLevelIsClamped() throws {
-        let ed = try makeEditor(makeStore())
+        let s = makeStore()
+        let ed = try makeEditor(s)
+        ed.stabilizerLevel = 7
         ed.stabilizerLevel = 15
         XCTAssertEqual(ed.stabilizerLevel, 10)
+        XCTAssertEqual(s.stabilizerLevel, 10)
         ed.stabilizerLevel = -1
         XCTAssertEqual(ed.stabilizerLevel, 0)
+        XCTAssertEqual(s.stabilizerLevel, 0)
     }
 
     func testTestsNeverTouchStandardDefaults() throws {

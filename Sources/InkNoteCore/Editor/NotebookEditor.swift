@@ -57,8 +57,8 @@ public final class NotebookEditor: ObservableObject {
     @Published public var stabilizerLevel: Int = StrokeStabilizer.defaultLevel {
         didSet {
             let c = StrokeStabilizer.clamp(stabilizerLevel)
-            if c != stabilizerLevel { stabilizerLevel = c; return }
-            if oldValue != stabilizerLevel { penSettings.stabilizerLevel = stabilizerLevel }
+            if c != stabilizerLevel { stabilizerLevel = c }   // gán trong didSet không kích hoạt lại observer
+            if oldValue != c { penSettings.stabilizerLevel = c }
         }
     }
     /// Nơi nhớ bút/dạ quang và màu gần đây (mặc định dùng chung toàn app; test truyền store riêng).
