@@ -62,6 +62,11 @@ public final class CanvasInteraction {
     public private(set) var holdToken = 0
     private var holdAnchor: CGPoint?
     private var snapped = false
+    /// Đồng hồ cấp mốc thời gian cho bộ ổn định nét; test có thể thay bằng đồng hồ giả.
+    public var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    private var stabilizer: StrokeStabilizer?
+    /// Mẫu thô mới nhất của nét đang vẽ (chưa lọc); nét kết thúc đúng tại điểm này.
+    private var lastRaw: CGPoint?
 
     public init(editor: NotebookEditor, pageID: UUID) {
         self.editor = editor
@@ -84,6 +89,8 @@ public final class CanvasInteraction {
         lastErasePoint = nil
         holdAnchor = nil
         snapped = false
+        stabilizer = nil
+        lastRaw = nil
         shiftHeld = false
     }
 
@@ -104,6 +111,8 @@ public final class CanvasInteraction {
             live = b
             phase = .ink
             snapped = false
+            stabilizer = StrokeStabilizer(level: editor.stabilizerLevel, viewScale: viewScale, start: p, time: clock())
+            lastRaw = p
             holdAnchor = p
             holdToken += 1
             return b.append(InkPoint(x: p.x, y: p.y, pressure: pressure))
@@ -156,11 +165,13 @@ public final class CanvasInteraction {
                 holdAnchor = p
                 holdToken += 1
             }
+            lastRaw = p
             guard let live, let last = live.points.last else { return nil }
-            if hypot(p.x - last.x, p.y - last.y) < 0.35 / viewScale { return nil }
+            let q = stabilizer?.filter(p, time: clock()) ?? p
+            if hypot(q.x - last.x, q.y - last.y) < 0.35 / viewScale { return nil }
             // Làm mượt lực nhấn theo thời gian để độ dày không giật.
             let pr = last.pressure + (raw - last.pressure) * 0.35
-            return live.append(InkPoint(x: p.x, y: p.y, pressure: pr))
+            return live.append(InkPoint(x: q.x, y: q.y, pressure: pr))
         case .erase:
             return eraseStep(to: p)
         case .lasso:
@@ -205,7 +216,8 @@ public final class CanvasInteraction {
         guard let editor else { return nil }
         switch state {
         case .ink:
-            return finishInk(modifiers: modifiers)
+            lastRaw = p
+            return finishInk(end: p, modifiers: modifiers)
         case .shape(let start):
             return finishShape(from: start, to: p, editor: editor)
         case .erase:
@@ -273,9 +285,12 @@ public final class CanvasInteraction {
         return old.union(stroke.bounds.insetBy(dx: -pad, dy: -pad))
     }
 
-    private func finishInk(modifiers: NSEvent.ModifierFlags) -> CGRect? {
+    private func finishInk(end: CGPoint, modifiers: NSEvent.ModifierFlags) -> CGRect? {
+        let stab = stabilizer
+        stabilizer = nil
+        lastRaw = nil
         guard let editor, let builder = live, !builder.points.isEmpty else { live = nil; return nil }
-        let liveBounds = builder.bounds
+        var liveBounds = builder.bounds
         if snapped {
             snapped = false
             live = nil
@@ -285,7 +300,12 @@ public final class CanvasInteraction {
             let pad = builder.width * 2 + 2
             return liveBounds.union(stroke.bounds.insetBy(dx: -pad, dy: -pad))
         }
-        var pts = InkMath.smooth(builder.points, radius: 0.8 / viewScale)
+        // Bộ ổn định làm nét trễ sau bút: nối nốt tới điểm nhấc bút để nét kết thúc đúng chỗ.
+        if let stab, !stab.isOff, let last = builder.points.last, last.x != end.x || last.y != end.y {
+            liveBounds = liveBounds.union(builder.append(InkPoint(x: end.x, y: end.y, pressure: last.pressure)))
+        }
+        let radius = stab.map { StrokeStabilizer.finishRadius(level: $0.level, viewScale: viewScale) } ?? 0.8 / viewScale
+        var pts = InkMath.smooth(builder.points, radius: radius)
         if builder.kind == .highlighter, modifiers.contains(.shift) || editor.straightHighlighter {
             if modifiers.contains(.shift), let f = pts.first, let l = pts.last, pts.count > 1 {
                 pts = [f, l]

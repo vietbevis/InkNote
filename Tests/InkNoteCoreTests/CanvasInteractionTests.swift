@@ -402,6 +402,7 @@ final class CanvasInteractionTests: XCTestCase {
 
     func testViewScaleControlsMinimumPointDistance() throws {
         let (ed, pid, ci) = try board()
+        ed.stabilizerLevel = 0   // test về khoảng cách tối thiểu giữa điểm thô, không phải bộ lọc
         ed.tool = .pen
         ci.viewScale = 0.05   // rất xa: 0.35 / 0.05 = 7 pt thế giới
         _ = ci.down(at: .zero, pressure: 1, modifiers: [], clickCount: 1)
@@ -480,5 +481,127 @@ final class CanvasInteractionTests: XCTestCase {
         XCTAssertEqual(undoDepth(ed), 1)
         let assetFiles = try FileManager.default.contentsOfDirectory(atPath: ed.assets.folder.path)
         XCTAssertFalse(assetFiles.contains { $0.hasSuffix(".pdf") }, "intermediate PDF asset removed")
+    }
+
+    // MARK: Stroke stabilizer
+
+    private func steppingClock(_ ci: CanvasInteraction) {
+        var t = 0.0
+        ci.clock = { t += 0.005; return t }
+    }
+
+    func testLevelZeroMatchesPreviousSmoothing() throws {
+        let (ed, pid, ci) = try board()
+        ed.stabilizerLevel = 0
+        ed.tool = .pen
+        steppingClock(ci)
+        let pts = (0..<40).map { i in CGPoint(x: 100 + CGFloat(i) * 3, y: 100 + 8 * sin(CGFloat(i) * 0.5)) }
+        var expected: [InkPoint] = [InkPoint(x: pts[0].x, y: pts[0].y, pressure: 1)]
+        _ = ci.down(at: pts[0], pressure: 1, modifiers: [], clickCount: 1)
+        for p in pts.dropFirst() {
+            _ = ci.dragged(to: p, pressure: 1)
+            let last = expected.last!
+            if hypot(p.x - last.x, p.y - last.y) >= 0.35 {
+                expected.append(InkPoint(x: p.x, y: p.y, pressure: last.pressure + (1 - last.pressure) * 0.35))
+            }
+        }
+        _ = ci.up(at: pts.last!, modifiers: [])
+        let got = try XCTUnwrap(ed.page(pid)?.strokes.first).points
+        let want = InkMath.smooth(expected, radius: 0.8)
+        XCTAssertEqual(got.count, want.count)
+        for (g, w) in zip(got, want) {
+            XCTAssertEqual(g.x, w.x, accuracy: 1e-9)
+            XCTAssertEqual(g.y, w.y, accuracy: 1e-9)
+            XCTAssertEqual(g.pressure, w.pressure, accuracy: 1e-9)
+        }
+    }
+
+    func testStrokeEndsAtPenUpPoint() throws {
+        let (ed, pid, ci) = try board()
+        ed.stabilizerLevel = 10
+        ed.tool = .pen
+        steppingClock(ci)
+        let end = CGPoint(x: 400, y: 130)
+        drag(ci, from: CGPoint(x: 100, y: 100), to: end, steps: 40)
+        let last = try XCTUnwrap(ed.page(pid)?.strokes.first?.points.last)
+        XCTAssertEqual(last.x, end.x, accuracy: 1e-6)
+        XCTAssertEqual(last.y, end.y, accuracy: 1e-6)
+    }
+
+    private func noisyCommitted(level: Int) throws -> [InkPoint] {
+        let (ed, pid, ci) = try board()
+        ed.stabilizerLevel = level
+        ed.tool = .pen
+        steppingClock(ci)
+        func pt(_ i: Int) -> CGPoint {
+            CGPoint(x: 100 + CGFloat(i) * 0.2, y: 100 + CGFloat(sin(Double(i) * 2.3) * 1.5))
+        }
+        _ = ci.down(at: pt(0), pressure: 1, modifiers: [], clickCount: 1)
+        for i in 1...200 { _ = ci.dragged(to: pt(i), pressure: 1) }
+        _ = ci.up(at: pt(200), modifiers: [])
+        return try XCTUnwrap(ed.page(pid)?.strokes.first).points
+    }
+
+    func testStabilizerReducesJitterInCommittedStroke() throws {
+        func rms(_ pts: [InkPoint]) -> Double {
+            let v = pts.dropFirst(20).map { Double($0.y - 100) }
+            return (v.map { $0 * $0 }.reduce(0, +) / Double(v.count)).squareRoot()
+        }
+        let off = rms(try noisyCommitted(level: 0))
+        let on = rms(try noisyCommitted(level: 5))
+        XCTAssertGreaterThan(off, 0)
+        XCTAssertLessThan(on, 0.6 * off)
+    }
+
+    func testDotSurvivesStrongStabilizer() throws {
+        let (ed, pid, ci) = try board()
+        ed.stabilizerLevel = 10
+        ed.tool = .pen
+        steppingClock(ci)
+        _ = ci.down(at: CGPoint(x: 100, y: 100), pressure: 1, modifiers: [], clickCount: 1)
+        _ = ci.dragged(to: CGPoint(x: 100.5, y: 100.2), pressure: 1)
+        _ = ci.up(at: CGPoint(x: 100.5, y: 100.2), modifiers: [])
+        let strokes = try XCTUnwrap(ed.page(pid)?.strokes)
+        XCTAssertEqual(strokes.count, 1)
+        let s = strokes[0]
+        XCTAssertTrue(s.points.contains { hypot($0.x - 100, $0.y - 100) < 1 })
+        let xs = s.points.map(\.x), ys = s.points.map(\.y)
+        XCTAssertLessThanOrEqual(max(xs.max()! - xs.min()!, ys.max()! - ys.min()!), 2)
+    }
+
+    func testHoldSnapStillWorksWithStabilizer() throws {
+        let (ed, pid, ci) = try board()
+        ed.stabilizerLevel = 5
+        ed.tool = .pen
+        steppingClock(ci)
+        let r = CGRect(x: 0, y: 0, width: 200, height: 120)
+        let corners = [r.origin, CGPoint(x: r.maxX, y: 0), CGPoint(x: r.maxX, y: r.maxY),
+                       CGPoint(x: 0, y: r.maxY), r.origin]
+        _ = ci.down(at: corners[0], pressure: 0.5, modifiers: [], clickCount: 1)
+        for k in 0..<4 {
+            for i in 1...40 {
+                let t = CGFloat(i) / 40
+                let a = corners[k], b = corners[k + 1]
+                _ = ci.dragged(to: CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t), pressure: 0.5)
+            }
+        }
+        for _ in 0..<60 { _ = ci.dragged(to: corners[4], pressure: 0.5) }
+        XCTAssertNotNil(ci.holdElapsed(token: ci.holdToken))
+        _ = ci.up(at: corners[4], modifiers: [])
+        let sp = try XCTUnwrap(ed.page(pid)?.strokes.last).points
+        for c in corners.dropLast() {
+            XCTAssertTrue(sp.contains { hypot($0.x - c.x, $0.y - c.y) < 8 }, "missing corner \(c)")
+        }
+    }
+
+    func testHighlighterStraightenUnaffected() throws {
+        let (ed, pid, ci) = try board()
+        ed.stabilizerLevel = 5
+        ed.straightHighlighter = true
+        ed.tool = .highlighter
+        steppingClock(ci)
+        drag(ci, from: CGPoint(x: 0, y: 0), to: CGPoint(x: 300, y: 4), steps: 40)
+        let s = try XCTUnwrap(ed.page(pid)?.strokes.first)
+        XCTAssertEqual(s.points.count, 2)
     }
 }
