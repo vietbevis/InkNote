@@ -39,6 +39,7 @@ public struct StrokeStabilizer {
     private var prevRaw: CGPoint    // toạ độ màn hình
     private var filtered: CGPoint   // toạ độ màn hình
     private var velocity = CGPoint.zero
+    private var hasVelocity = false
 
     public init(level: Int, viewScale: CGFloat, start: CGPoint, time: TimeInterval) {
         let l = Self.clamp(level)
@@ -62,8 +63,13 @@ public struct StrokeStabilizer {
 
         let rawV = CGPoint(x: (raw.x - prevRaw.x) / CGFloat(dt), y: (raw.y - prevRaw.y) / CGFloat(dt))
         let ad = Self.alpha(cutoff: Self.derivativeCutoff, dt: dt)
-        velocity.x += CGFloat(ad) * (rawV.x - velocity.x)
-        velocity.y += CGFloat(ad) * (rawV.y - velocity.y)
+        if hasVelocity {
+            velocity.x += CGFloat(ad) * (rawV.x - velocity.x)
+            velocity.y += CGFloat(ad) * (rawV.y - velocity.y)
+        } else {
+            velocity = rawV   // mẫu đầu: gieo vận tốc thô thay vì làm mượt từ 0
+            hasVelocity = true
+        }
 
         let speed = Double(hypot(velocity.x, velocity.y))
         let a = Self.alpha(cutoff: minCutoff + beta * speed, dt: dt)

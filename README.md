@@ -35,7 +35,7 @@ Dữ liệu nằm hoàn toàn trên máy của bạn, app không gửi gì ra m�
   - Mỗi bút nhớ riêng màu và độ dày của nó.
   - Bảng chọn màu có sẵn trong app, kèm các màu dùng gần đây.
   - Có thể bật hoặc tắt lực nhấn.
-  - Nét được làm mượt (Gaussian + Catmull-Rom). Thanh "Chống run tay" (Tắt → Mạnh) trên thanh bút và bút dạ quang lọc rung tay khi viết; mức đã chọn được ghi nhớ.
+  - Nét được làm mượt (Gaussian + Catmull-Rom). Thanh "Chống run tay" (Tắt → Mạnh) trên thanh tuỳ chọn của bút và bút dạ quang lọc rung tay khi viết; mức đã chọn được ghi nhớ.
 - **Bút dạ quang** tô dưới lớp mực và tự nắn thẳng; giữ `⇧` để nét luôn thẳng.
 - **Hình**: đường thẳng, mũi tên, chữ nhật, elip, tam giác. Vẽ tay một hình rồi giữ bút đứng yên một lúc, app sẽ nắn thành hình chuẩn.
 - **Tẩy** cả nét hoặc chỉ một phần nét.

@@ -569,6 +569,24 @@ final class CanvasInteractionTests: XCTestCase {
         XCTAssertLessThanOrEqual(max(xs.max()! - xs.min()!, ys.max()! - ys.min()!), 2)
     }
 
+    func testFastSmallLoopKeepsSize() throws {
+        let (ed, pid, ci) = try board()
+        ed.stabilizerLevel = 3
+        ed.tool = .pen
+        steppingClock(ci)
+        let c = CGPoint(x: 200, y: 200), r: CGFloat = 8
+        func pt(_ i: Int) -> CGPoint {
+            let a = 2 * Double.pi * Double(i) / 30
+            return CGPoint(x: c.x + r * CGFloat(cos(a)), y: c.y + r * CGFloat(sin(a)))
+        }
+        _ = ci.down(at: pt(0), pressure: 1, modifiers: [], clickCount: 1)
+        for i in 1...30 { _ = ci.dragged(to: pt(i), pressure: 1) }
+        _ = ci.up(at: pt(30), modifiers: [])
+        let pts = try XCTUnwrap(ed.page(pid)?.strokes.first).points
+        let mean = pts.map { Double(hypot($0.x - c.x, $0.y - c.y)) }.reduce(0, +) / Double(pts.count)
+        XCTAssertEqual(mean, 8, accuracy: 8 * 0.15)
+    }
+
     func testHoldSnapStillWorksWithStabilizer() throws {
         let (ed, pid, ci) = try board()
         ed.stabilizerLevel = 5

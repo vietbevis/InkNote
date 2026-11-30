@@ -263,7 +263,12 @@ public final class CanvasInteraction {
         // Cổng kích thước theo màn hình: nét nhỏ hơn 40 pt trên màn hình là chữ viết, không phải hình.
         let lb = live.bounds
         guard max(lb.width, lb.height) * viewScale >= 40 else { return nil }
-        let smoothed = InkMath.smooth(live.points, radius: 0.8 / viewScale)
+        var pts = live.points
+        if stabilizer != nil, let raw = lastRaw, let last = pts.last,
+           hypot(raw.x - last.x, raw.y - last.y) > 1e-6 {
+            pts.append(InkPoint(x: raw.x, y: raw.y, pressure: last.pressure))
+        }
+        let smoothed = InkMath.smooth(pts, radius: 0.8 / viewScale)
         guard let shape = ShapeRecognizer.recognize(smoothed) else { return nil }
         // Nắn hình giữ kiểu bút của nét đang vẽ (= `editor.penStyle` lúc chạm bút).
         let b = LiveStrokeBuilder(kind: .pen, width: live.width, style: live.style)
