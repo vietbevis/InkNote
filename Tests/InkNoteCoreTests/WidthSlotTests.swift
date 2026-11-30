@@ -130,4 +130,13 @@ final class WidthSlotTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(n, 1)
         c.cancel()
     }
+
+    /// Hiển thị độ dày kiểu Việt Nam: dấu phẩy thập phân, không số 0 thừa.
+    func testDisplayUsesDecimalComma() {
+        XCTAssertEqual(WidthSlot.display(1.2), "1,2")
+        XCTAssertEqual(WidthSlot.display(0.5), "0,5")
+        XCTAssertEqual(WidthSlot.display(20), "20")
+        XCTAssertEqual(WidthSlot.display(7.5), "7,5")
+        XCTAssertEqual(WidthSlot.display(3.2000001), "3,2")
+    }
 }

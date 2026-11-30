@@ -161,7 +161,7 @@ struct ToolOptionsBar: View {
                 WidthDot(diameter: WidthDot.diameter(forWidth: w),
                          color: color,
                          selected: abs(current - w) < 0.01,
-                         help: "Độ dày \(String(format: "%g", Double(w))) pt") {
+                         help: "Độ dày \(WidthSlot.display(w)) pt") {
                     editor.setCurrentWidth(w)
                 }
             }
@@ -171,7 +171,7 @@ struct ToolOptionsBar: View {
                                   slot: slot, style: editor.penStyle, inkColor: ink,
                                   onChange: { editor.setCurrentWidth($0) },
                                   onSaveFavourite: { editor.saveCurrentWidthAsFavourite(at: $0) },
-                                  favourites: favs)
+                                  favourites: { editor.penSettings.favouriteWidths(for: slot) })
             }
         }
         .padding(.leading, 4)

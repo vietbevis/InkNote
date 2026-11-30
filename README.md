@@ -211,7 +211,7 @@ INKNOTE_LIBRARY_ROOT=/tmp/samplelib .build/debug/InkNote
 |---|---|
 | `INKNOTE_LIBRARY_ROOT` | Dùng thư mục này làm thư viện thay cho Application Support (có tác dụng cả với bản release). Nếu thư mục không dùng được, app cảnh báo rồi dùng thư viện mặc định. |
 | `INKNOTE_SNAPSHOT_DIR` | Chỉ bản debug. App tự chạy các kịch bản giao diện, chụp cửa sổ của chính nó vào thư mục này rồi thoát. Bắt buộc phải đặt cùng `INKNOTE_LIBRARY_ROOT`; app từ chối chạy kịch bản trên thư viện thật. |
-| `INKNOTE_SNAPSHOT_ONLY` | Chỉ chạy một kịch bản: `main`, `tabs`, `switch`, `windows`, `drag`, `keep`, `tabanim`, `tabsearch`, `trash`, `clipboard`, `scale`, `shapes`, `pens`, `textmove`, `gotopage`, `viewpos`, `journal`, `lifecycle`. |
+| `INKNOTE_SNAPSHOT_ONLY` | Chỉ chạy một kịch bản: `main`, `tabs`, `switch`, `windows`, `drag`, `keep`, `tabanim`, `tabsearch`, `trash`, `clipboard`, `scale`, `shapes`, `pens`, `widthpicker`, `textmove`, `gotopage`, `viewpos`, `journal`, `lifecycle`. |
 | `INKNOTE_SETTINGS_PROBE` | Chỉ bản debug. Đường dẫn file JSON: app mở Cài đặt, tự kiểm tra rồi ghi kết quả (`true`/`false`) vào đó. Cần `INKNOTE_LIBRARY_ROOT` trỏ vào thư mục tạm; không thì từ chối (`{"refused":true}`). |
 | `INKNOTE_SETTINGS_PROBE_PHASE` | Pha của probe Cài đặt: `main` (mặc định), `login` (mô phỏng khởi động lúc đăng nhập, chế độ nền), `login-window` (đăng nhập có cửa sổ). |
 | `INKNOTE_FAKE_LOGIN_LAUNCH` | Chỉ bản debug. Đặt `1` để app coi như vừa được mở lúc đăng nhập. |

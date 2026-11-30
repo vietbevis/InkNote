@@ -48,6 +48,12 @@ public enum WidthSlot: Hashable, Sendable {
         favourites.contains { abs(w - $0) < 0.01 }
     }
 
+    /// Chuỗi hiển thị một độ dày (pt, không kèm đơn vị): làm tròn 0,1, dấu phẩy thập phân, bỏ số 0 thừa ("1,2", "20").
+    public static func display(_ w: CGFloat) -> String {
+        let r = (Double(w) * 10).rounded() / 10
+        return String(format: "%g", r).replacingOccurrences(of: ".", with: ",")
+    }
+
     /// Đường kính chấm (pt) của một độ dày: một đường cong trơn, tăng ngặt, tiệm cận 18 (không bao giờ đạt).
     public static func dotDiameter(forWidth w: CGFloat) -> CGFloat {
         let x = max(w, 0)

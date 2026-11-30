@@ -42,7 +42,7 @@ struct DefaultPenControls: View {
                         WidthDot(diameter: WidthDot.diameter(forWidth: w),
                                  color: dotColor(pen.color.withAlpha(1)),
                                  selected: abs(pen.width - Double(w)) < 0.01,
-                                 help: "Độ dày \(String(format: "%g", Double(w))) pt") {
+                                 help: "Độ dày \(WidthSlot.display(w)) pt") {
                             settings.defaultPen.width = Double(w)
                         }
                     }
@@ -50,7 +50,7 @@ struct DefaultPenControls: View {
                                       isCustom: !WidthSlot.isFavourite(CGFloat(pen.width), in: favs),
                                       slot: slot, style: pen.style, inkColor: pen.color,
                                       onChange: { settings.defaultPen.width = Double($0) },
-                                      onSaveFavourite: nil, favourites: favs, live: false)
+                                      onSaveFavourite: nil, live: false)
                 }
             }
         }

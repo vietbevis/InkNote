@@ -34,6 +34,9 @@ import SwiftUI
 /// - `pens`: 4 kiểu nét (đường cong S + đường thẳng) trên trang, nét đứt chậm tẩy một phần, bảng trắng ở
 ///   độ phóng 0.5 / 2, thanh tuỳ chọn và popover chọn màu (ảnh `pens-page.png`, `pens-board-05.png`, `pens-board-2.png`,
 ///   `pens-toolbar.png`, `pens-colorpicker.png`) (log `SNAP pens …`);
+/// - `widthpicker`: bảng chọn độ dày mở bằng NSPopover thật từ một cửa sổ riêng — thanh tuỳ chọn ở 20 pt và 7,5 pt,
+///   sau khi ghim 7,5 vào ô 2 (bấm chuột thật vào nút ghim), bút dạ quang, Cài đặt — cạnh bảng chọn màu để so sánh
+///   (ảnh `widthpicker-*.png`, log `SNAP widthpicker …`);
 /// - `lifecycle` (chỉ chạy khi chọn riêng): đóng cửa sổ / thoát app khi bận, khi lưu được, khi lưu lỗi (log `TABS`/`TERM`).
 @MainActor
 enum SnapshotDriver {
@@ -107,6 +110,7 @@ enum SnapshotDriver {
             if shouldRun("scale") { await scaleScene(manager: manager, dir: dir) }
             if shouldRun("shapes") { await shapesScene(manager: manager, dir: dir) }
             if shouldRun("pens") { await pensScene(manager: manager, dir: dir) }
+            if shouldRun("widthpicker") { await widthpickerScene(dir: dir) }
             if shouldRun("textmove") { await textmoveScene(manager: manager, dir: dir) }
             if shouldRun("gotopage") { await gotopageScene(manager: manager, dir: dir) }
             if shouldRun("viewpos") { await viewposScene(manager: manager, dir: dir) }
@@ -2833,6 +2837,75 @@ enum SnapshotDriver {
         await wait(1.2)
         capture("pens-board-2.png", dir: dir)
         emit("SNAP pens board strokes=\(eb.page(bp)?.strokes.count ?? 0)")
+    }
+
+    /// Cảnh `widthpicker` (xem đầu tệp). Các ô yêu thích là mảng cục bộ, không ghi vào kho bút dùng chung.
+    private static func widthpickerScene(dir: URL) async {
+        final class Favs { var list: [CGFloat] = WidthSlot.pen(.ballpoint).defaultFavourites }
+        let favs = Favs()
+        let host = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 480, height: 120), styleMask: [.titled],
+                            backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        host.makeKeyAndOrderFront(nil)
+        guard let anchor = host.contentView else { return }
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let ink = RGBA.ink
+        let dot = dark ? Theme.textPrimary : Color(nsColor: ink.nsColor)
+        /// Mở `view` trong popover, chụp, rồi (nếu có) chạy `then` khi popover còn mở và chụp lại.
+        func show<V: View>(_ view: V, name: String, then: ((NSView) async -> String)? = nil) async {
+            let pop = NSPopover()
+            pop.behavior = .applicationDefined
+            pop.animates = false
+            pop.contentViewController = NSHostingController(rootView: view)
+            pop.show(relativeTo: NSRect(x: 235, y: 100, width: 10, height: 10), of: anchor, preferredEdge: .minY)
+            try? await Task.sleep(for: .seconds(0.8))
+            guard let pv = pop.contentViewController?.view, let pw = pv.window else { emit("SNAP widthpicker \(name) window=nil"); return }
+            capture("\(name).png", dir: dir, window: pw)
+            emit("SNAP widthpicker \(name) size=\(Int(pw.frame.width))x\(Int(pw.frame.height))")
+            if let then {
+                let suffix = await then(pv)
+                try? await Task.sleep(for: .seconds(0.6))
+                capture("\(name)-\(suffix).png", dir: dir, window: pw)
+            }
+            pop.close()
+            try? await Task.sleep(for: .seconds(0.3))
+        }
+        func toolbar(_ w: CGFloat, slot: WidthSlot = .pen(.ballpoint)) -> some View {
+            WidthPickerPopover(initial: w, slot: slot, style: .ballpoint, inkColor: slot == .highlighter ? RGBA.highlighterPalette[0] : ink,
+                               dotColor: slot == .highlighter ? Color(nsColor: RGBA.highlighterPalette[0].withAlpha(1).nsColor) : dot,
+                               favourites: { slot == .highlighter ? slot.defaultFavourites : favs.list }, live: true, onChange: { _ in },
+                               onSaveFavourite: { i in if slot != .highlighter { favs.list[i] = slot.normalized(w) } })
+        }
+        await show(toolbar(20), name: "widthpicker-toolbar-20")
+        await show(toolbar(2), name: "widthpicker-toolbar-2")
+        await show(toolbar(7.5), name: "widthpicker-toolbar-7_5") { view in
+            // Cây trợ năng của SwiftUI không lộ nút ghim: bấm chuột thật vào nút ghim của ô 2 (cạnh phải ô giữa,
+            // ô rộng (232 − 2·6)/3; hàng ô cách đáy nội dung 14 + 15 pt).
+            var pressed = false
+            if let pw = view.window, let root = pw.contentView {
+                let content = view.convert(view.bounds, to: nil)
+                let chipW = (WidthPickerPopover.contentWidth - 12) / 3
+                let local = NSPoint(x: 14 + chipW * 2 + 6 - 12, y: 14 + 15)
+                let p = NSPoint(x: content.minX + local.x, y: content.minY + local.y)
+                pressed = root.hitTest(root.convert(p, from: nil)) != nil
+                for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    if let ev = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                   windowNumber: pw.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                                   pressure: t == .leftMouseUp ? 0 : 1) { pw.sendEvent(ev) }
+                }
+            }
+            emit("SNAP widthpicker pin hit=\(pressed) favs=\(favs.list.map { WidthSlot.display($0) })")
+            return "saved"
+        }
+        await show(toolbar(14, slot: .highlighter), name: "widthpicker-highlighter")
+        // Số dài nhất có thể ("12,5", "19,9") trong cả 3 ô: không được tràn hay đè lên nút ghim.
+        favs.list = [12.5, 17.5, 19.9]
+        await show(toolbar(15.5), name: "widthpicker-toolbar-wide")
+        await show(WidthPickerPopover(initial: 2, slot: .pen(.fountain), style: .fountain, inkColor: ink, dotColor: dot,
+                                      live: false, onChange: { _ in }, onSaveFavourite: nil),
+                   name: "widthpicker-settings")
+        await show(ColorPickerPopover(initial: .black, onPick: { _ in }), name: "widthpicker-colorpicker")
+        host.close()
     }
 
     /// Cảnh `clipboard`: dùng pasteboard đặt tên riêng của cảnh (không bao giờ ghi `NSPasteboard.general`).
