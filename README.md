@@ -32,7 +32,7 @@ Dữ liệu nằm hoàn toàn trên máy của bạn, app không gửi gì ra m�
 ### Viết và vẽ
 
 - **5 loại bút** trên thanh công cụ dọc: bút máy, bút chì, bút dạ quang, nét đứt, bút bi.
-  - Mỗi bút nhớ riêng màu và độ dày của nó.
+  - Mỗi bút nhớ riêng màu và độ dày của nó; độ dày chỉnh tự do ("Độ dày tuỳ chọn…") và mỗi bút có 3 độ dày yêu thích do bạn tự đặt.
   - Bảng chọn màu có sẵn trong app, kèm các màu dùng gần đây.
   - Có thể bật hoặc tắt lực nhấn.
   - Nét được làm mượt (Gaussian + Catmull-Rom). Thanh "Chống run tay" (Tắt → Mạnh) trên thanh tuỳ chọn của bút và bút dạ quang lọc rung tay khi viết; mức đã chọn được ghi nhớ.

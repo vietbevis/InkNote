@@ -151,16 +151,26 @@ struct ToolOptionsBar: View {
     }
 
     private func widths(for tool: Tool) -> some View {
-        let current = tool == .highlighter ? editor.highlighterWidth : editor.penWidth
-        let color = (tool == .highlighter ? editor.highlighterColor : editor.penColor).withAlpha(1)
+        let current = editor.currentWidth
+        let favs = editor.favouriteWidths()
+        let ink = (tool == .highlighter ? editor.highlighterColor : editor.penColor).withAlpha(1)
+        let color = dotColor(ink)
         return HStack(spacing: 0) {
-            ForEach(editor.favouriteWidths(), id: \.self) { w in
+            ForEach(Array(favs.enumerated()), id: \.offset) { _, w in
                 WidthDot(diameter: WidthDot.diameter(forWidth: w),
-                         color: dotColor(color),
+                         color: color,
                          selected: abs(current - w) < 0.01,
                          help: "Độ dày \(String(format: "%g", Double(w))) pt") {
-                    if tool == .highlighter { editor.highlighterWidth = w } else { editor.penWidth = w }
+                    editor.setCurrentWidth(w)
                 }
+            }
+            if let slot = editor.widthSlot {
+                CustomWidthButton(width: current, color: color,
+                                  isCustom: !WidthSlot.isFavourite(current, in: favs),
+                                  slot: slot, style: editor.penStyle, inkColor: ink,
+                                  onChange: { editor.setCurrentWidth($0) },
+                                  onSaveFavourite: { editor.saveCurrentWidthAsFavourite(at: $0) },
+                                  favourites: favs)
             }
         }
         .padding(.leading, 4)

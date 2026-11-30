@@ -35,8 +35,10 @@ struct DefaultPenControls: View {
             }
             SettingsDivider()
             SettingsRow(title: "Độ dày") {
+                let slot = WidthSlot.pen(pen.style)
+                let favs = PenSettingsStore.shared.favouriteWidths(for: slot)
                 HStack(spacing: 0) {
-                    ForEach(WidthSlot.pen(settings.defaultPen.style).defaultFavourites, id: \.self) { w in
+                    ForEach(Array(favs.enumerated()), id: \.offset) { _, w in
                         WidthDot(diameter: WidthDot.diameter(forWidth: w),
                                  color: dotColor(pen.color.withAlpha(1)),
                                  selected: abs(pen.width - Double(w)) < 0.01,
@@ -44,6 +46,11 @@ struct DefaultPenControls: View {
                             settings.defaultPen.width = Double(w)
                         }
                     }
+                    CustomWidthButton(width: CGFloat(pen.width), color: dotColor(pen.color.withAlpha(1)),
+                                      isCustom: !WidthSlot.isFavourite(CGFloat(pen.width), in: favs),
+                                      slot: slot, style: pen.style, inkColor: pen.color,
+                                      onChange: { settings.defaultPen.width = Double($0) },
+                                      onSaveFavourite: nil, favourites: favs)
                 }
             }
         }
